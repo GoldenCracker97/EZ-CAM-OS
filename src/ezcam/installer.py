@@ -16,6 +16,7 @@ from pathlib import Path
 from .configsource import sd_card_disks
 
 MIN_DISK = 8 * 1024**3
+WIPE_COUNTDOWN_S = 15
 IMAGE_DIRS = [Path("/run/live/medium/ezcam"), Path("/usr/share/ezcam/system")]
 SFDISK_SENTINEL = "<sfdisk-script>"
 _SKIP_NAMES = re.compile(r"^/dev/(loop|zram|sr|ram|mmcblk\d+boot\d|mmcblk\d+rpmb)")
@@ -30,22 +31,27 @@ class Disk:
     path: str
     size: int
     has_ezcam_data: bool
+    model: str = ""
+    partitions: int = 0
 
 
 def _flag(value) -> bool:
     return value in (True, 1, "1", "true")
 
 
-def choose_target_disk(lsblk: dict, sd_disks: set[str] = frozenset()) -> Disk:
+def choose_target_disk(lsblk: dict, sd_disks: set[str] = frozenset(),
+                       exclude: set[str] = frozenset()) -> Disk:
     candidates = []
     for d in lsblk.get("blockdevices") or []:
         name = d.get("name", "")
-        if d.get("type") != "disk" or _SKIP_NAMES.match(name) or name in sd_disks:
+        if d.get("type") != "disk" or _SKIP_NAMES.match(name) or name in sd_disks or name in exclude:
             continue
         if d.get("tran") == "usb" or _flag(d.get("rm")) or _flag(d.get("hotplug")):
             continue
-        has_data = any(c.get("partlabel") == "ezcam-data" for c in d.get("children") or [])
-        candidates.append(Disk(name, int(d.get("size") or 0), has_data))
+        children = d.get("children") or []
+        has_data = any(c.get("partlabel") == "ezcam-data" for c in children)
+        candidates.append(Disk(name, int(d.get("size") or 0), has_data,
+                               (d.get("model") or "").strip(), len(children)))
     if not candidates:
         raise InstallError("No internal drive found. Check that a drive is installed in the Beelink.")
     if len(candidates) > 1:
@@ -55,6 +61,24 @@ def choose_target_disk(lsblk: dict, sd_disks: set[str] = frozenset()) -> Disk:
     if disk.size < MIN_DISK:
         raise InstallError(f"The internal drive {disk.path} is too small; it needs at least 8 GB.")
     return disk
+
+
+def parent_disk(lsblk: dict, device: str) -> str | None:
+    """The whole disk that holds `device` (a partition or a disk)."""
+    for d in lsblk.get("blockdevices") or []:
+        if d.get("name") == device or any(c.get("name") == device for c in d.get("children") or []):
+            return d.get("name")
+    return None
+
+
+def describe_disk(disk: Disk) -> str:
+    parts = [disk.model] if disk.model else []
+    parts.append(f"{round(disk.size / 1e9)} GB")
+    if disk.partitions:
+        parts.append(f"{disk.partitions} existing partition{'s' if disk.partitions != 1 else ''}")
+    else:
+        parts.append("empty")
+    return f"{disk.path} ({', '.join(parts)})"
 
 
 def sfdisk_script() -> str:
@@ -111,15 +135,23 @@ def main() -> int:
     print("\n=== EZ-RTSP-OS installer ===\n", flush=True)
     try:
         lsblk = json.loads(subprocess.run(
-            ["lsblk", "-J", "-b", "-p", "-o", "NAME,TYPE,TRAN,RM,HOTPLUG,SIZE,PARTLABEL"],
+            ["lsblk", "-J", "-b", "-p", "-o", "NAME,TYPE,TRAN,RM,HOTPLUG,SIZE,PARTLABEL,MODEL"],
             capture_output=True, text=True, check=True).stdout)
-        disk = choose_target_disk(lsblk, sd_card_disks())
+        medium = subprocess.run(["findmnt", "-no", "SOURCE", "/run/live/medium"],
+                                capture_output=True, text=True).stdout.strip()
+        boot_disk = parent_disk(lsblk, medium) if medium else None
+        disk = choose_target_disk(lsblk, sd_card_disks(), {boot_disk} if boot_disk else set())
         esp, root = _find_images()
         if disk.has_ezcam_data:
-            print(f"Updating EZ-RTSP-OS on {disk.path}. Saved settings are kept.\n", flush=True)
+            print(f"Updating EZ-RTSP-OS on {describe_disk(disk)}. Saved settings are kept.\n", flush=True)
         else:
-            print(f"Installing onto {disk.path}. Everything on this drive will be erased.\n", flush=True)
-            time.sleep(5)
+            print(f"Installing onto {describe_disk(disk)}.", flush=True)
+            print("EVERYTHING ON THIS DRIVE WILL BE ERASED.", flush=True)
+            print("If this is the wrong computer, switch it off now.\n", flush=True)
+            for left in range(WIPE_COUNTDOWN_S, 0, -1):
+                print(f"\r  Starting in {left:2d} s ", end="", flush=True)
+                time.sleep(1)
+            print("\n", flush=True)
         for step in install_steps(disk, esp, root):
             _run_step(step)
     except (InstallError, subprocess.CalledProcessError, ValueError) as e:

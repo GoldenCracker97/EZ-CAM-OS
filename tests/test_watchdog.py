@@ -46,3 +46,11 @@ def test_resets_after_restart():
     assert not d.update(18, True, 0)
     assert not d.update(30, True, 0)
     assert d.update(32, True, 0)
+
+
+def test_counter_reset_after_pipeline_restart_counts_as_progress():
+    d = StallDetector()
+    for t in range(0, 62, 2):
+        d.update(t, True, t * 100_000)          # healthy, counter reaches 6,000,000
+    for i, t in enumerate(range(62, 120, 2)):   # new publisher: counter restarts from 0 and grows
+        assert not d.update(t, True, i * 100_000), t

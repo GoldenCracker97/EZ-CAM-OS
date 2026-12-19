@@ -69,7 +69,7 @@ def parse(text: str) -> ParseResult:
         if not stripped or stripped.startswith("#"):
             continue
         if "=" not in stripped:
-            warnings.append(f"line {n} not understood (expected 'name = value'): {stripped[:40]}")
+            warnings.append(f"line {n} not understood (expected 'name = value')")
             continue
         key, value = stripped.split("=", 1)
         key = key.strip().lower()

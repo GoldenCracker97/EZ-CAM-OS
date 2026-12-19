@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .devices import AudioSource
-from .encoder import EncoderChoice
+from .encoder import EncoderChoice, vaapi_encoder_args
 from .modes import Mode
 from .paths import RENDER_NODE, RTSP_PUBLISH_URL
 
@@ -53,8 +53,7 @@ def build_ffmpeg_command(
     cmd += ["-vf", ",".join(filters)]
 
     if vaapi:
-        cmd += ["-c:v", "h264_vaapi", "-rc_mode", "CBR", "-b:v", rate, "-maxrate", rate,
-                "-bufsize", rate, "-g", gop, "-bf", "0", "-profile:v", "high"]
+        cmd += vaapi_encoder_args(rate, gop)
     else:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
                 "-b:v", rate, "-maxrate", rate, "-bufsize", rate, "-g", gop,

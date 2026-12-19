@@ -57,3 +57,11 @@ def test_timeout_is_failure():
 def test_round_trip_dict():
     c = EncoderChoice("vaapi", "iHD", True)
     assert from_dict(to_dict(c)) == c
+
+
+def test_probe_uses_the_same_encoder_options_as_the_stream():
+    run = fake({"iHD"})
+    probe(run=run, exists=yes)
+    encode = next(args for args, kw in run.calls if "h264_vaapi" in args)
+    for opt, val in (("-rc_mode", "CBR"), ("-profile:v", "high"), ("-bf", "0")):
+        assert encode[encode.index(opt) + 1] == val

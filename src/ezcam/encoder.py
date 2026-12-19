@@ -23,6 +23,12 @@ class EncoderChoice:
 SOFTWARE = EncoderChoice("software", None, False)
 
 
+def vaapi_encoder_args(bitrate: str, gop: str) -> list[str]:
+    """The h264_vaapi options used by the stream (and by the probe, so it tests the same thing)."""
+    return ["-c:v", "h264_vaapi", "-rc_mode", "CBR", "-b:v", bitrate, "-maxrate", bitrate,
+            "-bufsize", bitrate, "-g", gop, "-bf", "0", "-profile:v", "high"]
+
+
 def _ok(run, args, env=None) -> bool:
     try:
         result = run(args, env=env, capture_output=True, timeout=TIMEOUT_S)
@@ -40,7 +46,7 @@ def probe(run=subprocess.run, render_node: str = RENDER_NODE, exists=os.path.exi
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-init_hw_device", f"vaapi=va:{render_node}", "-filter_hw_device", "va",
             "-f", "lavfi", "-i", "testsrc=size=320x240:rate=5", "-t", "1",
-            "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-",
+            "-vf", "format=nv12,hwupload", *vaapi_encoder_args("4M", "5"), "-f", "null", "-",
         ]
         if not _ok(run, encode, env):
             continue

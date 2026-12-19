@@ -37,7 +37,8 @@ class StallDetector:
             self.last_change = now
             self.last_bytes = bytes_received
             return False
-        if bytes_received is not None and (self.last_bytes is None or bytes_received > self.last_bytes):
+        # Any change is progress: MediaMTX restarts the counter at 0 when a new publisher connects.
+        if bytes_received is not None and bytes_received != self.last_bytes:
             self.last_bytes = bytes_received
             self.last_change = now
         if now - self.grace_start >= self.grace_s and now - self.last_change > self.stall_s:

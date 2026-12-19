@@ -138,3 +138,9 @@ def test_save_atomic_and_load_saved(tmp_path):
     assert load_saved(p).config.wifi_ssid == "Home"
     assert not list(tmp_path.glob("*.tmp"))
     assert load_saved(tmp_path / "missing.conf").config == Config()
+
+
+def test_garbage_line_warning_does_not_echo_the_line():
+    r = parse("wifi_ssid=x\nwifi_password: hunter22secret\n")
+    assert any("line 2" in w for w in r.warnings)
+    assert not any("hunter22secret" in w for w in r.warnings)

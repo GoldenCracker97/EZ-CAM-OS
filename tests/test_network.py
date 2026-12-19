@@ -176,3 +176,14 @@ def test_apply_network_skips_nmcli_when_networkmanager_not_running(tmp_path):
     assert not any(c[0] == "nmcli" for c in calls)
     assert (tmp_path / "ezcam-wifi.nmconnection").exists()
     assert ["hostnamectl", "set-hostname", "ezcam"] in calls
+
+
+def test_hotspot_dropped_by_new_config_gives_wifi_a_full_try():
+    h = HotspotController()
+    h.decide(0, False, False, True, 0)
+    assert h.decide(90, False, False, True, 0) == "start_hotspot"
+    assert h.decide(145, False, True, True, 0) == "none"
+    # a new config switched the radio to WiFi; give it the full try window
+    assert h.decide(150, False, False, True, 0) == "none"
+    assert h.decide(190, False, False, True, 0) == "none"
+    assert h.decide(195, False, False, True, 0) == "start_hotspot"

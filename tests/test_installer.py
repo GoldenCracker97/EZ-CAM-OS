@@ -3,7 +3,16 @@ import json
 import pytest
 from helpers import FIXTURES
 
-from ezcam.installer import Disk, InstallError, choose_target_disk, install_steps, partition_path, sfdisk_script
+from ezcam.installer import (
+    Disk,
+    InstallError,
+    choose_target_disk,
+    describe_disk,
+    install_steps,
+    parent_disk,
+    partition_path,
+    sfdisk_script,
+)
 
 
 def load(name):
@@ -12,7 +21,7 @@ def load(name):
 
 def test_picks_single_internal_disk():
     d = choose_target_disk(load("lsblk_installer_sata_plus_usb.json"))
-    assert d == Disk("/dev/sda", 128035676160, False)
+    assert d == Disk("/dev/sda", 128035676160, False, "", 1)
 
 
 def test_string_flags_from_older_lsblk():
@@ -79,3 +88,23 @@ def test_compressed_images_are_streamed():
     steps = install_steps(Disk("/dev/sda", 64 << 30, False), "/m/esp.raw.zst", "/m/root.raw.zst")
     assert ["bash", "-c", "set -o pipefail; zstd -dc '/m/esp.raw.zst' | dd of=/dev/sda1 bs=4M conv=fsync status=progress"] in steps
     assert ["bash", "-c", "set -o pipefail; zstd -dc '/m/root.raw.zst' | dd of=/dev/sda2 bs=4M conv=fsync status=progress"] in steps
+
+
+def test_disk_model_reported():
+    data = load("lsblk_installer_sata_plus_usb.json")
+    data["blockdevices"][0]["model"] = "Patriot Burst"
+    d = choose_target_disk(data)
+    assert d.model == "Patriot Burst" and d.partitions == 1
+    assert describe_disk(d) == "/dev/sda (Patriot Burst, 128 GB, 1 existing partition)"
+
+
+def test_boot_medium_disk_is_never_chosen():
+    data = load("lsblk_installer_two_disks.json")
+    assert choose_target_disk(data, exclude={"/dev/nvme0n1"}).path == "/dev/sda"
+
+
+def test_parent_disk():
+    data = load("lsblk_installer_existing.json")
+    assert parent_disk(data, "/dev/sda2") == "/dev/sda"
+    assert parent_disk(data, "/dev/sda") == "/dev/sda"
+    assert parent_disk(data, "/dev/nope1") is None

@@ -36,7 +36,7 @@ echo "==> 2/4 Booting the installed system with a config stick"
 mkfs.vfat -C "$work/cfg.img" 32768 >/dev/null
 mcopy -i "$work/cfg.img" "$here/ezcam-test.conf" ::EZCAM.CONF
 "${base[@]}" -drive file="$work/cfg.img",if=none,id=stick,format=raw -device usb-storage,drive=stick \
-  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80 \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18022-:22 \
   -serial file:"$work/boot.log" &
 
 status=""
@@ -57,6 +57,13 @@ fail=0
 logs=$(curl -s -m 10 http://127.0.0.1:18080/api/logs || true)
 if grep -E "Failed to start|Traceback" <<<"$logs"; then echo "FAIL: errors in the logs"; fail=1; fi
 grep -q "MediaMTX" <<<"$logs" || { echo "FAIL: MediaMTX did not start"; fail=1; }
+banner=""
+for _ in $(seq 1 12); do
+  banner=$(timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18022 && head -c 7 <&3' 2>/dev/null || true)
+  [[ "$banner" == SSH-2.0 ]] && break
+  sleep 5
+done
+[[ "$banner" == SSH-2.0 ]] || { echo "FAIL: SSH did not start although ssh_enabled = true"; fail=1; }
 [[ $fail == 0 ]] || exit 1
 
 echo "==> 4/4 Updating over the existing install, then booting without the stick"

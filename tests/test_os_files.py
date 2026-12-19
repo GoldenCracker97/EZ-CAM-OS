@@ -89,3 +89,9 @@ def test_mediamtx_version_pinned():
 def test_mediamtx_runs_in_its_own_runtime_dir():
     t = (UNITS / "mediamtx.service").read_text()
     assert "RuntimeDirectory=mediamtx" in t and "WorkingDirectory=/run/mediamtx" in t
+
+
+def test_ssh_keys_restored_before_sshd_config_test():
+    lines = [l.strip() for l in (UNITS / "ssh.service.d/ezcam.conf").read_text().splitlines()
+             if l.strip().startswith("ExecStartPre=")]
+    assert lines == ["ExecStartPre=", "ExecStartPre=/usr/lib/ezcam/ssh-host-keys", "ExecStartPre=/usr/sbin/sshd -t"]

@@ -140,9 +140,14 @@ def apply_text(text: str, saved_path: Path) -> ApplyResult:
     new = parse(text)
     old = load_saved(saved_path).config
     changed = changed_keys(old, new.config)
+    warnings = list(new.warnings)
     if changed or not Path(saved_path).exists():
-        save_atomic(saved_path, to_text(new.config))
-    return ApplyResult(new.config, changed, new.warnings)
+        try:
+            save_atomic(saved_path, to_text(new.config))
+        except OSError as e:
+            log.warning("Could not save settings to %s: %s", saved_path, e)
+            warnings.append("Settings could not be saved on the box; they apply until the next restart")
+    return ApplyResult(new.config, changed, warnings)
 
 
 def write_back(device: str, text: str, mounter: Mounter, mount_root: Path) -> bool:
@@ -150,8 +155,9 @@ def write_back(device: str, text: str, mounter: Mounter, mount_root: Path) -> bo
     if not mounter.mount(device, target, False):
         return False
     try:
-        existing = find_config_file(target)
-        dest = existing if existing is not None else target / "ezcam.conf"
+        dest = find_config_file(target)
+        if dest is None:  # not the config stick (any more): never put settings on someone else's drive
+            return False
         tmp = dest.with_name(dest.name + ".tmp")
         with open(tmp, "w", encoding="utf-8", newline="\r\n") as f:
             f.write(text)

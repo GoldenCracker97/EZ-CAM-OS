@@ -173,9 +173,10 @@ class HotspotController:
         self.last_ok: float | None = None
         self.phase = "normal"  # normal | hotspot | trying
         self.phase_start = 0.0
+        self.hotspot_seen = False  # the hotspot actually came up during this phase
 
     def _start(self, now: float) -> Action:
-        self.phase, self.phase_start = "hotspot", now
+        self.phase, self.phase_start, self.hotspot_seen = "hotspot", now, False
         return "start_hotspot"
 
     def decide(self, now: float, connected: bool, hotspot_active: bool, wifi_configured: bool,
@@ -190,6 +191,7 @@ class HotspotController:
         if hotspot_active:
             if self.phase != "hotspot":
                 self.phase, self.phase_start = "hotspot", now
+            self.hotspot_seen = True
             if clients > 0:
                 self.phase_start = now
                 return "none"
@@ -200,7 +202,11 @@ class HotspotController:
 
         if self.phase == "trying":
             return self._start(now) if now - self.phase_start >= self.wifi_try_s else "none"
-        if self.phase == "hotspot":  # asked to start, but it isn't up
+        if self.phase == "hotspot" and self.hotspot_seen:
+            # Something else (a new config) switched the radio back to WiFi: give it a full try.
+            self.phase, self.phase_start = "trying", now
+            return "none"
+        if self.phase == "hotspot":  # asked to start, but it never came up
             return self._start(now) if now - self.phase_start >= self.retry_start_s else "none"
         if not wifi_configured or now - self.last_ok >= self.grace_s:
             return self._start(now)

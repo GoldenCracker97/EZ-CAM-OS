@@ -217,3 +217,18 @@ def test_svc_scan_same_stick_restarts_nothing(monkeypatch, tmp_path):
     actions = _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "S", "wifi_ssid=Home\n"))
     configsvc.main(["scan"])
     assert actions == [[]] or actions == []
+
+
+def test_write_back_never_creates_a_config_on_a_stick_without_one(tmp_path):
+    a = stick(tmp_path, "a", {"photo.jpg": "x"})
+    m = FakeMounter({"/dev/sdb1": a})
+    assert write_back("/dev/sdb1", "wifi_password=secret\n", m, tmp_path / "mnt") is False
+    assert sorted(p.name for p in a.iterdir()) == ["photo.jpg"]
+
+
+def test_apply_text_survives_unwritable_saved_settings(tmp_path):
+    blocker = tmp_path / "data"
+    blocker.write_text("not a directory")
+    r = apply_text("wifi_ssid=Home\n", blocker / "ezcam.conf")
+    assert r.config.wifi_ssid == "Home" and r.changed
+    assert any("could not be saved" in w for w in r.warnings)
