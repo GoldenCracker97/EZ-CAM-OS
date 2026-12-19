@@ -180,6 +180,7 @@ def _patch_svc(monkeypatch, tmp_path, found):
     monkeypatch.setattr(configsvc, "CONFIG_STATE", tmp_path / "config.json")
     monkeypatch.setattr(configsvc, "read_lsblk", lambda: {"blockdevices": []})
     monkeypatch.setattr(configsvc, "sd_card_disks", lambda: set())
+    monkeypatch.setattr(configsvc, "data_mounted", lambda: True)
     monkeypatch.setattr(configsvc, "scan_sticks", lambda vols, mounter, root: (found, []))
     actions = []
     monkeypatch.setattr(configsvc, "run_actions", lambda acts, cfg: actions.append(acts))
@@ -232,3 +233,22 @@ def test_apply_text_survives_unwritable_saved_settings(tmp_path):
     r = apply_text("wifi_ssid=Home\n", blocker / "ezcam.conf")
     assert r.config.wifi_ssid == "Home" and r.changed
     assert any("could not be saved" in w for w in r.warnings)
+
+
+def test_svc_warns_when_data_partition_missing(monkeypatch, tmp_path):
+    from ezcam.configsource import StickConfig
+
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "S", "wifi_ssid=Home\n"))
+    monkeypatch.setattr(configsvc, "data_mounted", lambda: False)
+    configsvc.main(["boot"])
+    st = read_json(tmp_path / "config.json", {})
+    assert any("data partition" in w for w in st["warnings"])
+
+
+def test_svc_no_warning_when_data_partition_mounted(monkeypatch, tmp_path):
+    from ezcam.configsource import StickConfig
+
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "S", "wifi_ssid=Home\n"))
+    monkeypatch.setattr(configsvc, "data_mounted", lambda: True)
+    configsvc.main(["boot"])
+    assert not any("data partition" in w for w in read_json(tmp_path / "config.json", {})["warnings"])

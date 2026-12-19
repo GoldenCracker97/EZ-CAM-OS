@@ -9,7 +9,12 @@ set -euo pipefail
 iso=$(realpath "${1:?usage: smoke.sh <installer.iso>}")
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-cleanup() { pkill -f "ezcam-smoke-$$" 2>/dev/null || true; rm -rf "$work"; }
+cleanup() {
+  pkill -f "ezcam-smoke-$$" 2>/dev/null || true
+  # Set SMOKE_LOGS=<dir> to keep the VM's serial logs.
+  if [[ -n "${SMOKE_LOGS:-}" ]]; then mkdir -p "$SMOKE_LOGS" && cp "$work"/*.log "$SMOKE_LOGS"/ 2>/dev/null || true; fi
+  rm -rf "$work"
+}
 trap cleanup EXIT
 
 ovmf_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}

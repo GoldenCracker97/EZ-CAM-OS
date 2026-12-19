@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -18,6 +19,14 @@ from .paths import CONFIG_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from .state import write_json_atomic
 
 log = logging.getLogger("ezcam.configsvc")
+
+
+DATA_WARNING = ("The data partition isn't mounted, so settings can't be saved on the box "
+                "and will be lost at the next restart. Reinstalling may fix this.")
+
+
+def data_mounted() -> bool:
+    return os.path.ismount(SAVED_CONFIG.parent)
 
 
 def read_lsblk() -> dict:
@@ -53,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         state = {"source": "saved" if SAVED_CONFIG.exists() else "default",
                  "stick_device": None, "stick_label": None}
 
+    if not data_mounted():
+        warnings.insert(0, DATA_WARNING)
     state.update(warnings=warnings, applied_at=time.time())
     write_json_atomic(CONFIG_STATE, state)
     for w in warnings:
