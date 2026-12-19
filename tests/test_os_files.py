@@ -84,3 +84,8 @@ def test_captive_dns():
 def test_mediamtx_version_pinned():
     t = (ROOT / "os/mediamtx.version").read_text()
     assert re.search(r"^version=v1\.\d+\.\d+$", t, re.M) and re.search(r"^sha256=[0-9a-f]{64}$", t, re.M)
+
+
+def test_mediamtx_runs_in_its_own_runtime_dir():
+    t = (UNITS / "mediamtx.service").read_text()
+    assert "RuntimeDirectory=mediamtx" in t and "WorkingDirectory=/run/mediamtx" in t

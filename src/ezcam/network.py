@@ -102,6 +102,9 @@ def apply_network(cfg: Config, run=subprocess.run, nm_dir: Path = NM_RUNTIME_DIR
     run(["iw", "reg", "set", cfg.wifi_country])
     run(["hostnamectl", "set-hostname", cfg.hostname])
     run(["systemctl", "try-restart", "avahi-daemon.service"])
+    # At boot this runs before NetworkManager starts; it reads the keyfiles itself then.
+    if run(["systemctl", "is-active", "--quiet", "NetworkManager.service"]).returncode != 0:
+        return
     run(["nmcli", "connection", "reload"])
     if cfg.wifi_ssid:
         run(["nmcli", "--wait", "0", "connection", "up", WIFI_ID])

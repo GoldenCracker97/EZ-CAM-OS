@@ -4,6 +4,8 @@ After=network.target
 StartLimitIntervalSec=0
 
 [Service]
+RuntimeDirectory=mediamtx
+WorkingDirectory=/run/mediamtx
 ExecStart=/usr/local/bin/mediamtx /etc/mediamtx.yml
 Restart=always
 RestartSec=2

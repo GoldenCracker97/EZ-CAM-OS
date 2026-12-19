@@ -158,3 +158,21 @@ def test_failed_hotspot_start_is_retried_slowly():
     assert h.decide(0, False, False, False, 0) == "start_hotspot"
     assert h.decide(5, False, False, False, 0) == "none"
     assert h.decide(30, False, False, False, 0) == "start_hotspot"
+
+
+def test_apply_network_skips_nmcli_when_networkmanager_not_running(tmp_path):
+    calls = []
+
+    def run(args, **kw):
+        calls.append(args)
+
+        class R:
+            returncode = 3 if args[:2] == ["systemctl", "is-active"] else 0
+            stdout = ""
+
+        return R()
+
+    apply_network(Config(wifi_ssid="Home", wifi_password="hunter22"), run=run, nm_dir=tmp_path)
+    assert not any(c[0] == "nmcli" for c in calls)
+    assert (tmp_path / "ezcam-wifi.nmconnection").exists()
+    assert ["hostnamectl", "set-hostname", "ezcam"] in calls
