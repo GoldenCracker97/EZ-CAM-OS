@@ -122,10 +122,13 @@ system and keeps saved settings (if any), then powers off.
 
 1. **Config stick (wins).** At boot, and whenever a USB drive is plugged in,
    the box looks for `ezcam.conf` at the root of any USB drive (FAT32, exFAT or
-   NTFS; mounted read-only to read it). If found, it's merged over the saved
-   settings, saved to the data partition, and applied (restarting WiFi and the
-   pipeline as needed). The stick can then stay in or be pulled out.
-2. **Saved settings** on the internal drive, used when no stick is present.
+   NTFS; mounted read-only to read it). If found, it **replaces** the saved
+   settings (keys missing from the file use defaults, not old values), is saved
+   to the data partition, and applied (restarting WiFi and the pipeline as
+   needed). If the file is unchanged from the saved one, nothing restarts. The
+   stick can then stay in or be pulled out.
+2. **Saved settings** on the internal drive: the last config used. They stay in
+   effect, across reboots, until a new `ezcam.conf` is plugged in.
 3. **Built-in defaults** for anything not set.
 
 Settings changed on the status page are saved to the internal drive. If a
