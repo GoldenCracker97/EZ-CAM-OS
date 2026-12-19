@@ -8,7 +8,8 @@ Status: Draft for approval
 A headless, plug-and-play box that turns a DSLR into a network camera. Her
 Canon Rebel T7's HDMI output goes into an Elgato Cam Link 4K, which plugs into
 an old Intel Beelink mini PC. A USB mic also plugs into the Beelink. The box
-joins the home WiFi and serves one RTSP stream (video + mic audio). Streamlabs
+joins the home WiFi and serves one RTSP stream (video + mic audio). A plain USB
+webcam can be used instead of the DSLR, for flexibility. Streamlabs
 on her computer pulls that stream as a Media Source and handles going live on
 Twitch.
 
@@ -19,6 +20,7 @@ her streaming PC, and the box needs no attention. You plug it in and it works.
 
 - Camera: Canon EOS Rebel T7, powered by a dummy battery (AC adapter).
 - Capture: Elgato Cam Link 4K (USB 3, standard UVC video device).
+- Alternative camera: any standard USB (UVC) webcam.
 - Computer: an older Intel Beelink mini PC. No display, no keyboard in normal use.
 - Audio: a USB microphone plugged into the Beelink.
 - Network: home WiFi. Ethernet is used automatically if plugged in (builder's call, see below).
@@ -33,7 +35,7 @@ her streaming PC, and the box needs no attention. You plug it in and it works.
 3. **Quality.** 1080p with the Intel hardware encoder, at a high bitrate,
    since the stream only crosses the home network.
 4. **Mic audio in sync with the video**, both captured on the box.
-5. **Self-healing.** If the camera, Cam Link, mic or WiFi drops out, the box
+5. **Self-healing.** If the camera, Cam Link, webcam, mic or WiFi drops out, the box
    recovers by itself with no reboot or screen needed.
 6. **Safe to pull the power** at any time without corrupting anything.
 7. **Headless.** A status web page at `http://ezcam.local` stands in for a screen.
@@ -44,7 +46,8 @@ her streaming PC, and the box needs no attention. You plug it in and it works.
 
 - Streaming directly to Twitch. Streamlabs does that.
 - Overlays, scenes or switching on the box.
-- More than one camera or stream.
+- More than one camera streaming at once, or more than one stream. (Several
+  cameras may be plugged in, but only one is used at a time.)
 - Access from outside the home network.
 - Over-the-air updates. Updating means re-flashing the USB stick (the guide says to copy `ezcam.conf` off first and put it back after).
 - Support for Raspberry Pi or other non-x86 hardware.
@@ -99,7 +102,9 @@ wifi_password = secret
 wifi_country = US
 hostname = ezcam
 video_bitrate_mbps = 12
-framerate = auto          # use whatever the Cam Link reports
+camera = auto             # auto = Cam Link if present, else first webcam;
+                          # or a camera name as shown on the status page
+framerate = auto          # use whatever the camera reports
 setup_hotspot_password = ezcamsetup
 web_password =            # empty = no password on the status page
 ssh_enabled = false
@@ -113,26 +118,36 @@ shows a warning. The box should never fail to boot because of a typo.
 - **MediaMTX** is the RTSP server. It serves `rtsp://<host>:8554/camera`, and
   its built-in WebRTC/HLS output gives the status page a live preview at no extra cost.
 - **FFmpeg** (managed by a systemd service) captures and encodes:
-  - Video from the Cam Link via V4L2 at whatever resolution and frame rate the
-    Cam Link reports (expected 1080p). Deinterlace if the signal is interlaced.
+  - Video from the selected camera via V4L2. Cam Link: raw video at whatever
+    resolution and frame rate it reports (expected 1080p); deinterlace if the
+    signal is interlaced. Webcam: pick its best mode up to 1080p, preferring
+    MJPEG at 1080p (decoded with VA-API where possible, otherwise on the CPU)
+    over low-resolution raw modes.
   - H.264 with VA-API (`h264_vaapi`), falling back to `libx264 -preset veryfast`
     if VA-API isn't available. Ship both the `iHD` and `i965` VA drivers, since
     the Beelink's exact CPU generation is unknown.
   - Constant-ish bitrate at `video_bitrate_mbps`, keyframe every 1 s so
     Streamlabs recovers quickly after a drop, no B-frames, for low latency.
-  - Audio from the USB mic via ALSA, encoded as AAC 48 kHz. Video and audio
+  - Audio via ALSA, encoded as AAC 48 kHz. Priority: the dedicated USB mic,
+    then the selected webcam's built-in mic, then silent audio. Video and audio
     come from the same FFmpeg process with wall-clock timestamps, to keep them in sync.
-  - If no mic is connected, send silent audio so the stream layout stays the same.
+  - Silent audio when no mic is available keeps the stream layout the same.
   - Camera HDMI audio is ignored.
-- **Device detection:** find the Cam Link and the mic by USB ID or name, not by
-  `/dev/videoN` order. Cam Link USB ID `0fd9:0066` (verify on hardware). The mic
-  is the first USB audio capture device that isn't the Cam Link.
+- **Device detection:** find cameras and mics by USB ID or name, not by
+  `/dev/videoN` order. Cam Link USB ID `0fd9:0066` (verify on hardware); any
+  other UVC capture device counts as a webcam. A USB audio device that belongs
+  to a webcam (same USB parent) is that webcam's mic; any other USB audio
+  capture device (excluding the Cam Link's HDMI audio) is the dedicated mic.
+- **Camera choice:** `camera = auto` uses the Cam Link if present, otherwise
+  the first webcam. A specific camera can be chosen in `ezcam.conf` or from a
+  dropdown on the status page. If the chosen camera is unplugged, fall back to
+  auto and show that on the status page. The stream address never changes.
 
 ### Self-healing
 
 - The pipeline service restarts automatically on failure, with backoff
   (e.g. 2 s, up to 10 s).
-- udev rules restart the pipeline when the Cam Link or mic is plugged in or
+- udev rules restart the pipeline when a camera or mic is plugged in or
   unplugged.
 - If the camera is off or sends no signal, keep retrying quietly and report
   "No camera signal" on the status page.
@@ -159,7 +174,8 @@ A small, simple web app. Python with a light framework is fine; the language is
 the builder's choice. It shows:
 
 - Live preview, from MediaMTX WebRTC.
-- Status: camera signal (resolution/fps), mic detected, encoder in use
+- Camera dropdown listing the connected cameras (Auto, Cam Link, webcams).
+- Status: active camera and its signal (resolution/fps), active mic, encoder in use
   (hardware or software), current bitrate, whether Streamlabs is connected,
   WiFi network and signal strength, uptime.
 - The stream address, with a copy button.
@@ -188,7 +204,7 @@ the builder's choice. It shows:
 
 A short, step-by-step guide: flash the stick → edit `ezcam.conf` → do the
 BIOS setup once → plug everything in → add the Media Source in Streamlabs.
-Plus T7 tips: set auto power off to Disable, use manual focus to hide the focus
+Mention that a USB webcam works as a plug-in alternative. Plus T7 tips: set auto power off to Disable, use manual focus to hide the focus
 box, and keep the HDMI info display to a minimum.
 
 ## Hardware unknowns to verify early
