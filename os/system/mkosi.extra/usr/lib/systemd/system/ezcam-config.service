@@ -1,0 +1,13 @@
+[Unit]
+Description=EZCam: load settings (USB stick, SD card or saved)
+After=data.mount local-fs.target dbus.socket
+Wants=data.mount
+Before=NetworkManager.service ezcam-pipeline.service ezcam-web.service ezcam-netwatch.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m ezcam.configsvc boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

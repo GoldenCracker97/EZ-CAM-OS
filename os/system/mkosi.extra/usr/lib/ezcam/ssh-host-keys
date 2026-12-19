@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+store=/data/ssh
+if ls "$store"/ssh_host_*_key >/dev/null 2>&1; then
+  cp -p "$store"/ssh_host_* /etc/ssh/
+else
+  ssh-keygen -A
+  mkdir -p "$store" && chmod 700 "$store" && cp -p /etc/ssh/ssh_host_* "$store"/ 2>/dev/null || true
+fi

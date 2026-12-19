@@ -5,4 +5,5 @@ __pycache__/
 out/
 mkosi.output/
 os/**/mkosi.output/
-os/mkosi.images/system/mkosi.extra/usr/local/bin/mediamtx
+os/system/mkosi.extra/usr/local/bin/mediamtx
+os/system/mkosi.extra/usr/local/bin/mediamtx.version
