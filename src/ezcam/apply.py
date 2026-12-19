@@ -1,0 +1,37 @@
+"""Turn changed settings into system actions."""
+from __future__ import annotations
+
+import subprocess
+
+from .config import Config
+
+NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
+PIPELINE_KEYS = {"camera", "framerate", "video_bitrate_mbps"}
+SSH_KEYS = {"ssh_enabled", "ssh_password"}
+ALL_ACTIONS = ["network", "pipeline", "ssh"]
+
+
+def actions_for(changed: set[str]) -> list[str]:
+    actions = []
+    if changed & NETWORK_KEYS:
+        actions.append("network")
+    if changed & PIPELINE_KEYS:
+        actions.append("pipeline")
+    if changed & SSH_KEYS:
+        actions.append("ssh")
+    return actions
+
+
+def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
+    if "network" in actions:
+        from .network import apply_network
+
+        apply_network(cfg, run)
+    if "pipeline" in actions:
+        run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if "ssh" in actions:
+        if cfg.ssh_enabled:
+            run(["chpasswd"], input=f"ezcam:{cfg.ssh_password}\n", text=True)
+            run(["systemctl", "start", "ssh.service"])
+        else:
+            run(["systemctl", "stop", "ssh.service"])
