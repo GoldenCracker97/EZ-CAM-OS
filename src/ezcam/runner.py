@@ -1,0 +1,111 @@
+"""Pipeline service: pick devices, then hand over to FFmpeg.
+
+Run as `python3 -m ezcam.runner` under systemd (Restart=always). When no
+camera is usable it waits and re-checks instead of exiting, so the service
+never piles up restarts.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from .config import Config, load_saved
+from .devices import Camera, Mic, list_cameras, list_mics, select_audio, select_camera
+from .encoder import EncoderChoice, from_dict, probe, to_dict
+from .modes import Mode, choose_mode, parse_formats, parse_interlaced
+from .paths import ENCODER_CACHE, PIPELINE_STATE, SAVED_CONFIG
+from .pipeline import build_ffmpeg_command
+from .state import read_json, write_json_atomic
+
+log = logging.getLogger("ezcam.runner")
+WAIT_S = 3
+
+
+@dataclass
+class PipelinePlan:
+    command: list[str] | None
+    state: dict
+
+
+def plan_pipeline(
+    cfg: Config,
+    cameras: list[Camera],
+    mics: list[Mic],
+    query_modes: Callable[[str], tuple[list[Mode], bool]],
+    enc: EncoderChoice,
+) -> PipelinePlan:
+    camera, fallback = select_camera(cameras, cfg.camera)
+    audio = select_audio(mics, camera, cameras)
+    state = {
+        "camera": None,
+        "camera_fallback": fallback,
+        "camera_setting": cfg.camera,
+        "audio": {"kind": audio.kind, "name": audio.mic.name if audio.mic else None},
+        "encoder": enc.kind,
+        "status": "no_camera",
+        "updated_at": time.time(),
+    }
+    if camera is None:
+        return PipelinePlan(None, state)
+    modes, interlaced = query_modes(camera.dev)
+    mode = choose_mode(modes, cfg.framerate)
+    state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind}
+    if mode is None:
+        state["status"] = "no_mode"
+        return PipelinePlan(None, state)
+    state["camera"].update(
+        width=mode.width, height=mode.height, fps=mode.fps, pixfmt=mode.pixfmt, interlaced=interlaced
+    )
+    state["status"] = "starting"
+    cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps)
+    return PipelinePlan(cmd, state)
+
+
+def query_modes(dev: str) -> tuple[list[Mode], bool]:
+    try:
+        formats = subprocess.run(["v4l2-ctl", "-d", dev, "--list-formats-ext"],
+                                 capture_output=True, text=True, timeout=5)
+        current = subprocess.run(["v4l2-ctl", "-d", dev, "--get-fmt-video"],
+                                 capture_output=True, text=True, timeout=5)
+    except (subprocess.TimeoutExpired, OSError):
+        return [], False
+    if formats.returncode != 0:
+        return [], False
+    return parse_formats(formats.stdout), parse_interlaced(current.stdout)
+
+
+def _encoder() -> EncoderChoice:
+    cached = read_json(ENCODER_CACHE, {})
+    if cached.get("kind") in ("vaapi", "software"):
+        return from_dict(cached)
+    choice = probe()
+    write_json_atomic(ENCODER_CACHE, to_dict(choice))
+    log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)
+    return choice
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    last_status = None
+    while True:
+        cfg = load_saved(SAVED_CONFIG).config
+        enc = _encoder()
+        plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc)
+        write_json_atomic(PIPELINE_STATE, plan.state)
+        if plan.command is not None:
+            if enc.driver:
+                os.environ["LIBVA_DRIVER_NAME"] = enc.driver
+            log.info("Starting stream: %s", " ".join(plan.command))
+            os.execvp(plan.command[0], plan.command)
+        if plan.state["status"] != last_status:
+            log.info("Waiting: %s", plan.state["status"])
+            last_status = plan.state["status"]
+        time.sleep(WAIT_S)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

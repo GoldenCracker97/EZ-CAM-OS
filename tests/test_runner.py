@@ -1,0 +1,111 @@
+import pytest
+
+from ezcam import runner
+from ezcam.config import Config
+from ezcam.devices import Camera, Mic
+from ezcam.encoder import EncoderChoice
+from ezcam.modes import Mode
+from ezcam.runner import plan_pipeline
+from ezcam.state import read_json
+
+CAMLINK = Camera("0fd9:0066@1-1", "Cam Link 4K", "/dev/video0", "camlink", "1-1", "0fd9", "0066")
+WEBCAM = Camera("046d:085e@1-2", "HD Pro Webcam C920", "/dev/video2", "webcam", "1-2", "046d", "085e")
+USBMIC = Mic("Mic", "Yeti", "plughw:CARD=Mic,DEV=0", "1-3", "17a0", "0310")
+SW = EncoderChoice("software", None, False)
+VAAPI = EncoderChoice("vaapi", "iHD", False)
+
+
+def qm_camlink(dev):
+    return [Mode("NV12", 1920, 1080, 59.94)], True
+
+
+def qm_webcam(dev):
+    return [Mode("MJPG", 1920, 1080, 30.0)], False
+
+
+def qm_empty(dev):
+    return [], False
+
+
+def test_no_camera_plan():
+    p = plan_pipeline(Config(), [], [], qm_empty, SW)
+    assert p.command is None and p.state["status"] == "no_camera" and p.state["camera"] is None
+
+
+def test_no_mode_plan():
+    p = plan_pipeline(Config(), [CAMLINK], [], qm_empty, SW)
+    assert p.command is None and p.state["status"] == "no_mode"
+    assert p.state["camera"]["name"] == "Cam Link 4K"
+
+
+def test_full_plan():
+    p = plan_pipeline(Config(video_bitrate_mbps=20), [CAMLINK, WEBCAM], [USBMIC], qm_camlink, VAAPI)
+    assert p.command[0] == "ffmpeg" and "20M" in p.command and "yadif=mode=0,format=nv12,hwupload" in p.command
+    cam = p.state["camera"]
+    assert cam["kind"] == "camlink" and (cam["width"], cam["height"], cam["fps"]) == (1920, 1080, 59.94)
+    assert cam["interlaced"] is True and cam["pixfmt"] == "NV12"
+    assert p.state["audio"] == {"kind": "usb-mic", "name": "Yeti"}
+    assert p.state["encoder"] == "vaapi" and p.state["status"] == "starting"
+    assert p.state["camera_fallback"] is False and p.state["camera_setting"] == "auto"
+
+
+def test_fallback_flag():
+    p = plan_pipeline(Config(camera="Gone"), [WEBCAM], [], qm_webcam, SW)
+    assert p.state["camera_fallback"] is True and p.state["audio"]["kind"] == "silent"
+
+
+def test_framerate_setting_passed_to_mode_choice():
+    def qm(dev):
+        return [Mode("YUYV", 1280, 720, 60), Mode("YUYV", 1280, 720, 30)], False
+
+    p = plan_pipeline(Config(framerate=30), [WEBCAM], [], qm, SW)
+    assert p.state["camera"]["fps"] == 30
+
+
+class StopLoop(Exception):
+    pass
+
+
+def test_main_waits_without_exiting_when_no_camera(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "encoder.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "probe", lambda: SW)
+    sleeps = []
+
+    def fake_sleep(s):
+        sleeps.append(s)
+        if len(sleeps) >= 2:
+            raise StopLoop
+
+    monkeypatch.setattr(runner.time, "sleep", fake_sleep)
+    monkeypatch.setattr(runner.os, "execvp", lambda *a: pytest.fail("must not exec"))
+    with pytest.raises(StopLoop):
+        runner.main()
+    assert read_json(tmp_path / "pipeline.json", {})["status"] == "no_camera"
+    assert read_json(tmp_path / "encoder.json", {})["kind"] == "software"
+
+
+def test_main_execs_ffmpeg_with_camera(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "encoder.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [CAMLINK])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "query_modes", qm_camlink)
+    monkeypatch.setattr(runner, "probe", lambda: pytest.fail("cached encoder must be used"))
+    (tmp_path / "encoder.json").write_text('{"kind": "software", "driver": null, "mjpeg_hw_decode": false}')
+
+    class Exec(Exception):
+        pass
+
+    def fake_exec(prog, args):
+        raise Exec(prog, args)
+
+    monkeypatch.setattr(runner.os, "execvp", fake_exec)
+    with pytest.raises(Exec) as e:
+        runner.main()
+    assert e.value.args[0] == "ffmpeg" and "libx264" in e.value.args[1]
+    assert read_json(tmp_path / "pipeline.json", {})["status"] == "starting"
