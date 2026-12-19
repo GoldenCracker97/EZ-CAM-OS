@@ -21,6 +21,7 @@ if [[ "${EZCAM_IN_CONTAINER:-}" != 1 ]]; then
   docker build "${build_args[@]}" -t ezcam-build docker/
   exec docker run --rm --privileged "${run_args[@]}" \
     -e EZCAM_IN_CONTAINER=1 -e EZCAM_VERSION="$version" -e EZCAM_PROXY="$proxy" \
+    -e EZCAM_REUSE_SYSTEM="${EZCAM_REUSE_SYSTEM:-0}" \
     -v "$PWD":/src -w /src ezcam-build scripts/build.sh
 fi
 
