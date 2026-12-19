@@ -27,10 +27,11 @@ her streaming PC, and the box needs no attention. You plug it in and it works.
 
 ## Goals
 
-1. **Plug and play.** The OS lives on the Beelink's internal drive. Settings
-   come from one config file, `ezcam.conf`, on a USB flash drive: plug the stick
-   in, power on, and the stream comes up with nothing else to do. To change
-   settings, edit the file on any computer and plug the stick back in.
+1. **Plug and play.** The OS is imaged onto the Beelink's internal drive once,
+   with no settings. Settings come from one config file, `ezcam.conf`, on any
+   USB flash drive: plug the stick in, power on, and the stream comes up with
+   nothing else to do. To change settings, edit the file on any computer and
+   plug the stick back in.
 2. **One fixed stream address**, the same every boot: `rtsp://ezcam.local:8554/camera`.
    She adds it to Streamlabs once.
 3. **Quality.** 1080p with the Intel hardware encoder, at a high bitrate,
@@ -82,31 +83,31 @@ Picked: option 1. It's the most reliable result for the least effort on Intel ha
 
 ### Installing onto the Beelink
 
-The OS lives on the Beelink's internal drive. You install it once from a USB
-stick:
+Imaging and configuring are separate steps. The installer is generic: it holds
+no settings and has no effect on how the box behaves afterward.
 
 1. Flash the installer image to a USB stick (with balenaEtcher or Raspberry Pi
-   Imager). The stick has a FAT32 partition labelled `EZCAM` holding a
-   template `ezcam.conf`. Edit it now with the WiFi details.
+   Imager).
 2. During the one-time BIOS session (a screen is attached for this anyway; see
    below), boot the stick once from the Beelink's boot menu.
 3. The installer runs on its own: it **wipes the internal drive** (any Windows
-   on it is erased), installs EZ-RTSP-OS, copies `ezcam.conf` from the stick
-   into saved settings, shows progress on screen, and powers off when done.
-   No questions are asked.
-4. Leave the same stick plugged in (or not), and power on. The box boots from
-   the internal drive and the stream comes up.
+   on it is erased), installs EZ-RTSP-OS, shows progress on screen, and powers
+   off when done. No questions are asked, and no settings are copied.
+4. Remove the installer stick. The box is now a blank EZ-RTSP-OS box.
 
-The installer stick doubles as the config stick, so there's only one stick to
-keep track of.
+When ready to use it: plug a USB stick with `ezcam.conf` on it into the box,
+power on, and it starts streaming. The config stick is any ordinary USB flash
+drive; it doesn't have to be the installer stick.
+
+With no config available, the box boots, starts the setup hotspot (see
+Networking), and waits for a config stick.
 
 Guard against reinstall loops: the BIOS boot order is internal drive first, so
-after the install the box boots the internal drive even with the stick plugged
-in. The installer only runs when chosen from the boot menu.
+the box boots the internal drive even if the installer stick is left in. The
+installer only runs when chosen from the boot menu.
 
-**Updating** means booting a newer installer stick the same way. If it finds an
-existing EZ-RTSP-OS install, it replaces the system and keeps the saved
-settings, then powers off.
+**Updating** means booting a newer installer stick the same way. It replaces the
+system and keeps saved settings (if any), then powers off.
 
 ### Internal drive layout
 
@@ -251,9 +252,11 @@ the builder's choice. It shows:
 
 ### User guide (README)
 
-A short, step-by-step guide: flash the stick → edit `ezcam.conf` on it →
-connect a screen once, set the BIOS, boot the stick to install → unplug the
-screen, plug everything in → add the Media Source in Streamlabs. Plus how to
+A short, step-by-step guide: flash the installer stick → connect a screen
+once, set the BIOS, boot the stick to install → unplug the screen → copy the
+template `ezcam.conf` (in the repo and on the status page) onto any USB stick
+and fill in the WiFi → plug in the stick, camera and mic, power on → add the
+Media Source in Streamlabs. Plus how to
 change settings later (edit the file on the stick, plug it in) and how to update.
 Mention that a USB webcam works as a plug-in alternative. Plus T7 tips: set auto power off to Disable, use manual focus to hide the focus
 box, and keep the HDMI info display to a minimum.
