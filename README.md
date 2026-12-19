@@ -82,7 +82,7 @@ The box remembers its settings, so you can take the settings stick out once it's
 1. In Streamlabs, add a source: **Media Source**.
 2. Untick **Local File**.
 3. **Input:** `rtsp://ezcam.local:8554/camera`
-4. **Input format** (if there's a field for options): `rtsp_transport=tcp`. This makes WiFi streaming more reliable.
+4. **FFmpeg Options** (if shown): `rtsp_transport=tcp`. This makes WiFi streaming more reliable.
 5. Tick **Restart playback when source becomes active**, and set a **reconnect delay** (2–5 s) if offered.
 
 OBS works the same way (Media Source, untick Local File).
