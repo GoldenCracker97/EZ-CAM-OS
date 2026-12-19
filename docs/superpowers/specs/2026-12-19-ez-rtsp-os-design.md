@@ -27,9 +27,10 @@ her streaming PC, and the box needs no attention. You plug it in and it works.
 
 ## Goals
 
-1. **Plug and play.** Flash a USB stick, put the WiFi details in one config file
-   on it, plug the stick into the Beelink, power on. The stream comes up with
-   nothing else to do.
+1. **Plug and play.** The OS lives on the Beelink's internal drive. Settings
+   come from one config file, `ezcam.conf`, on a USB flash drive: plug the stick
+   in, power on, and the stream comes up with nothing else to do. To change
+   settings, edit the file on any computer and plug the stick back in.
 2. **One fixed stream address**, the same every boot: `rtsp://ezcam.local:8554/camera`.
    She adds it to Streamlabs once.
 3. **Quality.** 1080p with the Intel hardware encoder, at a high bitrate,
@@ -49,7 +50,8 @@ her streaming PC, and the box needs no attention. You plug it in and it works.
 - More than one camera streaming at once, or more than one stream. (Several
   cameras may be plugged in, but only one is used at a time.)
 - Access from outside the home network.
-- Over-the-air updates. Updating means re-flashing the USB stick (the guide says to copy `ezcam.conf` off first and put it back after).
+- Over-the-air updates. Updating means booting a newer installer stick once;
+  it keeps the saved settings.
 - Support for Raspberry Pi or other non-x86 hardware.
 - Fixing the T7's on-screen overlays over HDMI. That's a camera limitation,
   covered by tips in the user guide.
@@ -60,12 +62,13 @@ her streaming PC, and the box needs no attention. You plug it in and it works.
 - A stream that silently dies and only comes back after a reboot.
 - Audio that drifts out of sync with the video over a long stream.
 - A config change that needs Linux knowledge (SSH, editing system files).
-- A power cut that leaves the stick unbootable.
+- A power cut that leaves the box unbootable or loses its saved settings.
 
 ## Approaches considered
 
-1. **Custom Debian-based image (chosen).** A build script produces one disk
-   image, flashed to a USB stick. It uses standard Debian packages, so Intel
+1. **Custom Debian-based image (chosen).** A build script produces one
+   installer image, flashed to a USB stick, which installs the OS onto the
+   Beelink's internal drive. It uses standard Debian packages, so Intel
    WiFi, VA-API encoding, UVC capture and USB audio work out of the box. Root
    is read-only. Trade-off: a 1–2 GB image and a boot of about 20–30 s.
 2. **Buildroot appliance.** Tiny, fast-booting and very robust, but getting
@@ -77,17 +80,59 @@ Picked: option 1. It's the most reliable result for the least effort on Intel ha
 
 ## How it works
 
-### Boot media and partitions
+### Installing onto the Beelink
 
-The image is flashed to a USB stick (with balenaEtcher or Raspberry Pi Imager).
-The Beelink boots from the stick, and nothing is written to its internal drive.
+The OS lives on the Beelink's internal drive. You install it once from a USB
+stick:
 
-- **Boot/config partition (FAT32, label `EZCAM`).** Holds the bootloader and
-  `ezcam.conf`. It's visible when the stick is plugged into any Windows or Mac
-  computer. Mounted read-only at runtime, and remounted read-write only for the
-  moment the web page saves settings.
+1. Flash the installer image to a USB stick (with balenaEtcher or Raspberry Pi
+   Imager). The stick has a FAT32 partition labelled `EZCAM` holding a
+   template `ezcam.conf`. Edit it now with the WiFi details.
+2. During the one-time BIOS session (a screen is attached for this anyway; see
+   below), boot the stick once from the Beelink's boot menu.
+3. The installer runs on its own: it **wipes the internal drive** (any Windows
+   on it is erased), installs EZ-RTSP-OS, copies `ezcam.conf` from the stick
+   into saved settings, shows progress on screen, and powers off when done.
+   No questions are asked.
+4. Leave the same stick plugged in (or not), and power on. The box boots from
+   the internal drive and the stream comes up.
+
+The installer stick doubles as the config stick, so there's only one stick to
+keep track of.
+
+Guard against reinstall loops: the BIOS boot order is internal drive first, so
+after the install the box boots the internal drive even with the stick plugged
+in. The installer only runs when chosen from the boot menu.
+
+**Updating** means booting a newer installer stick the same way. If it finds an
+existing EZ-RTSP-OS install, it replaces the system and keeps the saved
+settings, then powers off.
+
+### Internal drive layout
+
+- **EFI system partition** with the bootloader.
 - **Root filesystem: read-only** (squashfs or erofs), with tmpfs for `/var`,
   `/tmp` and logs. Pulling the power can't corrupt it.
+- **Small data partition** (ext4 with journaling, or similar) holding the saved
+  `ezcam.conf`. Writes are atomic (write to a temp file, fsync, rename), so a
+  power cut mid-save leaves either the old or the new settings, never a broken file.
+
+### Where settings come from
+
+1. **Config stick (wins).** At boot, and whenever a USB drive is plugged in,
+   the box looks for `ezcam.conf` at the root of any USB drive (FAT32, exFAT or
+   NTFS; mounted read-only to read it). If found, it's merged over the saved
+   settings, saved to the data partition, and applied (restarting WiFi and the
+   pipeline as needed). The stick can then stay in or be pulled out.
+2. **Saved settings** on the internal drive, used when no stick is present.
+3. **Built-in defaults** for anything not set.
+
+Settings changed on the status page are saved to the internal drive. If a
+config stick is plugged in at the time, the page also writes the change to the
+stick, so the stick doesn't undo it on the next boot. If the stick can't be
+written, the page warns that the stick will override the change.
+
+The status page shows where the current settings came from (stick or saved).
 
 ### Config file: `ezcam.conf`
 
@@ -186,24 +231,30 @@ the builder's choice. It shows:
 
 ### One-time Beelink BIOS setup (documented, done once with a screen)
 
-- Boot order: USB first.
+- Boot order: internal drive first. The installer stick is chosen once from
+  the boot menu (the key varies by model, often F7 or F12).
 - "Restore on AC power loss" (or similar) set to **Power On**, so the box
   starts whenever it gets power.
 - Disable Secure Boot, unless the image ships a signed boot chain.
 
 ### Build and release
 
-- A single build script (mkosi recommended) produces `ezcam-<version>.img`.
+- A single build script (mkosi recommended) produces the installer image
+  `ezcam-installer-<version>.img`, which carries the system image the
+  installer writes to the internal drive.
   It runs locally inside Docker, so the build works on any machine.
 - GitHub Actions builds the image on every tagged release and attaches it to the release.
-- CI smoke test: boot the image in QEMU and check that the services start and
-  the status page responds. Optionally, test the pipeline with a fake
+- CI smoke test in QEMU: run the installer against a blank virtual disk, boot
+  the installed disk, check that the services start and the status page
+  responds, and check that a virtual USB drive's `ezcam.conf` is picked up. Optionally, test the pipeline with a fake
   `v4l2loopback` camera.
 
 ### User guide (README)
 
-A short, step-by-step guide: flash the stick → edit `ezcam.conf` → do the
-BIOS setup once → plug everything in → add the Media Source in Streamlabs.
+A short, step-by-step guide: flash the stick → edit `ezcam.conf` on it →
+connect a screen once, set the BIOS, boot the stick to install → unplug the
+screen, plug everything in → add the Media Source in Streamlabs. Plus how to
+change settings later (edit the file on the stick, plug it in) and how to update.
 Mention that a USB webcam works as a plug-in alternative. Plus T7 tips: set auto power off to Disable, use manual focus to hide the focus
 box, and keep the HDMI info display to a minimum.
 
@@ -217,13 +268,16 @@ These can't be settled from here and need testing on the real devices:
    If it does, that's a camera limit to document, not something to fix.
 3. The Beelink's CPU generation, and whether VA-API H.264 works on it.
 4. Whether the Beelink's WiFi chip supports access-point mode (for the setup
-   hotspot). If not, the fallback is plugging in Ethernet, or editing the
+   hotspot). If not, the fallback is plugging in Ethernet, or fixing the
    config on the stick.
+5. The Beelink's internal drive type (SATA or NVMe/eMMC), so the installer
+   targets the right disk. The installer should pick the single internal
+   non-USB disk, and refuse (with an on-screen message) if there are several.
 
 ## Left to the builder
 
-- Exact image tool (mkosi suggested), bootloader, and filesystem choices, as
-  long as the requirements above hold.
+- Exact image tool (mkosi suggested), installer mechanism, bootloader, and
+  filesystem choices, as long as the requirements above hold.
 - Web app language and framework, and its look.
 - Exact retry timings and watchdog thresholds.
 - Test strategy beyond the CI smoke test.
