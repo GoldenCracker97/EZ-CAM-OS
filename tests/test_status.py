@@ -1,0 +1,68 @@
+from ezcam.config import Config
+from ezcam.status import bitrate_mbps, summarize
+
+PIPE_CAMLINK = {
+    "camera": {"id": "x", "name": "Cam Link 4K", "kind": "camlink", "width": 1920, "height": 1080,
+               "fps": 59.94, "pixfmt": "NV12", "interlaced": False},
+    "camera_fallback": False,
+    "camera_setting": "auto",
+    "audio": {"kind": "usb-mic", "name": "Yeti"},
+    "encoder": "vaapi",
+    "status": "starting",
+}
+CFG_STATE = {"source": "usb", "stick_label": "STICK", "warnings": ["w1"]}
+
+
+def summary(pipeline=PIPE_CAMLINK, path_info=None, cfg=Config(hostname="cam"), **kw):
+    return summarize(cfg, pipeline, kw.get("config_state", CFG_STATE), path_info,
+                     kw.get("wifi", {"ssid": "Home", "signal": 70}), 12.0, kw.get("bitrate", 11.94))
+
+
+def test_streaming_summary():
+    s = summary(path_info={"ready": True, "readers": [{"type": "rtspSession"}, {"type": "webRTCSession"}]})
+    assert s["stream_url"] == "rtsp://cam.local:8554/camera" and s["camera_status"] == "streaming"
+    assert s["camera_label"] == "Streaming" and s["camera_name"] == "Cam Link 4K"
+    assert s["resolution"] == "1920x1080 @ 59.94 fps"
+    assert s["streamlabs_connected"] is True and s["bitrate_mbps"] == 11.9
+    assert s["encoder_label"] == "Hardware (Intel)" and s["audio_label"] == "USB mic: Yeti"
+    assert s["config_source"] == {"source": "usb", "stick_label": "STICK"}
+    assert s["warnings"] == ["w1"] and s["wifi"] == {"ssid": "Home", "signal": 70} and s["uptime_s"] == 12.0
+    assert s["camera_fallback_note"] is None
+
+
+def test_no_signal():
+    s = summary(path_info={"ready": False, "readers": []})
+    assert s["camera_status"] == "no_signal" and s["camera_label"] == "No camera signal"
+
+
+def test_no_camera():
+    s = summary(pipeline={**PIPE_CAMLINK, "camera": None, "audio": {"kind": "silent", "name": None},
+                          "encoder": "software"}, path_info=None, bitrate=None)
+    assert s["camera_status"] == "no_camera" and s["camera_label"] == "No camera connected"
+    assert s["resolution"] is None and s["audio_label"] == "No mic (silent audio)"
+    assert s["encoder_label"] == "Software" and s["bitrate_mbps"] is None and s["streamlabs_connected"] is False
+
+
+def test_empty_pipeline_state():
+    s = summarize(Config(), {}, {}, None, None, 1.0, None)
+    assert s["camera_status"] == "no_camera" and s["config_source"]["source"] == "default"
+
+
+def test_preview_only_is_not_streamlabs():
+    assert summary(path_info={"ready": True, "readers": [{"type": "webRTCSession"}]})["streamlabs_connected"] is False
+
+
+def test_webcam_mic_label():
+    s = summary(pipeline={**PIPE_CAMLINK, "audio": {"kind": "webcam-mic", "name": "C920"}})
+    assert s["audio_label"] == "Webcam mic: C920"
+
+
+def test_fallback_note():
+    s = summary(pipeline={**PIPE_CAMLINK, "camera_fallback": True})
+    assert s["camera_fallback_note"] == "Chosen camera not found, using automatic choice"
+
+
+def test_bitrate():
+    assert bitrate_mbps((0.0, 0), (2.0, 3_000_000)) == 12.0
+    assert bitrate_mbps(None, (1.0, 5)) is None
+    assert bitrate_mbps((1.0, 5), (1.0, 10)) is None
