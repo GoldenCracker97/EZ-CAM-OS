@@ -13,6 +13,7 @@ RUN set -e; \
       mkosi systemd systemd-container systemd-repart systemd-ukify systemd-boot-efi \
       erofs-utils dosfstools mtools fdisk util-linux e2fsprogs \
       live-build debootstrap xorriso squashfs-tools isolinux syslinux-common grub-efi-amd64-bin grub-pc-bin \
+      dctrl-tools grub-common fonts-dejavu-core librsvg2-bin bzip2 apt-utils \
       python3 git ca-certificates curl cpio zstd kmod rsync; \
     if ls /tmp/extra-ca/*.crt >/dev/null 2>&1; then \
       cp /tmp/extra-ca/*.crt /usr/local/share/ca-certificates/ && update-ca-certificates; \
