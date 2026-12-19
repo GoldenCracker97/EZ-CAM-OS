@@ -1,0 +1,24 @@
+#!/bin/sh
+# live-build settings for the EZ-RTSP-OS installer ISO.
+set -e
+lb config noauto \
+  --distribution trixie \
+  --architecture amd64 \
+  --archive-areas "main contrib non-free non-free-firmware" \
+  --binary-image iso-hybrid \
+  --bootloaders "grub-efi,syslinux" \
+  --debian-installer none \
+  --iso-volume EZCAM_INSTALL \
+  --iso-application "EZ-RTSP-OS installer" \
+  --iso-publisher "EZ-RTSP-OS" \
+  --memtest none \
+  --mirror-bootstrap http://deb.debian.org/debian/ \
+  --mirror-chroot-security http://deb.debian.org/debian-security/ \
+  --mirror-binary http://deb.debian.org/debian/ \
+  --mirror-binary-security http://deb.debian.org/debian-security/ \
+  --apt-recommends false \
+  --firmware-chroot false \
+  --firmware-binary false \
+  --build-with-chroot false \
+  --bootappend-live "boot=live components quiet live-config.noautologin" \
+  "${@}"

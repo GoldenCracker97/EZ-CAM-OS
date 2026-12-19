@@ -1,0 +1,5 @@
+#!/bin/sh
+# Start the installer on boot, on the first screen, instead of a login prompt.
+set -e
+systemctl enable ezcam-installer.service
+systemctl mask getty@tty1.service

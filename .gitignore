@@ -7,3 +7,5 @@ mkosi.output/
 os/**/mkosi.output/
 os/system/mkosi.extra/usr/local/bin/mediamtx
 os/system/mkosi.extra/usr/local/bin/mediamtx.version
+build/
+docker/extra-ca/*.crt

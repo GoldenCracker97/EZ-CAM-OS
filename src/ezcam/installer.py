@@ -72,7 +72,12 @@ def partition_path(disk: str, n: int) -> str:
 
 def install_steps(disk: Disk, esp_img: str, root_img: str) -> list[list[str]]:
     p = lambda n: partition_path(disk.path, n)  # noqa: E731
-    dd = lambda src, dst: ["dd", f"if={src}", f"of={dst}", "bs=4M", "conv=fsync", "status=progress"]  # noqa: E731
+
+    def dd(src: str, dst: str) -> list[str]:
+        if src.endswith(".zst"):
+            return ["bash", "-c", f"set -o pipefail; zstd -dc '{src}' | dd of={dst} bs=4M conv=fsync status=progress"]
+        return ["dd", f"if={src}", f"of={dst}", "bs=4M", "conv=fsync", "status=progress"]
+
     steps: list[list[str]] = []
     if not disk.has_ezcam_data:
         steps += [["wipefs", "-a", disk.path], ["sfdisk", disk.path, SFDISK_SENTINEL], ["udevadm", "settle"]]
@@ -85,9 +90,10 @@ def install_steps(disk: Disk, esp_img: str, root_img: str) -> list[list[str]]:
 
 def _find_images() -> tuple[str, str]:
     for d in IMAGE_DIRS:
-        esp, root = d / "esp.raw", d / "root.raw"
-        if esp.exists() and root.exists():
-            return str(esp), str(root)
+        for suffix in (".raw.zst", ".raw"):
+            esp, root = d / f"esp{suffix}", d / f"root{suffix}"
+            if esp.exists() and root.exists():
+                return str(esp), str(root)
     raise InstallError("The installer files are missing from this USB stick. Re-flash the stick and try again.")
 
 

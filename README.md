@@ -1,1 +1,193 @@
 # EZ-RTSP-OS
+
+Turn a small Intel mini PC into a plug-and-play **HDMI-to-network camera** for streaming.
+
+Your DSLR's HDMI output goes into an Elgato Cam Link 4K, which plugs into the mini PC. A USB mic plugs in too. The box joins your WiFi and serves one stream with video and mic audio. Streamlabs (or OBS) on your streaming computer picks up that stream and sends it to Twitch.
+
+```
+Canon T7 ──HDMI──▶ Cam Link 4K ──USB──▶ Beelink box ──WiFi──▶ Streamlabs ──▶ Twitch
+                                USB mic ──▶ ┘
+```
+
+You never need a screen or keyboard on the box after the one-time install.
+
+- **Stream address:** `rtsp://ezcam.local:8554/camera`
+- **Status page:** `http://ezcam.local`
+- **Settings:** one file, `ezcam.conf`, on any USB stick or SD card
+
+---
+
+## What you need
+
+- An Intel mini PC with a drive inside. Built and tested for the **Beelink BOXNUC7CJYH1** (Intel NUC7CJYH: Celeron J4005, Intel WiFi 9462, SD card slot, 2.5" SATA drive bay).
+- A camera:
+  - a camera with HDMI out plus an **Elgato Cam Link 4K** (or a similar USB capture device), or
+  - any standard **USB webcam**.
+- Optional: a **USB microphone**. Without one, the box uses a webcam's built-in mic if it has one, or sends silent audio. The NUC's own headphone/mic jack is never used.
+- **Two USB sticks** (or one used twice): one for the installer (4 GB or bigger), one for the settings file (any size). An SD card works for the settings file too.
+- A screen and keyboard **for the one-time install only**.
+
+> ⚠️ **Installing erases the box's internal drive completely.** Anything on it, including Windows, will be gone.
+
+---
+
+## 1. Flash the installer
+
+1. Download `ezcam-installer-<version>.iso` from the [Releases](../../releases) page.
+2. Write it to a USB stick (4 GB or bigger). Everything on the stick will be erased.
+   - **Windows:** [Rufus](https://rufus.ie). Pick the stick, pick the `.iso`, click **Start**. If Rufus asks about "ISOHybrid", choose **Write in DD Image mode**.
+   - **Mac / Windows / Linux:** [balenaEtcher](https://etcher.balena.io). Flash from file, select the stick, then click **Flash**.
+   - **Linux:** GNOME Disks → select the stick → ⋮ menu → **Restore Disk Image…**. Or from a terminal (replace `sdX` with your stick; check with `lsblk` first):
+
+     ```bash
+     sudo dd if=ezcam-installer-<version>.iso of=/dev/sdX bs=4M status=progress conv=fsync
+     ```
+
+## 2. Install (one time, with a screen)
+
+1. Connect a screen and keyboard to the Beelink and turn it on. Press **F2** (or **Del**) to open the BIOS settings.
+2. Change these three settings, then save and exit:
+   - **Boot order:** internal drive first.
+   - **After power loss** (sometimes "Restore on AC power loss"): **Power On**. The box then starts by itself whenever it gets power.
+   - **Secure Boot:** **Disabled**.
+3. Plug in the installer stick. Turn the box on and press **F10** (or **F7** / **F12**; it depends on the model) for the boot menu. Choose the USB stick.
+4. The installer starts on its own and shows its progress. It asks no questions. After a few minutes it says **"Done. Remove the USB stick, then power the box back on."** and switches off.
+5. Remove the installer stick. You can unplug the screen and keyboard now. You won't need them again.
+
+## 3. Make your settings stick
+
+1. Download [`ezcam.conf.example`](src/ezcam/ezcam.conf.example) (it's also on the status page later).
+2. Save it on any USB stick or SD card as **`ezcam.conf`**. FAT32, exFAT and NTFS all work. Put it in the top folder, not inside a folder.
+3. Open it in any text editor (Notepad is fine) and fill in your WiFi:
+
+   ```
+   wifi_ssid = YourWiFiName
+   wifi_password = YourWiFiPassword
+   ```
+
+   Everything else is optional. The file explains each setting. Your WiFi name and password are used exactly as written, including spaces and symbols.
+
+> Windows tip: if Notepad saves it as `ezcam.conf.txt`, that's fine; the box reads that too.
+
+## 4. Plug in and go
+
+1. Plug the camera (via the Cam Link), the mic and your settings stick into the box.
+2. Turn the camera on and plug in the box's power.
+3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi to see the status page with a live preview.
+
+The box remembers its settings, so you can take the settings stick out once it's running. It keeps using those settings, through restarts, until you plug in a stick with a new `ezcam.conf`.
+
+## 5. Add it to Streamlabs
+
+1. In Streamlabs, add a source: **Media Source**.
+2. Untick **Local File**.
+3. **Input:** `rtsp://ezcam.local:8554/camera`
+4. **Input format** (if there's a field for options): `rtsp_transport=tcp`. This makes WiFi streaming more reliable.
+5. Tick **Restart playback when source becomes active**, and set a **reconnect delay** (2–5 s) if offered.
+
+OBS works the same way (Media Source, untick Local File).
+
+> If `ezcam.local` doesn't work on your computer, use the box's IP address instead (shown in your router's device list), e.g. `rtsp://192.168.1.50:8554/camera`.
+
+---
+
+## Changing settings later
+
+Either:
+
+- **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. A new file **replaces** all the old settings, and anything you leave out goes back to its default.
+- **Use the status page:** `http://ezcam.local` → Settings. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
+
+## Choosing the camera
+
+With both a Cam Link and a webcam plugged in, the box uses the **Cam Link**. To use the webcam instead, pick it from the **Camera** dropdown on the status page, or put its name in `ezcam.conf`:
+
+```
+camera = HD Pro Webcam C920
+```
+
+If the chosen camera is unplugged, the box switches back to the automatic choice and says so on the status page.
+
+## If the box can't join your WiFi
+
+About 90 seconds after starting without a network, the box creates its own WiFi network:
+
+- **Network:** `EZCam-Setup`
+- **Password:** `ezcamsetup` (changeable with `setup_hotspot_password`)
+
+Join it with your phone. A setup page should open by itself; if not, go to **http://10.42.0.1**. Enter your WiFi details, and the box restarts and joins your WiFi. While the hotspot is on and nobody is connected to it, the box keeps retrying your WiFi every few minutes.
+
+You can also just fix `ezcam.conf` on the stick and plug it in. A network cable works too: wired Ethernet is used automatically.
+
+## Updating
+
+Flash the newer installer `.iso` to a stick and boot from it once, just like the first install. It sees the existing install, replaces the system, and **keeps your saved settings**.
+
+---
+
+## Canon T7 tips
+
+- **Auto power off:** set it to **Disable** in the camera menu, or the camera switches off mid-stream.
+- **Power:** use a dummy battery (AC adapter), not the battery.
+- **Overlays:** the T7 doesn't have a fully clean HDMI output, so some on-screen info may show on the stream. Switch the lens to **manual focus (MF)** to hide the focus box, and press **INFO** until the least information is shown. Check the result in the status page preview.
+- The T7 may stop HDMI output after about 30 minutes; see [docs/hardware-test.md](docs/hardware-test.md).
+
+## Troubleshooting
+
+Open **http://ezcam.local**:
+
+| Status page says | What to do |
+|---|---|
+| No camera connected | Check the Cam Link/webcam USB cable. |
+| No camera signal | The camera is off, asleep, or its HDMI cable is loose. |
+| Settings from: Not set up yet | Plug in a USB stick or SD card with `ezcam.conf` on it. |
+| Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |
+| Streamlabs: Not connected | Check the address in your Media Source (see step 5). |
+
+**Recent logs** at the bottom of the status page show what the box is doing.
+
+## Settings reference
+
+| Setting | Default | What it does |
+|---|---|---|
+| `wifi_ssid` | (none) | Your WiFi name. Required for WiFi. |
+| `wifi_password` | (none) | Your WiFi password. Leave empty for an open network. |
+| `wifi_country` | `US` | Two-letter country code for WiFi channels. |
+| `hostname` | `ezcam` | The box's name: `http://<hostname>.local`. |
+| `video_bitrate_mbps` | `12` | Stream quality, 1–50. Lower it if the picture stutters over weak WiFi. |
+| `camera` | `auto` | `auto`, or a camera name as shown on the status page. |
+| `framerate` | `auto` | `auto`, or a number up to 60. |
+| `setup_hotspot_password` | `ezcamsetup` | Password of the `EZCam-Setup` hotspot (8+ characters). |
+| `web_password` | (none) | Password for the status page. Any user name works. |
+| `ssh_enabled` / `ssh_password` | `false` | Remote login for troubleshooting (user `ezcam`). |
+
+The box also reads `ezcam.conf.txt`, uppercase `EZCAM.CONF`, Windows (CRLF) line endings and files saved by Notepad.
+
+---
+
+## For developers
+
+- `src/ezcam/`: the Python control software (settings, camera and mic detection, FFmpeg command, WiFi/hotspot, watchdog, web page, installer).
+- `os/system/`: the system image ([mkosi](https://github.com/systemd/mkosi), Debian 13). The root is read-only, settings live on a small data partition, and [MediaMTX](https://github.com/bluenviron/mediamtx) serves RTSP and the WebRTC preview.
+- `os/installer/`: the installer ISO ([live-build](https://live-team.pages.debian.net/live-manual/)).
+- Design: [docs/superpowers/specs/2026-12-19-ez-rtsp-os-design.md](docs/superpowers/specs/2026-12-19-ez-rtsp-os-design.md)
+
+Run the tests:
+
+```bash
+pip install pytest flask && python -m pytest
+```
+
+Build the installer ISO (needs Docker; output goes to `out/`):
+
+```bash
+scripts/build.sh
+```
+
+Test it in a virtual machine (needs QEMU and OVMF):
+
+```bash
+tests/vm/smoke.sh out/ezcam-installer-*.iso
+```
+
+CI builds the ISO on every push and attaches it to a GitHub release for `v*` tags.

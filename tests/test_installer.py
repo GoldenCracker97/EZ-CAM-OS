@@ -73,3 +73,9 @@ def test_sfdisk_script():
     s = sfdisk_script()
     assert "label: gpt" in s and 'name="ezcam-data"' in s and "size=4GiB" in s and "size=512MiB" in s
     assert "C12A7328-F81F-11D2-BA4B-00A0C93EC93B" in s and "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709" in s
+
+
+def test_compressed_images_are_streamed():
+    steps = install_steps(Disk("/dev/sda", 64 << 30, False), "/m/esp.raw.zst", "/m/root.raw.zst")
+    assert ["bash", "-c", "set -o pipefail; zstd -dc '/m/esp.raw.zst' | dd of=/dev/sda1 bs=4M conv=fsync status=progress"] in steps
+    assert ["bash", "-c", "set -o pipefail; zstd -dc '/m/root.raw.zst' | dd of=/dev/sda2 bs=4M conv=fsync status=progress"] in steps
