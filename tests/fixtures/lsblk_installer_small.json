@@ -1,0 +1,3 @@
+{"blockdevices": [
+  {"name": "/dev/sda", "type": "disk", "tran": "sata", "rm": false, "hotplug": false, "size": 4294967296, "partlabel": null}
+]}

@@ -1,0 +1,7 @@
+{"blockdevices": [
+  {"name": "/dev/sda", "type": "disk", "tran": "sata", "rm": false, "hotplug": false, "size": 128035676160, "partlabel": null,
+   "children": [
+     {"name": "/dev/sda1", "type": "part", "tran": null, "rm": false, "hotplug": false, "size": 536870912, "partlabel": "ezcam-esp"},
+     {"name": "/dev/sda2", "type": "part", "tran": null, "rm": false, "hotplug": false, "size": 4294967296, "partlabel": "ezcam-root"},
+     {"name": "/dev/sda3", "type": "part", "tran": null, "rm": false, "hotplug": false, "size": 123000000000, "partlabel": "ezcam-data"}]}
+]}

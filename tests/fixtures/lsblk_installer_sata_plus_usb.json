@@ -1,0 +1,7 @@
+{"blockdevices": [
+  {"name": "/dev/sda", "type": "disk", "tran": "sata", "rm": false, "hotplug": false, "size": 128035676160, "partlabel": null,
+   "children": [{"name": "/dev/sda1", "type": "part", "tran": null, "rm": false, "hotplug": false, "size": 524288000, "partlabel": "EFI system partition"}]},
+  {"name": "/dev/sdb", "type": "disk", "tran": "usb", "rm": true, "hotplug": true, "size": 15931539456, "partlabel": null},
+  {"name": "/dev/sr0", "type": "rom", "tran": "sata", "rm": true, "hotplug": false, "size": 1073741312, "partlabel": null},
+  {"name": "/dev/loop0", "type": "loop", "tran": null, "rm": false, "hotplug": false, "size": 900000000, "partlabel": null}
+]}

@@ -1,0 +1,75 @@
+import json
+
+import pytest
+from helpers import FIXTURES
+
+from ezcam.installer import Disk, InstallError, choose_target_disk, install_steps, partition_path, sfdisk_script
+
+
+def load(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def test_picks_single_internal_disk():
+    d = choose_target_disk(load("lsblk_installer_sata_plus_usb.json"))
+    assert d == Disk("/dev/sda", 128035676160, False)
+
+
+def test_string_flags_from_older_lsblk():
+    assert choose_target_disk(load("lsblk_installer_nvme_plus_usb.json")).path == "/dev/nvme0n1"
+
+
+def test_refuses_multiple_internal():
+    with pytest.raises(InstallError, match="/dev/sda"):
+        choose_target_disk(load("lsblk_installer_two_disks.json"))
+
+
+def test_refuses_none():
+    with pytest.raises(InstallError):
+        choose_target_disk(load("lsblk_installer_usb_only.json"))
+
+
+def test_ignores_emmc_boot_partitions():
+    assert choose_target_disk(load("lsblk_installer_emmc.json")).path == "/dev/mmcblk0"
+
+
+def test_ignores_sd_card():
+    d = choose_target_disk(load("lsblk_installer_sd_card.json"), sd_disks={"/dev/mmcblk0"})
+    assert d.path == "/dev/sda"
+
+
+def test_refuses_small_disk():
+    with pytest.raises(InstallError, match="8 GB"):
+        choose_target_disk(load("lsblk_installer_small.json"))
+
+
+def test_detects_existing_install():
+    assert choose_target_disk(load("lsblk_installer_existing.json")).has_ezcam_data
+
+
+def test_partition_paths():
+    assert partition_path("/dev/sda", 1) == "/dev/sda1"
+    assert partition_path("/dev/nvme0n1", 3) == "/dev/nvme0n1p3"
+    assert partition_path("/dev/mmcblk0", 2) == "/dev/mmcblk0p2"
+
+
+def test_fresh_steps():
+    steps = install_steps(Disk("/dev/sda", 64 << 30, False), "e.raw", "r.raw")
+    assert steps[0] == ["wipefs", "-a", "/dev/sda"]
+    assert ["sfdisk", "/dev/sda", "<sfdisk-script>"] in steps
+    assert ["dd", "if=e.raw", "of=/dev/sda1", "bs=4M", "conv=fsync", "status=progress"] in steps
+    assert ["dd", "if=r.raw", "of=/dev/sda2", "bs=4M", "conv=fsync", "status=progress"] in steps
+    assert ["mkfs.ext4", "-F", "-L", "ezcam-data", "/dev/sda3"] in steps
+    assert steps[-1] == ["sync"]
+
+
+def test_update_keeps_data():
+    steps = install_steps(Disk("/dev/sda", 64 << 30, True), "e.raw", "r.raw")
+    assert not any(s[0] in ("wipefs", "sfdisk", "mkfs.ext4") for s in steps)
+    assert ["dd", "if=r.raw", "of=/dev/sda2", "bs=4M", "conv=fsync", "status=progress"] in steps
+
+
+def test_sfdisk_script():
+    s = sfdisk_script()
+    assert "label: gpt" in s and 'name="ezcam-data"' in s and "size=4GiB" in s and "size=512MiB" in s
+    assert "C12A7328-F81F-11D2-BA4B-00A0C93EC93B" in s and "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709" in s

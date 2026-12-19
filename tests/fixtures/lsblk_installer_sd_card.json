@@ -1,0 +1,5 @@
+{"blockdevices": [
+  {"name": "/dev/sda", "type": "disk", "tran": "sata", "rm": false, "hotplug": false, "size": 128035676160, "partlabel": null},
+  {"name": "/dev/mmcblk0", "type": "disk", "tran": null, "rm": false, "hotplug": false, "size": 31914983424, "partlabel": null},
+  {"name": "/dev/sdb", "type": "disk", "tran": "usb", "rm": true, "hotplug": true, "size": 15931539456, "partlabel": null}
+]}
