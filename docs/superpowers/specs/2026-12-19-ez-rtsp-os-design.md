@@ -1,0 +1,215 @@
+# EZ-RTSP-OS — Design
+
+Date: 2026-12-19
+Status: Draft for approval
+
+## Intent
+
+A headless, plug-and-play box that turns a DSLR into a network camera. Her
+Canon Rebel T7's HDMI output goes into an Elgato Cam Link 4K, which plugs into
+an old Intel Beelink mini PC. A USB mic also plugs into the Beelink. The box
+joins the home WiFi and serves one RTSP stream (video + mic audio). Streamlabs
+on her computer pulls that stream as a Media Source and handles going live on
+Twitch.
+
+The point: she gets DSLR picture quality on stream without running cables to
+her streaming PC, and the box needs no attention. You plug it in and it works.
+
+## Hardware (decided)
+
+- Camera: Canon EOS Rebel T7, powered by a dummy battery (AC adapter).
+- Capture: Elgato Cam Link 4K (USB 3, standard UVC video device).
+- Computer: an older Intel Beelink mini PC. No display, no keyboard in normal use.
+- Audio: a USB microphone plugged into the Beelink.
+- Network: home WiFi. Ethernet is used automatically if plugged in (builder's call, see below).
+
+## Goals
+
+1. **Plug and play.** Flash a USB stick, put the WiFi details in one config file
+   on it, plug the stick into the Beelink, power on. The stream comes up with
+   nothing else to do.
+2. **One fixed stream address**, the same every boot: `rtsp://ezcam.local:8554/camera`.
+   She adds it to Streamlabs once.
+3. **Quality.** 1080p with the Intel hardware encoder, at a high bitrate,
+   since the stream only crosses the home network.
+4. **Mic audio in sync with the video**, both captured on the box.
+5. **Self-healing.** If the camera, Cam Link, mic or WiFi drops out, the box
+   recovers by itself with no reboot or screen needed.
+6. **Safe to pull the power** at any time without corrupting anything.
+7. **Headless.** A status web page at `http://ezcam.local` stands in for a screen.
+8. **Recoverable without a screen.** If WiFi can't be joined, the box starts its
+   own setup hotspot.
+
+## Non-goals (v1)
+
+- Streaming directly to Twitch. Streamlabs does that.
+- Overlays, scenes or switching on the box.
+- More than one camera or stream.
+- Access from outside the home network.
+- Over-the-air updates. Updating means re-flashing the USB stick (the guide says to copy `ezcam.conf` off first and put it back after).
+- Support for Raspberry Pi or other non-x86 hardware.
+- Fixing the T7's on-screen overlays over HDMI. That's a camera limitation,
+  covered by tips in the user guide.
+
+## Anti-goals (failure even if it "works")
+
+- Needing a screen or keyboard after the one-time BIOS setup.
+- A stream that silently dies and only comes back after a reboot.
+- Audio that drifts out of sync with the video over a long stream.
+- A config change that needs Linux knowledge (SSH, editing system files).
+- A power cut that leaves the stick unbootable.
+
+## Approaches considered
+
+1. **Custom Debian-based image (chosen).** A build script produces one disk
+   image, flashed to a USB stick. It uses standard Debian packages, so Intel
+   WiFi, VA-API encoding, UVC capture and USB audio work out of the box. Root
+   is read-only. Trade-off: a 1–2 GB image and a boot of about 20–30 s.
+2. **Buildroot appliance.** Tiny, fast-booting and very robust, but getting
+   firmware, VA-API and audio right costs much more effort, and changes are slower.
+3. **Install script on stock Ubuntu.** Quickest to write, but needs a manual OS
+   install (which needs a screen), is easy to corrupt, and isn't plug and play.
+
+Picked: option 1. It's the most reliable result for the least effort on Intel hardware.
+
+## How it works
+
+### Boot media and partitions
+
+The image is flashed to a USB stick (with balenaEtcher or Raspberry Pi Imager).
+The Beelink boots from the stick, and nothing is written to its internal drive.
+
+- **Boot/config partition (FAT32, label `EZCAM`).** Holds the bootloader and
+  `ezcam.conf`. It's visible when the stick is plugged into any Windows or Mac
+  computer. Mounted read-only at runtime, and remounted read-write only for the
+  moment the web page saves settings.
+- **Root filesystem: read-only** (squashfs or erofs), with tmpfs for `/var`,
+  `/tmp` and logs. Pulling the power can't corrupt it.
+
+### Config file: `ezcam.conf`
+
+Plain `key = value` text with comments, shipped with sensible defaults. Only
+the WiFi lines are required. Proposed keys:
+
+```
+# Required
+wifi_ssid = MyNetwork
+wifi_password = secret
+# Optional (defaults shown)
+wifi_country = US
+hostname = ezcam
+video_bitrate_mbps = 12
+framerate = auto          # use whatever the Cam Link reports
+setup_hotspot_password = ezcamsetup
+web_password =            # empty = no password on the status page
+ssh_enabled = false
+```
+
+A missing or invalid value falls back to its default, and the status page
+shows a warning. The box should never fail to boot because of a typo.
+
+### Video and audio pipeline
+
+- **MediaMTX** is the RTSP server. It serves `rtsp://<host>:8554/camera`, and
+  its built-in WebRTC/HLS output gives the status page a live preview at no extra cost.
+- **FFmpeg** (managed by a systemd service) captures and encodes:
+  - Video from the Cam Link via V4L2 at whatever resolution and frame rate the
+    Cam Link reports (expected 1080p). Deinterlace if the signal is interlaced.
+  - H.264 with VA-API (`h264_vaapi`), falling back to `libx264 -preset veryfast`
+    if VA-API isn't available. Ship both the `iHD` and `i965` VA drivers, since
+    the Beelink's exact CPU generation is unknown.
+  - Constant-ish bitrate at `video_bitrate_mbps`, keyframe every 1 s so
+    Streamlabs recovers quickly after a drop, no B-frames, for low latency.
+  - Audio from the USB mic via ALSA, encoded as AAC 48 kHz. Video and audio
+    come from the same FFmpeg process with wall-clock timestamps, to keep them in sync.
+  - If no mic is connected, send silent audio so the stream layout stays the same.
+  - Camera HDMI audio is ignored.
+- **Device detection:** find the Cam Link and the mic by USB ID or name, not by
+  `/dev/videoN` order. Cam Link USB ID `0fd9:0066` (verify on hardware). The mic
+  is the first USB audio capture device that isn't the Cam Link.
+
+### Self-healing
+
+- The pipeline service restarts automatically on failure, with backoff
+  (e.g. 2 s, up to 10 s).
+- udev rules restart the pipeline when the Cam Link or mic is plugged in or
+  unplugged.
+- If the camera is off or sends no signal, keep retrying quietly and report
+  "No camera signal" on the status page.
+- A watchdog checks that frames are actually flowing (via the MediaMTX API).
+  If they stall for more than about 10 s, it restarts the pipeline.
+- In the user guide, note that the Streamlabs Media Source needs "reconnect"
+  enabled and the RTSP transport set to TCP for WiFi reliability.
+
+### Networking
+
+- **NetworkManager** manages WiFi from `ezcam.conf`. Ethernet, if plugged in,
+  is used automatically and preferred.
+- The hostname comes from the config (default `ezcam`) and is announced with
+  Avahi/mDNS, so `ezcam.local` works from Windows 10+, macOS and phones.
+- **Setup hotspot:** if WiFi hasn't connected within about 90 s of boot,
+  start an access point called `EZCam-Setup` (WPA2, password from config,
+  default `ezcamsetup`). The setup page opens at `http://10.42.0.1`, where she
+  can enter WiFi details, save, and reboot. While the hotspot runs, the box
+  keeps retrying the configured WiFi.
+
+### Status web page (port 80)
+
+A small, simple web app. Python with a light framework is fine; the language is
+the builder's choice. It shows:
+
+- Live preview, from MediaMTX WebRTC.
+- Status: camera signal (resolution/fps), mic detected, encoder in use
+  (hardware or software), current bitrate, whether Streamlabs is connected,
+  WiFi network and signal strength, uptime.
+- The stream address, with a copy button.
+- Settings: WiFi, bitrate, hostname. Saving writes `ezcam.conf` and restarts
+  the affected services.
+- Recent logs, for headless troubleshooting.
+- Optional password if `web_password` is set.
+
+### One-time Beelink BIOS setup (documented, done once with a screen)
+
+- Boot order: USB first.
+- "Restore on AC power loss" (or similar) set to **Power On**, so the box
+  starts whenever it gets power.
+- Disable Secure Boot, unless the image ships a signed boot chain.
+
+### Build and release
+
+- A single build script (mkosi recommended) produces `ezcam-<version>.img`.
+  It runs locally inside Docker, so the build works on any machine.
+- GitHub Actions builds the image on every tagged release and attaches it to the release.
+- CI smoke test: boot the image in QEMU and check that the services start and
+  the status page responds. Optionally, test the pipeline with a fake
+  `v4l2loopback` camera.
+
+### User guide (README)
+
+A short, step-by-step guide: flash the stick → edit `ezcam.conf` → do the
+BIOS setup once → plug everything in → add the Media Source in Streamlabs.
+Plus T7 tips: set auto power off to Disable, use manual focus to hide the focus
+box, and keep the HDMI info display to a minimum.
+
+## Hardware unknowns to verify early
+
+These can't be settled from here and need testing on the real devices:
+
+1. What the T7 actually outputs over HDMI in live view: resolution, interlaced
+   or progressive, and which overlays appear.
+2. Whether the T7 stops HDMI output after about 30 minutes in live view.
+   If it does, that's a camera limit to document, not something to fix.
+3. The Beelink's CPU generation, and whether VA-API H.264 works on it.
+4. Whether the Beelink's WiFi chip supports access-point mode (for the setup
+   hotspot). If not, the fallback is plugging in Ethernet, or editing the
+   config on the stick.
+
+## Left to the builder
+
+- Exact image tool (mkosi suggested), bootloader, and filesystem choices, as
+  long as the requirements above hold.
+- Web app language and framework, and its look.
+- Exact retry timings and watchdog thresholds.
+- Test strategy beyond the CI smoke test.
+- Ethernet preference. Proposed: prefer wired when present.
+- RTSP stream has no password by default (home network only). Adding an optional `rtsp_password` is fine if cheap.
