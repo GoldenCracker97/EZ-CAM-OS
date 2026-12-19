@@ -1,0 +1,142 @@
+"""Find cameras and microphones from sysfs, and pick which to use."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+CAMLINK_IDS = {("0fd9", "0066")}
+
+
+@dataclass(frozen=True)
+class Camera:
+    id: str
+    name: str
+    dev: str
+    kind: Literal["camlink", "webcam"]
+    usb_path: str
+    vid: str
+    pid: str
+
+
+@dataclass(frozen=True)
+class Mic:
+    card_id: str
+    name: str
+    alsa_device: str
+    usb_path: str
+    vid: str
+    pid: str
+
+
+@dataclass(frozen=True)
+class AudioSource:
+    kind: Literal["usb-mic", "webcam-mic", "silent"]
+    mic: Mic | None
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _usb_device(node: Path) -> Path | None:
+    """Walk up from a class node's device link to the USB device directory."""
+    try:
+        cur = (node / "device").resolve()
+    except OSError:
+        return None
+    for _ in range(8):
+        if (cur / "idVendor").exists():
+            return cur
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+
+def list_cameras(sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev")) -> list[Camera]:
+    base = Path(sys_root) / "class" / "video4linux"
+    if not base.is_dir():
+        return []
+    result = []
+    for node in base.iterdir():
+        if _read(node / "index") != "0":
+            continue
+        usb = _usb_device(node)
+        if usb is None:
+            continue
+        vid, pid = _read(usb / "idVendor"), _read(usb / "idProduct")
+        kind = "camlink" if (vid, pid) in CAMLINK_IDS else "webcam"
+        result.append(
+            Camera(
+                id=f"{vid}:{pid}@{usb.name}",
+                name=_read(node / "name") or usb.name,
+                dev=str(Path(dev_root) / node.name),
+                kind=kind,
+                usb_path=usb.name,
+                vid=vid,
+                pid=pid,
+            )
+        )
+    return sorted(result, key=lambda c: c.usb_path)
+
+
+def list_mics(sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc")) -> list[Mic]:
+    base = Path(sys_root) / "class" / "sound"
+    if not base.is_dir():
+        return []
+    result = []
+    for node in base.iterdir():
+        if not node.name.startswith("card") or not node.name[4:].isdigit():
+            continue
+        proc = Path(proc_root) / "asound" / node.name
+        if not any(proc.glob("pcm*c")):
+            continue
+        usb = _usb_device(node)
+        if usb is None:
+            continue
+        vid, pid = _read(usb / "idVendor"), _read(usb / "idProduct")
+        if (vid, pid) in CAMLINK_IDS:
+            continue
+        card_id = _read(node / "id") or _read(proc / "id")
+        result.append(
+            Mic(
+                card_id=card_id,
+                name=_read(usb / "product") or card_id,
+                alsa_device=f"plughw:CARD={card_id},DEV=0",
+                usb_path=usb.name,
+                vid=vid,
+                pid=pid,
+            )
+        )
+    return sorted(result, key=lambda m: m.usb_path)
+
+
+def select_camera(cameras: list[Camera], setting: str) -> tuple[Camera | None, bool]:
+    def auto() -> Camera | None:
+        for c in cameras:
+            if c.kind == "camlink":
+                return c
+        return cameras[0] if cameras else None
+
+    if setting.lower() == "auto":
+        return auto(), False
+    for c in cameras:
+        if c.name.lower() == setting.lower():
+            return c, False
+    return auto(), True
+
+
+def select_audio(mics: list[Mic], camera: Camera | None, cameras: list[Camera]) -> AudioSource:
+    camera_paths = {c.usb_path for c in cameras}
+    for m in mics:
+        if m.usb_path not in camera_paths:
+            return AudioSource("usb-mic", m)
+    if camera is not None:
+        for m in mics:
+            if m.usb_path == camera.usb_path:
+                return AudioSource("webcam-mic", m)
+    return AudioSource("silent", None)
