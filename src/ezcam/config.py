@@ -1,0 +1,241 @@
+"""Parse, validate and render ezcam.conf.
+
+A config file must never stop the box from working: anything invalid falls
+back to its default and produces a warning instead.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+from .state import write_bytes_atomic
+
+
+@dataclass(frozen=True)
+class Config:
+    wifi_ssid: str = ""
+    wifi_password: str = ""
+    wifi_country: str = "US"
+    hostname: str = "ezcam"
+    video_bitrate_mbps: int = 12
+    camera: str = "auto"
+    framerate: int | None = None  # None means auto
+    setup_hotspot_password: str = "ezcamsetup"
+    web_password: str = ""
+    ssh_enabled: bool = False
+    ssh_password: str = ""
+
+
+@dataclass
+class ParseResult:
+    config: Config
+    warnings: list[str] = field(default_factory=list)
+
+
+KEYS = [f.name for f in fields(Config)]
+VERBATIM_KEYS = {
+    "wifi_ssid",
+    "wifi_password",
+    "setup_hotspot_password",
+    "web_password",
+    "ssh_password",
+}
+_HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+_INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
+_TRUE = {"true", "yes", "on", "1"}
+_FALSE = {"false", "no", "off", "0"}
+
+
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        return value[1:-1]
+    return value
+
+
+def _valid_wifi_password(pw: str) -> bool:
+    if pw == "":
+        return True
+    if len(pw) == 64 and all(c in "0123456789abcdefABCDEF" for c in pw):
+        return True
+    return 8 <= len(pw) <= 63
+
+
+def parse(text: str) -> ParseResult:
+    raw: dict[str, str] = {}
+    warnings: list[str] = []
+    for n, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "=" not in stripped:
+            warnings.append(f"line {n} not understood (expected 'name = value'): {stripped[:40]}")
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip().lower()
+        if key not in KEYS:
+            warnings.append(f"Unknown setting '{key}' on line {n} was ignored")
+            continue
+        if key in VERBATIM_KEYS:
+            value = _unquote(value.strip())
+        else:
+            value = _unquote(_INLINE_COMMENT_RE.sub("", value).strip())
+        if key in raw:
+            warnings.append(f"{key} is set more than once; using the last one (line {n})")
+        raw[key] = value
+
+    values: dict[str, object] = {}
+    defaults = Config()
+
+    def bad(key: str, why: str) -> None:
+        warnings.append(f"{key}: {why}; using default '{_render_value(key, getattr(defaults, key))}'")
+
+    ssid = raw.get("wifi_ssid", "")
+    values["wifi_ssid"] = ssid
+    if not ssid:
+        warnings.append("wifi_ssid is not set; the box will start the EZCam-Setup hotspot")
+    elif len(ssid.encode()) > 32:
+        warnings.append("wifi_ssid is longer than 32 bytes; WiFi may not connect")
+
+    if "wifi_password" in raw:
+        pw = raw["wifi_password"]
+        values["wifi_password"] = pw
+        if not _valid_wifi_password(pw):
+            warnings.append("wifi_password should be 8-63 characters; WiFi may not connect")
+
+    if "wifi_country" in raw:
+        v = raw["wifi_country"]
+        if len(v) == 2 and v.isalpha():
+            values["wifi_country"] = v.upper()
+        else:
+            bad("wifi_country", "must be a 2-letter country code")
+
+    if "hostname" in raw:
+        v = raw["hostname"].lower()
+        if _HOSTNAME_RE.match(v):
+            values["hostname"] = v
+        else:
+            bad("hostname", "may only use letters, numbers and dashes")
+
+    if "video_bitrate_mbps" in raw:
+        try:
+            v = float(raw["video_bitrate_mbps"])
+        except ValueError:
+            v = -1
+        if 1 <= v <= 50:
+            values["video_bitrate_mbps"] = int(round(v))
+        else:
+            bad("video_bitrate_mbps", "must be a number from 1 to 50")
+
+    if "camera" in raw:
+        v = raw["camera"]
+        if not v:
+            bad("camera", "is empty")
+        else:
+            values["camera"] = "auto" if v.lower() == "auto" else v
+
+    if "framerate" in raw:
+        v = raw["framerate"]
+        if v.lower() == "auto":
+            values["framerate"] = None
+        elif v.isdigit() and 1 <= int(v) <= 60:
+            values["framerate"] = int(v)
+        else:
+            bad("framerate", "must be 'auto' or a number from 1 to 60")
+
+    if "setup_hotspot_password" in raw:
+        v = raw["setup_hotspot_password"]
+        if 8 <= len(v) <= 63:
+            values["setup_hotspot_password"] = v
+        else:
+            bad("setup_hotspot_password", "must be 8-63 characters")
+
+    if "web_password" in raw:
+        values["web_password"] = raw["web_password"]
+
+    if "ssh_password" in raw:
+        values["ssh_password"] = raw["ssh_password"]
+
+    if "ssh_enabled" in raw:
+        v = raw["ssh_enabled"].lower()
+        if v in _TRUE:
+            values["ssh_enabled"] = True
+        elif v in _FALSE:
+            values["ssh_enabled"] = False
+        else:
+            bad("ssh_enabled", "must be true or false")
+
+    if values.get("ssh_enabled") and len(str(values.get("ssh_password", ""))) < 8:
+        warnings.append("ssh_password must be at least 8 characters to enable SSH; SSH stays off")
+        values["ssh_enabled"] = False
+
+    return ParseResult(Config(**values), warnings)
+
+
+def read_text_file(path: Path) -> str:
+    data = Path(path).read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def _render_value(key: str, value: object) -> str:
+    if key == "framerate":
+        return "auto" if value is None else str(value)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    s = str(value)
+    if key in VERBATIM_KEYS and s and (s != s.strip() or s.startswith('"')):
+        return f'"{s}"'
+    return s
+
+
+def to_text(cfg: Config) -> str:
+    v = {k: _render_value(k, getattr(cfg, k)) for k in KEYS}
+
+    def line(key: str) -> str:
+        return f"{key} = {v[key]}".rstrip() if not v[key] else f"{key} = {v[key]}"
+
+    return (
+        "# EZ-RTSP-OS settings. Save this file as ezcam.conf on any USB stick.\n"
+        "# Passwords and the WiFi name are used exactly as written.\n"
+        "\n"
+        "# Required\n"
+        f"{line('wifi_ssid')}\n"
+        f"{line('wifi_password')}\n"
+        "\n"
+        "# Optional (defaults shown)\n"
+        f"{line('wifi_country')}\n"
+        f"{line('hostname')}\n"
+        f"{line('video_bitrate_mbps')}\n"
+        "# auto = Cam Link if present, else first webcam;\n"
+        "# or a camera name as shown on the status page\n"
+        f"{line('camera')}\n"
+        "# auto = use whatever the camera reports\n"
+        f"{line('framerate')}\n"
+        f"{line('setup_hotspot_password')}\n"
+        "# empty = no password on the status page\n"
+        f"{line('web_password')}\n"
+        f"{line('ssh_enabled')}\n"
+        "# needed (8+ characters) when ssh_enabled = true; user name is ezcam\n"
+        f"{line('ssh_password')}\n"
+    )
+
+
+def changed_keys(old: Config, new: Config) -> set[str]:
+    return {k for k in KEYS if getattr(old, k) != getattr(new, k)}
+
+
+def save_atomic(path: Path, text: str) -> None:
+    write_bytes_atomic(Path(path), text.encode("utf-8"))
+
+
+def load_saved(path: Path) -> ParseResult:
+    path = Path(path)
+    if not path.exists():
+        return ParseResult(Config(), [])
+    try:
+        return parse(read_text_file(path))
+    except OSError as e:
+        return ParseResult(Config(), [f"Saved settings could not be read ({e}); using defaults"])

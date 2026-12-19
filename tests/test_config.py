@@ -1,0 +1,140 @@
+from pathlib import Path
+
+import ezcam
+from ezcam.config import (
+    Config,
+    changed_keys,
+    load_saved,
+    parse,
+    read_text_file,
+    save_atomic,
+    to_text,
+)
+
+
+def test_defaults_when_empty():
+    r = parse("")
+    assert r.config == Config()
+    assert any("wifi_ssid" in w for w in r.warnings)
+
+
+def test_basic_values():
+    r = parse(
+        "wifi_ssid = Home\nwifi_password = hunter22\nvideo_bitrate_mbps = 20\n"
+        "framerate = 30\ncamera = Cam Link 4K\n"
+    )
+    assert (r.config.wifi_ssid, r.config.wifi_password) == ("Home", "hunter22")
+    assert r.config.video_bitrate_mbps == 20 and r.config.framerate == 30
+    assert r.config.camera == "Cam Link 4K" and r.warnings == []
+
+
+def test_bom_and_crlf(tmp_path):
+    p = tmp_path / "ezcam.conf"
+    p.write_bytes(b"\xef\xbb\xbfwifi_ssid = Home\r\nwifi_password = hunter22\r\n")
+    r = parse(read_text_file(p))
+    assert r.config.wifi_ssid == "Home" and r.config.wifi_password == "hunter22"
+
+
+def test_cp1252_fallback(tmp_path):
+    p = tmp_path / "ezcam.conf"
+    p.write_bytes("wifi_ssid = Caf\xe9\n".encode("cp1252"))
+    assert parse(read_text_file(p)).config.wifi_ssid == "Café"
+
+
+def test_password_kept_verbatim():
+    r = parse("wifi_ssid = My Net # 2\nwifi_password = pa#ss = w0rd  \n")
+    assert r.config.wifi_ssid == "My Net # 2"
+    assert r.config.wifi_password == "pa#ss = w0rd"
+    assert parse('wifi_password = "  spaced  "\n').config.wifi_password == "  spaced  "
+
+
+def test_inline_comment_stripped_for_normal_keys():
+    assert parse("camera = auto   # comment\n").config.camera == "auto"
+
+
+def test_invalid_values_fall_back_with_warning():
+    r = parse(
+        "wifi_ssid=x\nvideo_bitrate_mbps = lots\nhostname = Bad_Name\nframerate = 500\n"
+        "setup_hotspot_password = short\nssh_enabled = maybe\n"
+    )
+    c = r.config
+    assert (
+        c.video_bitrate_mbps,
+        c.hostname,
+        c.framerate,
+        c.setup_hotspot_password,
+        c.ssh_enabled,
+    ) == (12, "ezcam", None, "ezcamsetup", False)
+    for key in (
+        "video_bitrate_mbps",
+        "hostname",
+        "framerate",
+        "setup_hotspot_password",
+        "ssh_enabled",
+    ):
+        assert any(key in w for w in r.warnings), key
+
+
+def test_hostname_lowercased_and_country_uppercased():
+    c = parse("wifi_ssid=x\nhostname = MyCam\nwifi_country = gb\n").config
+    assert c.hostname == "mycam" and c.wifi_country == "GB"
+
+
+def test_bitrate_decimal_rounded():
+    assert parse("wifi_ssid=x\nvideo_bitrate_mbps = 15.6\n").config.video_bitrate_mbps == 16
+
+
+def test_odd_wifi_password_kept_with_warning():
+    r = parse("wifi_ssid=x\nwifi_password = short\n")
+    assert r.config.wifi_password == "short"
+    assert any("wifi_password" in w for w in r.warnings)
+
+
+def test_unknown_key_and_garbage_line_warn():
+    r = parse("wifi_ssid=x\ncolour = blue\njust some words\n")
+    assert any("colour" in w for w in r.warnings)
+    assert any("line 3" in w for w in r.warnings)
+
+
+def test_duplicate_key_last_wins():
+    r = parse("wifi_ssid=a\nwifi_ssid=b\n")
+    assert r.config.wifi_ssid == "b" and any("wifi_ssid" in w for w in r.warnings)
+
+
+def test_ssh_needs_password():
+    r = parse("wifi_ssid=x\nssh_enabled = yes\nssh_password = abc\n")
+    assert r.config.ssh_enabled is False
+    assert any("ssh_password" in w for w in r.warnings)
+
+
+def test_round_trip():
+    c = Config(
+        wifi_ssid="Home",
+        wifi_password=" pad ",
+        framerate=30,
+        ssh_enabled=True,
+        ssh_password="longenough",
+    )
+    assert parse(to_text(c)).config == c
+
+
+def test_round_trip_password_with_quote_and_hash():
+    c = Config(wifi_ssid='"quoted" # net', wifi_password='p"w#rd = 1')
+    assert parse(to_text(c)).config == c
+
+
+def test_example_file_matches_defaults():
+    example = (Path(ezcam.__file__).parent / "ezcam.conf.example").read_text()
+    assert example == to_text(Config())
+
+
+def test_changed_keys():
+    assert changed_keys(Config(), Config(hostname="cam2", camera="x")) == {"hostname", "camera"}
+
+
+def test_save_atomic_and_load_saved(tmp_path):
+    p = tmp_path / "ezcam.conf"
+    save_atomic(p, to_text(Config(wifi_ssid="Home")))
+    assert load_saved(p).config.wifi_ssid == "Home"
+    assert not list(tmp_path.glob("*.tmp"))
+    assert load_saved(tmp_path / "missing.conf").config == Config()

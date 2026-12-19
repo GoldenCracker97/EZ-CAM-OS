@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+out/
+mkosi.output/
+os/**/mkosi.output/
+os/mkosi.images/system/mkosi.extra/usr/local/bin/mediamtx
