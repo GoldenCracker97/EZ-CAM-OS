@@ -1,0 +1,92 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+let settingsLoaded = false;
+
+function fmtUptime(s) {
+  s = Math.floor(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`;
+}
+
+async function refresh() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    const live = $("live");
+    live.textContent = s.camera_label;
+    live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
+    $("stream_url").textContent = s.stream_url;
+    $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
+    $("resolution").textContent = s.resolution || "–";
+    $("audio").textContent = s.audio_label;
+    $("encoder").textContent = s.encoder_label;
+    $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
+    $("streamlabs").textContent = s.streamlabs_connected ? "Connected" : "Not connected";
+    $("wifi").textContent = s.wifi ? `${s.wifi.ssid} (${s.wifi.signal}%)` : "Not on WiFi";
+    const src = s.config_source || {};
+    $("source").textContent = src.source === "usb" ? `USB stick / SD card${src.stick_label ? " (" + src.stick_label + ")" : ""}`
+      : src.source === "saved" ? "Saved on the box" : "Not set up yet";
+    $("uptime").textContent = fmtUptime(s.uptime_s);
+    const w = $("warnings");
+    w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+    if (!settingsLoaded) {
+      const form = $("settings");
+      form.hostname.value = s.stream_url.replace(/^rtsp:\/\/|\.local:.*$/g, "");
+      if (s.wifi) form.wifi_ssid.value = s.wifi.ssid;
+      settingsLoaded = true;
+    }
+  } catch (e) {
+    $("live").textContent = "Can't reach the box";
+    $("live").className = "pill pill-off";
+  }
+}
+
+async function loadCameras() {
+  const cams = await (await fetch("/api/cameras")).json();
+  const sel = $("camera_select");
+  sel.replaceChildren(...cams.map((c) => {
+    const o = document.createElement("option");
+    o.value = c.name;
+    o.textContent = c.kind === "auto" ? "Automatic (Cam Link first)" : `${c.name} (${c.kind === "camlink" ? "Cam Link" : "webcam"})`;
+    return o;
+  }));
+}
+
+async function post(values) {
+  const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(values)});
+  const data = await r.json();
+  const msgs = [data.ok ? "Saved." : (data.error || "Not saved.")];
+  if (data.stick_message) msgs.push(data.stick_message);
+  if (data.warnings && data.warnings.length) msgs.push(...data.warnings);
+  $("save_result").textContent = msgs.join(" ");
+}
+
+$("copy").addEventListener("click", async () => {
+  const text = $("stream_url").textContent;
+  try { await navigator.clipboard.writeText(text); } catch (e) {
+    const r = document.createRange(); r.selectNode($("stream_url"));
+    getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+  }
+  $("copy").textContent = "Copied";
+  setTimeout(() => ($("copy").textContent = "Copy"), 1500);
+});
+
+$("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
+
+$("settings").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target, values = {};
+  if (f.wifi_ssid.value) values.wifi_ssid = f.wifi_ssid.value;
+  if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
+  if (f.video_bitrate_mbps.value) values.video_bitrate_mbps = f.video_bitrate_mbps.value;
+  if (f.hostname.value) values.hostname = f.hostname.value;
+  post(values);
+  f.wifi_password.value = "";
+});
+
+$("logs_box").addEventListener("toggle", async (e) => {
+  if (e.target.open) $("logs").textContent = await (await fetch("/api/logs")).text();
+});
+
+loadCameras();
+refresh();
+setInterval(refresh, 2000);

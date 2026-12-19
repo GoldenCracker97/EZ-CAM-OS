@@ -1,0 +1,66 @@
+"""Real side effects for the web app (the tests use a fake)."""
+from __future__ import annotations
+
+import subprocess
+import time
+from pathlib import Path
+
+from ..apply import run_actions
+from ..configsource import SystemMounter, write_back
+from ..devices import list_cameras
+from ..network import parse_hotspot_active, parse_wifi_status
+from ..paths import CONFIG_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
+from ..state import read_json
+from ..status import fetch_path_info
+
+
+def _out(args: list[str], timeout: float = 10) -> str:
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+class System:
+    def saved_config_path(self) -> Path:
+        return SAVED_CONFIG
+
+    def pipeline_state(self) -> dict:
+        return read_json(PIPELINE_STATE, {})
+
+    def config_state(self) -> dict:
+        return read_json(CONFIG_STATE, {})
+
+    def path_info(self):
+        return fetch_path_info()
+
+    def wifi_status(self):
+        return parse_wifi_status(_out(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi"]))
+
+    def uptime_s(self) -> float:
+        try:
+            return float(Path("/proc/uptime").read_text().split()[0])
+        except (OSError, ValueError, IndexError):
+            return time.monotonic()
+
+    def cameras(self):
+        return list_cameras()
+
+    def hotspot_active(self) -> bool:
+        return parse_hotspot_active(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))
+
+    def logs(self, lines: int) -> str:
+        return _out(["journalctl", "-n", str(lines), "--no-pager", "-o", "short",
+                     "-u", "ezcam-*", "-u", "mediamtx"], timeout=15) or "No logs available."
+
+    def run_actions(self, actions, cfg) -> None:
+        run_actions(actions, cfg)
+
+    def write_back(self, text: str):
+        device = self.config_state().get("stick_device")
+        if not device or not Path(device).exists():
+            return None
+        return write_back(device, text, SystemMounter(), USB_MOUNT_DIR)
+
+    def reboot_soon(self) -> None:
+        subprocess.run(["systemd-run", "--on-active=3", "systemctl", "reboot"])

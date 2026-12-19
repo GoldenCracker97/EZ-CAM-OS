@@ -1,0 +1,171 @@
+import base64
+from pathlib import Path
+
+import pytest
+
+from ezcam.config import Config, load_saved, save_atomic, to_text
+from ezcam.devices import Camera
+from ezcam.web import create_app
+
+WEBCAM = Camera("046d:085e@1-2", "HD Pro Webcam C920", "/dev/video2", "webcam", "1-2", "046d", "085e")
+
+
+class FakeSystem:
+    def __init__(self, tmp: Path):
+        self.saved = tmp / "ezcam.conf"
+        self.actions = []
+        self.write_back_result = True
+        self.written = []
+        self.hotspot = False
+        self.rebooted = False
+        self.stick = "/dev/sdb1"
+
+    def saved_config_path(self):
+        return self.saved
+
+    def pipeline_state(self):
+        return {"camera": None, "audio": {"kind": "silent", "name": None}, "encoder": "software"}
+
+    def config_state(self):
+        return {"source": "usb", "stick_device": self.stick, "stick_label": "STICK", "warnings": []}
+
+    def path_info(self):
+        return {"ready": False, "readers": [], "bytesReceived": 0}
+
+    def wifi_status(self):
+        return {"ssid": "Home", "signal": 70}
+
+    def uptime_s(self):
+        return 5.0
+
+    def cameras(self):
+        return [WEBCAM]
+
+    def hotspot_active(self):
+        return self.hotspot
+
+    def logs(self, lines):
+        return "log line\n"
+
+    def run_actions(self, actions, cfg):
+        self.actions.append(actions)
+
+    def write_back(self, text):
+        self.written.append(text)
+        return None if self.stick is None else self.write_back_result
+
+    def reboot_soon(self):
+        self.rebooted = True
+
+
+@pytest.fixture
+def fake(tmp_path):
+    return FakeSystem(tmp_path)
+
+
+@pytest.fixture
+def client(fake):
+    return create_app(fake).test_client()
+
+
+def auth(pw):
+    return {"Authorization": "Basic " + base64.b64encode(f"x:{pw}".encode()).decode()}
+
+
+def test_status_json(client):
+    r = client.get("/api/status")
+    assert r.status_code == 200 and r.json["stream_url"] == "rtsp://ezcam.local:8554/camera"
+
+
+def test_cameras_list_starts_with_auto(client):
+    data = client.get("/api/cameras").json
+    assert data[0] == {"name": "auto", "kind": "auto"}
+    assert data[1] == {"name": "HD Pro Webcam C920", "kind": "webcam"}
+
+
+def test_save_settings_applies_and_writes_stick(client, fake):
+    r = client.post("/api/settings", json={"camera": "HD Pro Webcam C920"})
+    assert r.json["ok"] and r.json["stick"] == "updated" and fake.actions == [["pipeline"]]
+    assert load_saved(fake.saved).config.camera == "HD Pro Webcam C920"
+    assert "camera = HD Pro Webcam C920" in fake.written[0]
+
+
+def test_save_keeps_other_values(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22")))
+    client.post("/api/settings", json={"video_bitrate_mbps": 20})
+    c = load_saved(fake.saved).config
+    assert (c.wifi_ssid, c.wifi_password, c.video_bitrate_mbps) == ("Home", "hunter22", 20)
+
+
+def test_save_invalid_value_warns(client, fake):
+    r = client.post("/api/settings", json={"video_bitrate_mbps": "lots"})
+    assert r.json["ok"] and any("video_bitrate_mbps" in w for w in r.json["warnings"])
+
+
+def test_save_stick_failed_warns(client, fake):
+    fake.write_back_result = False
+    assert client.post("/api/settings", json={"hostname": "cam2"}).json["stick"] == "failed"
+
+
+def test_save_without_stick(client, fake):
+    fake.stick = None
+    assert client.post("/api/settings", json={"hostname": "cam2"}).json["stick"] == "not_present"
+
+
+def test_unknown_setting_rejected(client):
+    assert client.post("/api/settings", json={"ssh_enabled": True}).status_code == 400
+
+
+def test_password_required(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    r = client.get("/api/status")
+    assert r.status_code == 401 and "Basic" in r.headers["WWW-Authenticate"]
+    assert client.get("/api/status", headers=auth("wrong")).status_code == 401
+    assert client.get("/api/status", headers=auth("secret")).status_code == 200
+
+
+def test_setup_page_on_hotspot(client, fake):
+    fake.hotspot = True
+    r = client.get("/", headers={"Host": "10.42.0.1"})
+    assert b"EZCam-Setup" in r.data and b"wifi_ssid" in r.data
+
+
+def test_status_page_by_hostname(client, fake):
+    fake.hotspot = True
+    assert b"Stream address" in client.get("/", headers={"Host": "ezcam.local"}).data
+
+
+def test_status_page_normally(client):
+    r = client.get("/", headers={"Host": "192.168.1.50"})
+    assert b"Stream address" in r.data and b"192.168.1.50:8889/camera" in r.data
+
+
+def test_captive_probe_redirects(client, fake):
+    fake.hotspot = True
+    r = client.get("/generate_204")
+    assert r.status_code == 302 and r.headers["Location"] == "http://10.42.0.1/"
+
+
+def test_captive_probe_404_without_hotspot(client):
+    assert client.get("/generate_204").status_code == 404
+
+
+def test_setup_wifi_reboots(client, fake):
+    r = client.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "hunter22"})
+    assert r.json["ok"] and fake.rebooted
+    assert load_saved(fake.saved).config.wifi_ssid == "Home"
+
+
+def test_setup_wifi_requires_ssid(client, fake):
+    assert client.post("/api/setup-wifi", json={"wifi_ssid": ""}).status_code == 400
+    assert not fake.rebooted
+
+
+def test_logs(client):
+    r = client.get("/api/logs")
+    assert r.status_code == 200 and r.mimetype == "text/plain" and b"log line" in r.data
+
+
+def test_example_download(client):
+    r = client.get("/ezcam.conf.example")
+    assert b"wifi_ssid" in r.data and "attachment" in r.headers.get("Content-Disposition", "")

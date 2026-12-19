@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EZCam · {{ hostname }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>EZCam</h1>
+    <span id="live" class="pill pill-off">Starting…</span>
+  </header>
+  <main>
+    <section class="preview">
+      <iframe src="http://{{ host }}:8889/camera" title="Live preview" allow="autoplay"></iframe>
+    </section>
+
+    <section class="card">
+      <h2>Stream address</h2>
+      <div class="copyrow">
+        <code id="stream_url">rtsp://{{ hostname }}.local:8554/camera</code>
+        <button id="copy" type="button">Copy</button>
+      </div>
+      <p class="hint">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.</p>
+    </section>
+
+    <section class="card">
+      <h2>Status</h2>
+      <dl class="status">
+        <dt>Camera</dt><dd id="camera">–</dd>
+        <dt>Picture</dt><dd id="resolution">–</dd>
+        <dt>Audio</dt><dd id="audio">–</dd>
+        <dt>Encoder</dt><dd id="encoder">–</dd>
+        <dt>Bitrate</dt><dd id="bitrate">–</dd>
+        <dt>Streamlabs</dt><dd id="streamlabs">–</dd>
+        <dt>WiFi</dt><dd id="wifi">–</dd>
+        <dt>Settings from</dt><dd id="source">–</dd>
+        <dt>Up for</dt><dd id="uptime">–</dd>
+      </dl>
+      <ul id="warnings" class="warnings"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Camera</h2>
+      <label>Use this camera
+        <select id="camera_select"></select>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <form id="settings">
+        <label>WiFi name <input name="wifi_ssid" autocomplete="off"></label>
+        <label>WiFi password <input name="wifi_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
+        <label>Video bitrate (Mbps, 1–50) <input name="video_bitrate_mbps" type="number" min="1" max="50" placeholder="unchanged"></label>
+        <label>Box name <input name="hostname" autocomplete="off"></label>
+        <button type="submit">Save</button>
+        <p id="save_result" class="hint"></p>
+      </form>
+      <p class="hint"><a href="/ezcam.conf.example">Download a blank settings file</a> to put on a USB stick or SD card.</p>
+    </section>
+
+    <section class="card">
+      <details id="logs_box">
+        <summary>Recent logs</summary>
+        <pre id="logs">Loading…</pre>
+      </details>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
