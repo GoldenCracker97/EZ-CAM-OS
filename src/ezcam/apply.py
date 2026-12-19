@@ -32,6 +32,6 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
     if "ssh" in actions:
         if cfg.ssh_enabled:
             run(["chpasswd"], input=f"ezcam:{cfg.ssh_password}\n", text=True)
-            run(["systemctl", "start", "ssh.service"])
+            run(["systemctl", "--no-block", "start", "ssh.service"])
         else:
-            run(["systemctl", "stop", "ssh.service"])
+            run(["systemctl", "--no-block", "stop", "ssh.service"])

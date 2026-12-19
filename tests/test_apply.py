@@ -29,11 +29,11 @@ def test_pipeline_action_restarts_service():
 def test_ssh_disabled_stops():
     calls = []
     run_actions(["ssh"], Config(), run=recorder(calls))
-    assert [c[0] for c in calls] == [["systemctl", "stop", "ssh.service"]]
+    assert [c[0] for c in calls] == [["systemctl", "--no-block", "stop", "ssh.service"]]
 
 
 def test_ssh_enabled_sets_password_and_starts():
     calls = []
     run_actions(["ssh"], Config(ssh_enabled=True, ssh_password="longenough"), run=recorder(calls))
     assert calls[0][0] == ["chpasswd"] and calls[0][1]["input"] == "ezcam:longenough\n"
-    assert calls[1][0] == ["systemctl", "start", "ssh.service"]
+    assert calls[1][0] == ["systemctl", "--no-block", "start", "ssh.service"]  # never wait: boot ordering would deadlock
