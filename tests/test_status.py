@@ -97,9 +97,17 @@ def test_security_notes():
 
     open_notes = security_notes(Config())
     assert len(open_notes) == 4
-    assert any("stream_password" in n for n in open_notes) and any("stream_encryption" in n for n in open_notes)
-    assert any("web_password" in n for n in open_notes) and any("setup_hotspot_password" in n for n in open_notes)
+    assert any("stream password" in n for n in open_notes) and any("encrypt" in n for n in open_notes)
+    assert any("page password" in n for n in open_notes) and any("hotspot" in n for n in open_notes)
     locked = Config(stream_password="My-Stream_Pass.1", stream_encryption=True, web_password="pagepass",
                     setup_hotspot_password="not-the-default")
     assert security_notes(locked) == []
     assert summary(cfg=locked)["security_notes"] == []
+
+
+def test_security_notes_point_at_the_settings_on_the_page():
+    from ezcam.status import security_notes
+
+    notes = security_notes(Config())
+    assert len(notes) == 4
+    assert all("Settings" in n and "_" not in n for n in notes)
