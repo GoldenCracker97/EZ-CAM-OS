@@ -131,7 +131,7 @@ def create_app(system) -> Flask:
         cfg = config()
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate,
-                        health=health_summary(system.health_state(), time.time()), wired=system.wired_status())
+                        health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
         out["version"] = system.version()
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
@@ -436,7 +436,7 @@ def create_app(system) -> Flask:
         cfg = config()
         status = summarize(cfg, system.pipeline_state(), system.config_state(), system.path_info(),
                            system.wifi_status(), system.uptime_s(), None,
-                           health=health_summary(system.health_state(), time.time()), wired=system.wired_status())
+                           health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
         stamp = time.strftime("%Y%m%d-%H%M%S")
         span = span_of(request.args.get("span"))
         head = (

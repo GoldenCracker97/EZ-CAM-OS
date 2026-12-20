@@ -28,7 +28,7 @@ from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
 from .paths import AUDIO_STATE, FPS_LIMIT, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
-from .status import STREAMLABS_READER_TYPES, fetch_path_info
+from .status import fetch_path_info, outside_readers
 
 log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
@@ -206,6 +206,26 @@ def timeline_level(line: str) -> str | None:
     if line.startswith(("Stutter continues", "Stream health")):
         return None
     return "warning" if line.startswith("Stutter:") else "info"
+
+
+class Safely:
+    """Runs one watchdog job so that its failure never stops the others (the watchdog also
+    restarts the stream when video stops, so it must keep going). Logs each job's failure at
+    most once a minute."""
+
+    def __init__(self, every_s: float = 60):
+        self.every_s = every_s
+        self.logged: dict[str, float] = {}
+
+    def run(self, name: str, fn, *args, default=None, now: float | None = None):
+        try:
+            return fn(*args)
+        except Exception as e:                       # noqa: BLE001 - any failure, the loop goes on
+            now = time.monotonic() if now is None else now
+            if now - self.logged.get(name, -self.every_s) >= self.every_s:
+                self.logged[name] = now
+                log.warning("Watchdog job '%s' failed: %s: %s", name, type(e).__name__, e)
+            return default
 
 
 def write_audio_state(levels, now: float, wall: float, path=AUDIO_STATE) -> None:
@@ -430,10 +450,11 @@ class ViewerWatch:
     def __init__(self):
         self.connected = False
 
-    def update(self, info: dict | None) -> str | None:
-        if info is None:                             # the stream server is not answering: no news
+    def update(self, outside: list | None) -> str | None:
+        """outside: status.outside_readers(), the readers on other computers."""
+        if outside is None:                          # the stream server is not answering: no news
             return None
-        now = any(r.get("type") in STREAMLABS_READER_TYPES for r in info.get("readers") or [])
+        now = bool(outside)
         if now == self.connected:
             return None
         self.connected = now
@@ -499,76 +520,98 @@ def main() -> int:
     restarts_checked = 0.0
     event(*hang_protection_line())
     health_logged = time.monotonic()
+    safe = Safely()
     while True:
-        state = read_json(PIPELINE_STATE, {})
-        camera = state.get("camera")
-        info = fetch_path_info()
-        received = info.get("bytesReceived") if info else None
-        change = viewers.update(info)
-        if change:
-            event(change)
-        for line in devices.update([c.name for c in list_cameras()], [m.name for m in list_mics()]):
-            event(line)
-        if detector.update(time.monotonic(), camera is not None, received):
-            event(f"No video for over {detector.stall_s}s; restarting the stream", "warning")
-            subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
-        if listener is None:
+        try:
+            health_logged, cleaned, srt_last, mic_was_silent, restarts_checked = _loop_once(
+                safe, detector, reporter, listener, viewers, devices, guard, drops, srt_watch, recorder, twitch,
+                levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked)
+        except Exception as e:                       # noqa: BLE001 - last resort: never let the watchdog die
+            safe.run("loop", _raise, e)
             time.sleep(INTERVAL_S)
-        else:
-            got = listener.wait(INTERVAL_S)          # this is also the pause between checks
-            for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
-                level = timeline_level(line)
-                if level is None:
-                    log.info(line)
-                else:
-                    event(line, level)
-        snapshot = reporter.snapshot(time.time())
-        now = time.monotonic()
-        if now - restarts_checked >= RESTART_CHECK_S:
-            restarts_checked = now
-            n = _n_restarts()
-            warning = restarts.update(now, n) if n is not None else None
-            if warning:
-                event(warning, "warning")
-        snapshot["restarts_last_hour"] = restarts.count(now)
-        dropped = drops.flush(now)
-        if dropped:
-            event(dropped, "warning")
-        cfg = load_saved(SAVED_CONFIG).config
-        data_ok = os.path.ismount(SAVED_CONFIG.parent)
-        recorder.update(now, cfg, viewers.connected, data_ok)
-        twitch.update(now, cfg, viewers.connected, bool(info and info.get("ready")), read_json(TWITCH_CONTROL, {}))
-        snapshot["twitch"] = twitch.state()
-        if data_ok and now - cleaned >= 60:
-            cleaned = now
-            n = cleanup(RECORDINGS_DIR, cfg.recording_max_gb)
-            if n:
-                event(f"Recordings: deleted the {n} oldest files to keep space free", "warning")
-        snapshot["srt"] = srt_last                   # updated once a minute below
-        silent_s = levels.silent_for(now)
-        quiet = (state.get("audio") or {}).get("kind") in ("usb-mic", "webcam-mic", "camera-audio") and not cfg.mic_muted
-        snapshot["mic_silent_s"] = round(silent_s) if quiet else 0
-        line = mic_silence_line(mic_was_silent, snapshot["mic_silent_s"])
-        if line:
-            event(*line)
-            mic_was_silent = not mic_was_silent
-        write_snapshot(snapshot)
-        auto = load_saved(SAVED_CONFIG).config.framerate is None and not FPS_LIMIT.exists()
-        step = guard.feed(now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
-        if step:
-            fps = (camera or {}).get("fps")
-            write_json_atomic(FPS_LIMIT, {"limit": step, "from": fps})
-            event(f"The box could not keep up at {fps:g} fps (CPU {snapshot.get('cpu_percent')}%); lowering the "
-                  f"frame rate to {step} fps until the next restart or settings change", "warning")
-            subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
-        if time.monotonic() - health_logged >= HEALTH_LOG_S:
-            health_logged = time.monotonic()
-            srt_last = srt_watch.update(fetch_srt_conns())          # once a minute, like the Health line
-            snapshot["srt"] = srt_last
-            log.info(health_line(snapshot))
-            late = srt_drop_line(srt_last, load_saved(SAVED_CONFIG).config.srt_latency_ms)
-            if late:
-                event(late, "warning")
+
+
+def _raise(e: Exception):
+    raise e
+
+
+def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, drops, srt_watch, recorder, twitch,
+               levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked):
+    """One pass of the watchdog. Each job runs through `safe`, so one failing job (a bad answer
+    from the stream server, a device that vanished mid-read) never stops the stall check."""
+    state = read_json(PIPELINE_STATE, {})
+    camera = state.get("camera")
+    info = safe.run("stream server", fetch_path_info)
+    received = info.get("bytesReceived") if info else None
+    change = safe.run("viewers", lambda: viewers.update(outside_readers()))
+    if change:
+        event(change)
+    for line in safe.run("devices", lambda: devices.update([c.name for c in list_cameras()],
+                                                            [m.name for m in list_mics()]), default=[]):
+        event(line)
+    if detector.update(time.monotonic(), camera is not None, received):
+        event(f"No video for over {detector.stall_s}s; restarting the stream", "warning")
+        subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if listener is None:
+        time.sleep(INTERVAL_S)
+    else:
+        got = listener.wait(INTERVAL_S)          # this is also the pause between checks
+        for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
+            level = timeline_level(line)
+            if level is None:
+                log.info(line)
+            else:
+                event(line, level)
+    snapshot = reporter.snapshot(time.time())
+    now = time.monotonic()
+    if now - restarts_checked >= RESTART_CHECK_S:
+        restarts_checked = now
+        n = _n_restarts()
+        warning = restarts.update(now, n) if n is not None else None
+        if warning:
+            event(warning, "warning")
+    snapshot["restarts_last_hour"] = restarts.count(now)
+    dropped = drops.flush(now)
+    if dropped:
+        event(dropped, "warning")
+    cfg = load_saved(SAVED_CONFIG).config                 # read once per pass
+    data_ok = os.path.ismount(SAVED_CONFIG.parent)
+    safe.run("recording", recorder.update, now, cfg, viewers.connected, data_ok)
+    safe.run("twitch", twitch.update, now, cfg, viewers.connected, bool(info and info.get("ready")),
+             read_json(TWITCH_CONTROL, {}))
+    snapshot["twitch"] = safe.run("twitch", twitch.state)
+    if data_ok and now - cleaned >= 60:
+        cleaned = now
+        n = safe.run("recording cleanup", lambda: cleanup(
+            RECORDINGS_DIR, cfg.recording_max_gb, keep_hours=cfg.recording_keep_hours), default=0)
+        if n:
+            event(f"Recordings: deleted {n} old files (age limit or to keep space free)", "warning")
+    snapshot["srt"] = srt_last                   # updated once a minute below
+    silent_s = levels.silent_for(now)
+    quiet = (state.get("audio") or {}).get("kind") in ("usb-mic", "webcam-mic", "camera-audio") and not cfg.mic_muted
+    snapshot["mic_silent_s"] = round(silent_s) if quiet else 0
+    line = mic_silence_line(mic_was_silent, snapshot["mic_silent_s"])
+    if line:
+        event(*line)
+        mic_was_silent = not mic_was_silent
+    safe.run("snapshot", write_snapshot, snapshot)
+    auto = cfg.framerate is None and not FPS_LIMIT.exists()
+    step = safe.run("frame rate guard", guard.feed, now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
+    if step:
+        fps = (camera or {}).get("fps")
+        write_json_atomic(FPS_LIMIT, {"limit": step, "from": fps})
+        event(f"The box could not keep up at {fps:g} fps (CPU {snapshot.get('cpu_percent')}%); lowering the "
+              f"frame rate to {step} fps until the next restart or settings change", "warning")
+        subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if time.monotonic() - health_logged >= HEALTH_LOG_S:
+        health_logged = time.monotonic()
+        srt_last = safe.run("srt", lambda: srt_watch.update(fetch_srt_conns()))   # once a minute
+        snapshot["srt"] = srt_last
+        log.info(health_line(snapshot))
+        late = safe.run("srt", srt_drop_line, srt_last, cfg.srt_latency_ms)
+        if late:
+            event(late, "warning")
+    return health_logged, cleaned, srt_last, mic_was_silent, restarts_checked
 
 
 if __name__ == "__main__":

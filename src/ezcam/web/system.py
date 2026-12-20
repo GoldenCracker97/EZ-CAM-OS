@@ -21,7 +21,7 @@ from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
 from ..paths import AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from ..state import read_json, write_json_atomic
-from ..status import fetch_path_info
+from ..status import fetch_path_info, outside_readers
 from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
 
 
@@ -52,6 +52,9 @@ class System:
         # 30 s old, and a scan takes the radio off its channel and stalls the stream.
         return parse_wifi_status(_out(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL",
                                        "device", "wifi", "list", "--rescan", "no"]))
+
+    def outside_readers(self):
+        return outside_readers()
 
     def wired_status(self):
         return parse_wired(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))

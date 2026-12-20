@@ -243,3 +243,31 @@ def test_silent_mic_is_warned_about():
 
 def test_muted_mic_shows_in_the_audio_row():
     assert summary(cfg=Config(hostname="cam", mic_muted=True))["audio_label"] == "USB mic: Yeti (muted)"
+
+
+# ---------- the box's own readers are not streaming software (v0.2.0) ----------
+
+def test_outside_readers_leave_out_the_box_itself():
+    from ezcam.status import outside_readers
+
+    lists = {
+        "rtspsessions": {"items": [
+            {"remoteAddr": "127.0.0.1:46862", "state": "publish", "path": "camera"},     # the box's own FFmpeg
+            {"remoteAddr": "127.0.0.1:42850", "state": "read", "path": "camera"},       # Twitch output, lip-sync test
+            {"remoteAddr": "192.168.1.20:38480", "state": "read", "path": "camera"}]},
+        "rtspssessions": None,                                                          # off: the API answers 404
+        "srtconns": {"items": [{"remoteAddr": "[::1]:4000", "state": "read", "path": "camera"},
+                               {"remoteAddr": "[fd00::5]:45021", "state": "read", "path": "camera"}]},
+    }
+    found = outside_readers(fetch=lambda name: lists[name])
+    assert found == [{"kind": "rtsp", "address": "192.168.1.20"}, {"kind": "srt", "address": "fd00::5"}]
+    assert outside_readers(fetch=lambda name: None) is None              # the stream server isn't answering
+
+
+def test_connected_comes_from_outside_readers_when_known():
+    s = summarize(Config(), PIPE_CAMLINK, CFG_STATE, {"ready": True, "readers": [{"type": "rtspSession"}]},
+                  None, 1.0, None, outside=[])
+    assert s["streamlabs_connected"] is False                            # only the box itself was reading
+    s = summarize(Config(), PIPE_CAMLINK, CFG_STATE, {"ready": True, "readers": []}, None, 1.0, None,
+                  outside=[{"kind": "srt", "address": "192.168.1.20"}])
+    assert s["streamlabs_connected"] is True

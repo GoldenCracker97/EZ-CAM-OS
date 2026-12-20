@@ -9,6 +9,37 @@ from .mediamtx import srt_address, srt_off_reason, stream_address
 from .paths import MEDIAMTX_API
 
 STREAMLABS_READER_TYPES = {"rtspSession", "rtspsSession", "srtConn"}
+READER_LISTS = {"rtspsessions": "rtsp", "rtspssessions": "rtsps", "srtconns": "srt"}
+
+
+def _fetch_list(name: str, api: str = MEDIAMTX_API, timeout: float = 2) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"{api}/v3/{name}/list", timeout=timeout) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None                                   # off (404) or not answering
+
+
+def outside_readers(fetch=_fetch_list) -> list[dict] | None:
+    """Who watches the stream from another computer: Streamlabs, OBS. The box's own readers
+    (the Twitch output, the lip-sync test, its own FFmpeg) connect from the box itself and are
+    left out. None when the stream server isn't answering at all."""
+    found, answered = [], False
+    for name, kind in READER_LISTS.items():
+        data = fetch(name)
+        if data is None:
+            continue
+        answered = True
+        for item in data.get("items") or []:
+            if item.get("state") != "read" or item.get("path") != "camera":
+                continue
+            host = str(item.get("remoteAddr", "")).rsplit(":", 1)[0].strip("[]")
+            if host in ("127.0.0.1", "::1", "localhost") or host.startswith("::ffff:127."):
+                continue
+            found.append({"kind": kind, "address": host})
+    return found if answered else None
+
+
 CHIPS = {"iHD": "Intel", "i965": "Intel", "radeonsi": "AMD"}
 CAMERA_LABELS = {"streaming": "Streaming", "no_camera": "No camera connected", "no_signal": "No camera signal"}
 
@@ -94,7 +125,7 @@ def security_notes(cfg: Config) -> list[str]:
 
 def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict | None,
               wifi: dict | None, uptime_s: float, bitrate: float | None, health: dict | None = None,
-              wired: dict | None = None) -> dict:
+              wired: dict | None = None, outside: list | None = None) -> dict:
     camera = pipeline.get("camera")
     if path_info and path_info.get("ready"):
         camera_status = "streaming"
@@ -176,7 +207,9 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "network_label": "Wired (Ethernet)" if wired else (f"WiFi: {wifi['ssid']} ({wifi['signal']}%)" if wifi
                                                           else "Not connected"),
         "bitrate_mbps": round(bitrate, 1) if bitrate is not None else None,
-        "streamlabs_connected": any(r.get("type") in STREAMLABS_READER_TYPES for r in readers),
+        # From the readers' addresses when known, so the box's own readers don't count.
+        "streamlabs_connected": bool(outside) if outside is not None
+        else any(r.get("type") in STREAMLABS_READER_TYPES for r in readers),
         "wifi": wifi,
         "uptime_s": uptime_s,
         "config_source": {"source": config_state.get("source", "default"),

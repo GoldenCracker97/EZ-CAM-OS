@@ -163,17 +163,17 @@ from ezcam.watchdog import ViewerWatch, health_line  # noqa: E402
 
 def test_viewer_watch_reports_streaming_software_coming_and_going():
     w = ViewerWatch()
-    rtsp = {"readers": [{"type": "rtspsSession"}, {"type": "webRTCSession"}]}
-    assert w.update({"readers": []}) is None
-    assert w.update(rtsp) == "Streaming software connected"
-    assert w.update(rtsp) is None
-    assert w.update({"readers": [{"type": "rtspsSession"}, {"type": "rtspSession"}]}) is None   # still connected
-    assert w.update({"readers": [{"type": "webRTCSession"}]}) == "Streaming software disconnected"
+    one = [{"kind": "rtsp", "address": "192.168.1.20"}]
+    assert w.update([]) is None
+    assert w.update(one) == "Streaming software connected"
+    assert w.update(one) is None
+    assert w.update(one + [{"kind": "srt", "address": "192.168.1.21"}]) is None      # still connected
+    assert w.update([]) == "Streaming software disconnected"
     assert w.update(None) is None                    # the stream server is restarting: says nothing by itself
 
 
 def test_viewer_watch_says_connected_when_it_starts_mid_stream():
-    assert ViewerWatch().update({"readers": [{"type": "rtspSession"}]}) == "Streaming software connected"
+    assert ViewerWatch().update([{"kind": "rtsp", "address": "192.168.1.20"}]) == "Streaming software connected"
 
 
 def test_health_line_with_a_stream():
@@ -447,3 +447,62 @@ def test_twitch_runner_starts_and_stops_the_service(caplog):
     assert [r.message for r in caplog.records] == ["Live on Twitch from the box (started on the page)",
                                                    "Stopped streaming to Twitch from the box"]
     assert t.state() == {"live": False, "reason": None}
+
+
+# ---------- one failing job never stops the watchdog (v0.2.0) ----------
+
+def test_safely_logs_a_failure_once_a_minute_and_carries_on(caplog):
+    import logging
+
+    from ezcam.watchdog import Safely
+
+    s = Safely()
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise ValueError("bad answer from the stream server")
+
+    with caplog.at_level(logging.WARNING):
+        assert s.run("recording", boom, default="fallback", now=0.0) == "fallback"
+        assert s.run("recording", boom, now=30.0) is None
+        assert s.run("recording", boom, now=61.0) is None
+        assert s.run("twitch", lambda: 5, now=62.0) == 5
+    assert len(calls) == 3
+    msgs = [r.message for r in caplog.records]
+    assert msgs == ["Watchdog job 'recording' failed: ValueError: bad answer from the stream server",
+                    "Watchdog job 'recording' failed: ValueError: bad answer from the stream server"]
+
+
+def test_one_pass_survives_failing_jobs_and_still_checks_for_stalls(monkeypatch, tmp_path):
+    import ezcam.watchdog as wd
+
+    def boom(*a, **k):
+        raise OSError("stream server went away")
+
+    for name in ("fetch_path_info", "outside_readers", "list_cameras", "list_mics", "cleanup", "fetch_srt_conns"):
+        monkeypatch.setattr(wd, name, boom)
+    monkeypatch.setattr(wd, "write_snapshot", boom)
+    monkeypatch.setattr(wd, "event", lambda *a, **k: None)
+    monkeypatch.setattr(wd, "_n_restarts", lambda: None)
+    monkeypatch.setattr(wd, "INTERVAL_S", 0)
+    monkeypatch.setattr(wd, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(wd, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    seen = []
+
+    class Detector:
+        stall_s = 20
+
+        def update(self, now, has_camera, received):
+            seen.append(received)
+            return False
+
+    class Recorder:
+        def update(self, *a):
+            raise RuntimeError("recording api")
+
+    out = wd._loop_once(wd.Safely(), Detector(), wd.HealthReporter(), None, wd.ViewerWatch(), wd.DeviceWatch(),
+                        wd.FpsGuard(), wd.ViewerDropWatch(), wd.SrtWatch(), Recorder(), wd.TwitchRunner(),
+                        wd.AudioLevels(), wd.RestartWatch(), 0.0, 0.0, None, False, 0.0)
+    assert seen == [None]               # the stall check ran despite every other job failing
+    assert len(out) == 5

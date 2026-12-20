@@ -46,11 +46,23 @@ def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None) -> 
     return list(reversed(out))
 
 
-def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usage) -> int:
-    """Delete the oldest recordings until they fit `max_gb` (0: no cap) and a tenth of the
-    partition is free. Never the newest file, which may still be written. Returns how many."""
+def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usage, keep_hours: int = 0,
+            now: float | None = None) -> int:
+    """Delete recordings older than keep_hours, then the oldest until they fit `max_gb` (0: no
+    cap) and a tenth of the partition is free. Never the newest file, which may still be written.
+    Returns how many."""
+    now = time.time() if now is None else now
     files = _files(folder)[:-1]
     removed = 0
+    if keep_hours:
+        for p in list(files):
+            try:
+                if now - p.stat().st_mtime > keep_hours * 3600:
+                    p.unlink(missing_ok=True)
+                    files.remove(p)
+                    removed += 1
+            except OSError:
+                pass
     for p in files:
         total, _used, free = disk(folder)
         over_cap = max_gb and sum(f.stat().st_size for f in _files(folder)) > max_gb * 1e9

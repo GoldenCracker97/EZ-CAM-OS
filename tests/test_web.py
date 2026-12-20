@@ -45,6 +45,9 @@ class FakeSystem:
     def uptime_s(self):
         return 5.0
 
+    def outside_readers(self):
+        return None                                  # unknown: fall back to the readers' types
+
     def wired_status(self):
         return getattr(self, "wired", None)
 
