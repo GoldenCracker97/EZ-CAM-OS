@@ -310,3 +310,27 @@ def test_vm_test_also_watches_over_srt():
     smoke = (ROOT / "tests/vm/smoke.sh").read_text()
     assert "hostfwd=udp:127.0.0.1:18890-:8890" in smoke
     assert "srt://127.0.0.1:18890?streamid=read:camera:ezcam:Smoke-Test_1.pw&passphrase=Smoke-Test_1.pw" in smoke
+
+
+# ---------- found on real hardware with v0.1.7 ----------
+
+def test_kept_logs_are_let_go_before_their_folder_is_unmounted():
+    # Seen at shutdown: "umount: /var/log/journal: target is busy" because systemd unmounted the
+    # bind mount before ezcam-logstore had made the journal let go of it. Ordering after the mount
+    # makes ezcam-logstore stop (and unmount it cleanly) first.
+    t = (UNITS / "ezcam-logstore.service").read_text()
+    after = re.search(r"^After=(.*)$", t, re.M).group(1).split()
+    assert "var-log-journal.mount" in after
+    smoke = (ROOT / "tests/vm/smoke.sh").read_text()
+    assert "Failed unmounting var-log-journal.mount" in smoke
+
+
+def test_unused_tpm_policy_service_is_masked():
+    # "TPM device not usable as it does not support the required functionality": a failed unit at
+    # every start on the NUC. The box does not use TPM policies.
+    assert "systemctl mask systemd-pcrlock-make-policy.service" in (SYS / "mkosi.postinst.chroot").read_text()
+
+
+def test_update_service_restarting_the_box_is_not_a_failure():
+    t = (UNITS / "ezcam-update.service").read_text()
+    assert re.search(r"^SuccessExitStatus=.*\bSIGTERM\b", t, re.M)

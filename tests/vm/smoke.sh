@@ -225,6 +225,10 @@ wait_update 900 ".booted == \"$good\" and .accepted == \"$good\"" || { echo "FAI
 timeline | grep -q "Update to $good installed; restarting" || { echo "FAIL: logs from before the self-update were not kept"; timeline; exit 1; }
 timeline | grep -q "Box shutting down" || { echo "FAIL: the clean shutdown is missing from the timeline"; timeline; exit 1; }
 (( $(timeline | grep -c "last shutdown was not clean") == 1 )) || { echo "FAIL: a clean restart was reported as unclean"; timeline; exit 1; }
+# That restart came from the update service: it must have let go of the kept logs cleanly.
+if curl -s -m 30 "http://127.0.0.1:18080/api/logs/download?span=all" | grep -E "Failed unmounting var-log-journal.mount|ezcam-update.service: Failed"; then
+  echo "FAIL: a shutdown did not let go of the kept logs cleanly"; exit 1
+fi
 
 echo "==> 6/6 Self-update to $bad, which never becomes healthy (must fall back to $good)"
 ln -sfn bad "$serve/current"

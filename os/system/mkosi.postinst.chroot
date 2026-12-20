@@ -16,3 +16,6 @@ systemctl mask serial-getty@ttyS0.service
 # A new version is accepted by ezcam-bless.service after a health check, not by
 # systemd as soon as the system has started.
 systemctl mask systemd-bless-boot.service
+# Builds a TPM policy the box never uses; on TPMs without AES-128-CFB (the NUC's) it fails at
+# every start.
+systemctl mask systemd-pcrlock-make-policy.service

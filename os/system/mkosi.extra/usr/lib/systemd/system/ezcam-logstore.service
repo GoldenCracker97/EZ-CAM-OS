@@ -4,7 +4,9 @@ Description=EZCam: keep logs across restarts and updates
 # is moved out of memory (systemd-journal-flush). It never fails the start.
 DefaultDependencies=no
 Wants=data.mount
-After=data.mount systemd-remount-fs.service systemd-journald.service
+# After the bind mount it makes, so at shutdown this stops (letting the journal go, then
+# unmounting it) before systemd tries to unmount a folder the journal still has open.
+After=data.mount systemd-remount-fs.service systemd-journald.service var-log-journal.mount
 Before=systemd-journal-flush.service sysinit.target shutdown.target
 Conflicts=shutdown.target
 
