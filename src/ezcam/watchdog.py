@@ -400,6 +400,7 @@ def main() -> int:
         dropped = drops.flush(now)
         if dropped:
             event(dropped, "warning")
+        snapshot["srt"] = srt_last                   # updated once a minute below
         write_snapshot(snapshot)
         auto = load_saved(SAVED_CONFIG).config.framerate is None and not FPS_LIMIT.exists()
         step = guard.feed(now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)

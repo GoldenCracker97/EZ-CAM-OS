@@ -46,7 +46,8 @@ def health_summary(health: dict, now: float, max_age_s: float = 15) -> dict | No
             "camera_fps": tenth("camera_fps"), "encode_fps": tenth("encode_fps"),
             "expected_fps": stream.get("expected_fps"), "repeated": stream.get("repeated"),
             "dropped": stream.get("dropped"), "seconds": stream.get("seconds"),
-            "stutter": bool(stream.get("stutter")), "restarts_last_hour": health.get("restarts_last_hour") or 0}
+            "stutter": bool(stream.get("stutter")), "restarts_last_hour": health.get("restarts_last_hour") or 0,
+            "srt": health.get("srt") if isinstance(health.get("srt"), dict) else None}
 
 
 def stutter_warning(health: dict | None) -> str | None:

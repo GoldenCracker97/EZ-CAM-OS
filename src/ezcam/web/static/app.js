@@ -70,6 +70,13 @@ async function refresh() {
     $("health_temp").textContent = h.temp_c == null ? "–" : `${h.temp_c} °C`;
     $("health_mem").textContent = h.mem_used_mb == null ? "–"
       : `${(h.mem_used_mb / 1024).toFixed(1)} of ${(h.mem_total_mb / 1024).toFixed(1)} GB`;
+    const srt = h.srt;
+    $("health_srt").hidden = $("health_srt_label").hidden = !srt;
+    if (srt) {
+      $("health_srt").textContent = `${srt.viewers} viewer${srt.viewers === 1 ? "" : "s"}: ${srt.resent} packets resent `
+        + `in the last minute, ${srt.dropped} too late, ${srt.rtt_ms} ms round trip`;
+      $("health_srt").classList.toggle("warn", srt.dropped > 0);
+    }
     const notes = s.security_notes || [];
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;

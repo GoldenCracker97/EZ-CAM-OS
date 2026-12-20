@@ -125,7 +125,7 @@ def test_health_summary_rounds_for_the_page():
     assert health_summary(SNAP, now=1004.0) == {
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
-        "stutter": True, "restarts_last_hour": 0}
+        "stutter": True, "restarts_last_hour": 0, "srt": None}
 
 
 def test_health_summary_ignores_old_or_missing_numbers():
@@ -220,3 +220,9 @@ def test_srt_address_and_codec_are_shown():
 def test_srt_viewers_count_as_streaming_software():
     s = summary(path_info={"ready": True, "readers": [{"type": "srtConn"}]})
     assert s["streamlabs_connected"] is True
+
+
+def test_health_summary_carries_the_srt_link():
+    snap = dict(SNAP, srt={"viewers": 1, "resent": 12, "lost": 12, "dropped": 0, "rtt_ms": 4})
+    assert health_summary(snap, now=1004.0)["srt"] == {"viewers": 1, "resent": 12, "lost": 12, "dropped": 0, "rtt_ms": 4}
+    assert health_summary(SNAP, now=1004.0)["srt"] is None

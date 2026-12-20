@@ -771,3 +771,8 @@ def test_srt_delay_and_hevc_preview_note_on_the_page(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"srt_latency_ms": "800"}).json["ok"]
     assert client.get("/api/status").json["settings"]["srt_latency_ms"] == 800
+
+
+def test_box_health_has_an_srt_link_row(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="health_srt"' in page
