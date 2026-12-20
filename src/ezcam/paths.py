@@ -1,0 +1,13 @@
+"""Fixed paths and URLs used on the box."""
+from pathlib import Path
+
+SAVED_CONFIG = Path("/data/ezcam.conf")
+RUN_DIR = Path("/run/ezcam")
+PIPELINE_STATE = RUN_DIR / "pipeline.json"
+CONFIG_STATE = RUN_DIR / "config.json"
+ENCODER_CACHE = RUN_DIR / "encoder.json"
+USB_MOUNT_DIR = RUN_DIR / "usb"
+MEDIAMTX_API = "http://127.0.0.1:9997"
+RTSP_PUBLISH_URL = "rtsp://127.0.0.1:8554/camera"
+RENDER_NODE = "/dev/dri/renderD128"
+NM_RUNTIME_DIR = Path("/run/NetworkManager/system-connections")

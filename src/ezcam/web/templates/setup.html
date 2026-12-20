@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EZCam setup</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header><h1>EZCam setup</h1></header>
+  <main>
+    <section class="card">
+      <h2>Connect to your WiFi</h2>
+      <p>You're connected to the <b>EZCam-Setup</b> hotspot because the box couldn't join your WiFi.
+        Enter your WiFi details. The box will restart and join it.</p>
+      <form id="setup">
+        <label>WiFi name <input name="wifi_ssid" value="{{ ssid }}" required autocomplete="off"></label>
+        <label>WiFi password <input name="wifi_password" type="password" autocomplete="new-password"></label>
+        <button type="submit">Save and restart</button>
+        <p id="setup_result" class="hint"></p>
+      </form>
+    </section>
+  </main>
+  <script>
+    document.getElementById("setup").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const out = document.getElementById("setup_result");
+      const done = "Saved. The box is restarting; reconnect your phone to your normal WiFi and open the status page in a minute.";
+      try {
+        const r = await fetch("/api/setup-wifi", {method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({wifi_ssid: f.get("wifi_ssid"), wifi_password: f.get("wifi_password")})});
+        const data = await r.json();
+        out.textContent = data.ok ? done : (data.error || "Something went wrong.");
+      } catch (err) {
+        out.textContent = "The hotspot dropped before the box could answer. If the box is restarting, your details were saved; otherwise rejoin EZCam-Setup and try again.";
+      }
+    });
+  </script>
+</body>
+</html>

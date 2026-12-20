@@ -1,0 +1,12 @@
+[Unit]
+Description=EZCam: status page
+After=network.target ezcam-config.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -m ezcam.web
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,70 @@
+"""Find out whether Intel hardware video encoding (VA-API) works."""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+from dataclasses import asdict, dataclass
+from typing import Literal
+
+from .paths import RENDER_NODE
+
+DRIVERS = ("iHD", "i965")
+TIMEOUT_S = 20
+
+
+@dataclass(frozen=True)
+class EncoderChoice:
+    kind: Literal["vaapi", "software"]
+    driver: str | None
+    mjpeg_hw_decode: bool
+
+
+SOFTWARE = EncoderChoice("software", None, False)
+
+
+def vaapi_encoder_args(bitrate: str, gop: str) -> list[str]:
+    """The h264_vaapi options used by the stream (and by the probe, so it tests the same thing)."""
+    return ["-c:v", "h264_vaapi", "-rc_mode", "CBR", "-b:v", bitrate, "-maxrate", bitrate,
+            "-bufsize", bitrate, "-g", gop, "-bf", "0", "-profile:v", "high"]
+
+
+def _ok(run, args, env=None) -> bool:
+    try:
+        result = run(args, env=env, capture_output=True, timeout=TIMEOUT_S)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return result.returncode == 0
+
+
+def probe(run=subprocess.run, render_node: str = RENDER_NODE, exists=os.path.exists) -> EncoderChoice:
+    if not exists(render_node):
+        return SOFTWARE
+    for driver in DRIVERS:
+        env = dict(os.environ, LIBVA_DRIVER_NAME=driver)
+        encode = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-init_hw_device", f"vaapi=va:{render_node}", "-filter_hw_device", "va",
+            "-f", "lavfi", "-i", "testsrc=size=320x240:rate=5", "-t", "1",
+            "-vf", "format=nv12,hwupload", *vaapi_encoder_args("4M", "5"), "-f", "null", "-",
+        ]
+        if not _ok(run, encode, env):
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            jpg = os.path.join(tmp, "probe.jpg")
+            make = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1", jpg]
+            decode = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+                      "-hwaccel", "vaapi", "-hwaccel_device", render_node,
+                      "-hwaccel_output_format", "vaapi", "-i", jpg, "-f", "null", "-"]
+            mjpeg = _ok(run, make) and _ok(run, decode, env)
+        return EncoderChoice("vaapi", driver, mjpeg)
+    return SOFTWARE
+
+
+def to_dict(c: EncoderChoice) -> dict:
+    return asdict(c)
+
+
+def from_dict(d: dict) -> EncoderChoice:
+    return EncoderChoice(d["kind"], d.get("driver"), bool(d.get("mjpeg_hw_decode")))

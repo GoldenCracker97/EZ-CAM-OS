@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs inside the image while it is being built.
+set -e
+id ezcam >/dev/null 2>&1 || useradd --create-home --shell /bin/bash --groups sudo ezcam
+passwd -l ezcam
+mkdir -p /data
+# SSH host keys are made per box at first SSH start (see ssh.service.d/ezcam.conf).
+rm -f /etc/ssh/ssh_host_*
+systemctl preset-all
+# Never write to the FAT boot partition after install: a power cut during such a
+# write could leave the box unbootable.
+systemctl mask systemd-boot-random-seed.service systemd-boot-update.service

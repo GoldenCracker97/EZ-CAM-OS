@@ -1,0 +1,4 @@
+{"blockdevices": [
+  {"name": "/dev/nvme0n1", "type": "disk", "tran": "nvme", "rm": "0", "hotplug": "0", "size": "256060514304", "partlabel": null},
+  {"name": "/dev/sda", "type": "disk", "tran": "usb", "rm": "1", "hotplug": "1", "size": "15931539456", "partlabel": null}
+]}

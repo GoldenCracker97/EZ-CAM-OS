@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+out/
+mkosi.output/
+os/**/mkosi.output/
+os/system/mkosi.extra/usr/local/bin/mediamtx
+os/system/mkosi.extra/usr/local/bin/mediamtx.version
+build/
+docker/extra-ca/*.crt
+auto.crt
+auto.key

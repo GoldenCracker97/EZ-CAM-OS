@@ -1,0 +1,7 @@
+[Unit]
+Description=EZCam: read settings from a newly plugged-in drive
+After=ezcam-config.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m ezcam.configsvc scan

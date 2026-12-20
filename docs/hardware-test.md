@@ -1,0 +1,63 @@
+# Hardware test checklist
+
+Things that can only be checked on the real devices. Work through them once after the first install.
+
+**Test hardware**
+
+| Part | Model |
+|---|---|
+| Mini PC | Beelink BOXNUC7CJYH1 (Intel NUC7CJYH): Celeron J4005 "Gemini Lake", Intel UHD 600 graphics, Intel Wireless-AC 9462, SDXC slot, 8 GB DDR4 |
+| Internal drive | Patriot Burst 120 GB 2.5" SATA SSD (PBU120GS25SSDR) |
+| Camera | Canon EOS Rebel T7 on a dummy battery |
+| Capture | Elgato Cam Link 4K |
+| Mic | any USB microphone |
+
+Most checks use the status page (`http://ezcam.local`). A few use SSH: set `ssh_enabled = true` and `ssh_password = <8+ characters>` in `ezcam.conf`, then `ssh ezcam@ezcam.local`.
+
+## 1. Installer picks the right drive
+
+- [ ] Boot the installer with only the SATA SSD inside. It shows `Installing onto /dev/sda` and finishes with "Done".
+- [ ] Repeat with an SD card in the slot. It still picks `/dev/sda` and leaves the SD card alone.
+
+**Pass:** it installs to the SSD, and the box boots from the SSD with the stick removed.
+
+## 2. Hardware encoding works (Intel UHD 600)
+
+- [ ] Status page → **Encoder** shows **Hardware (Intel)**.
+- [ ] Over SSH: `cat /run/ezcam/encoder.json` shows `"kind": "vaapi"` and a driver (`iHD` or `i965`).
+
+**Pass:** hardware encoding. If it shows **Software**, the stream still works but uses more CPU; run `vainfo` over SSH and note the output.
+
+## 3. What the T7 sends over HDMI
+
+- [ ] Over SSH, with the T7 on and in live view: `v4l2-ctl -d /dev/video0 --list-formats-ext` and `v4l2-ctl -d /dev/video0 --get-fmt-video`.
+- [ ] Note the resolution, frame rate, and whether `Field` is `None` (progressive) or interlaced.
+- [ ] Status page → **Picture** matches.
+- [ ] In the preview, note which overlays appear. Try manual focus and the INFO button to reduce them.
+
+**Pass:** 1920×1080 picture. Interlaced input is fine; the box deinterlaces it.
+
+## 4. Long stream (T7 HDMI time limit)
+
+- [ ] Stream for **45 minutes** with the T7 in live view, watching in Streamlabs.
+
+**Pass:** no drop at around 30 minutes. If the picture stops, the status page shows "No camera signal" and the stream comes back when the camera is woken. That's a camera limit to note, not a box fault.
+
+## 5. Setup hotspot (Intel 9462 access-point mode)
+
+- [ ] Put a wrong WiFi password in `ezcam.conf` and plug in the stick.
+- [ ] Within about 2 minutes, an `EZCam-Setup` network appears. Join it (password `ezcamsetup`).
+- [ ] The setup page opens by itself (or at `http://10.42.0.1`). Enter the right WiFi details.
+
+**Pass:** the box restarts and joins your WiFi.
+
+## End-to-end checks
+
+- [ ] **Streamlabs:** the Media Source `rtsp://ezcam.local:8554/camera` shows the picture, and the status page says **Streamlabs: Connected**.
+- [ ] **Lip sync:** after 1 hour of streaming, speech still lines up with lips.
+- [ ] **Camera unplug:** unplug the Cam Link mid-stream, then plug it back in. The stream returns within about 15 seconds without touching the box.
+- [ ] **Mic unplug:** unplug and replug the USB mic. Audio returns; while it's out, the status page shows "No mic (silent audio)".
+- [ ] **Power cut:** pull the box's power mid-stream and plug it back in. The box starts by itself, and the stream returns within about 2 minutes.
+- [ ] **Webcam:** plug in a USB webcam with the Cam Link unplugged; it's used automatically. Pick it from the Camera dropdown with both plugged in.
+- [ ] **SD card settings:** put `ezcam.conf` on an SD card in the slot, with no USB stick. The status page shows the settings came from it.
+- [ ] **Onboard mic ignored:** with no USB mic, the status page shows "No mic (silent audio)", never the NUC's headphone/mic jack.

@@ -1,0 +1,39 @@
+from ezcam.apply import actions_for, run_actions
+from ezcam.config import Config
+
+
+def recorder(calls):
+    def run(args, **kw):
+        calls.append((args, kw))
+
+        class R:
+            returncode = 0
+
+        return R()
+
+    return run
+
+
+def test_actions_for():
+    assert actions_for({"hostname", "camera"}) == ["network", "pipeline"]
+    assert actions_for({"web_password"}) == []
+    assert actions_for({"ssh_enabled", "wifi_ssid", "framerate"}) == ["network", "pipeline", "ssh"]
+
+
+def test_pipeline_action_restarts_service():
+    calls = []
+    run_actions(["pipeline"], Config(), run=recorder(calls))
+    assert ["systemctl", "--no-block", "restart", "ezcam-pipeline.service"] in [c[0] for c in calls]
+
+
+def test_ssh_disabled_stops():
+    calls = []
+    run_actions(["ssh"], Config(), run=recorder(calls))
+    assert [c[0] for c in calls] == [["systemctl", "--no-block", "stop", "ssh.service"]]
+
+
+def test_ssh_enabled_sets_password_and_starts():
+    calls = []
+    run_actions(["ssh"], Config(ssh_enabled=True, ssh_password="longenough"), run=recorder(calls))
+    assert calls[0][0] == ["chpasswd"] and calls[0][1]["input"] == "ezcam:longenough\n"
+    assert calls[1][0] == ["systemctl", "--no-block", "start", "ssh.service"]  # never wait: boot ordering would deadlock

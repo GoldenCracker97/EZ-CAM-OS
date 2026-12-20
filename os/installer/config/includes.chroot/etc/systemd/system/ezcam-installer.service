@@ -1,0 +1,17 @@
+[Unit]
+Description=EZ-RTSP-OS installer
+After=local-fs.target systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=idle
+ExecStart=/usr/bin/python3 -m ezcam.installer
+StandardInput=null
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVTDisallocate=yes
+
+[Install]
+WantedBy=multi-user.target

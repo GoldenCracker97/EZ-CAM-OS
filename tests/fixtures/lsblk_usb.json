@@ -1,0 +1,8 @@
+{"blockdevices": [
+  {"name": "/dev/sda", "tran": "sata", "fstype": null, "label": null, "type": "disk",
+   "children": [{"name": "/dev/sda1", "tran": null, "fstype": "ext4", "label": "ezcam-data", "type": "part"}]},
+  {"name": "/dev/sdb", "tran": "usb", "fstype": null, "label": null, "type": "disk",
+   "children": [{"name": "/dev/sdb1", "tran": null, "fstype": "vfat", "label": "STICK", "type": "part"}]},
+  {"name": "/dev/nvme0n1", "tran": "nvme", "fstype": null, "label": null, "type": "disk",
+   "children": [{"name": "/dev/nvme0n1p1", "tran": null, "fstype": "vfat", "label": "EFI", "type": "part"}]}
+]}

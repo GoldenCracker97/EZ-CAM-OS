@@ -1,0 +1,22 @@
+# EZ-RTSP-OS settings. Save this file as ezcam.conf on any USB stick.
+# Passwords and the WiFi name are used exactly as written.
+
+# Required
+wifi_ssid =
+wifi_password =
+
+# Optional (defaults shown)
+wifi_country = US
+hostname = ezcam
+video_bitrate_mbps = 12
+# auto = Cam Link if present, else first webcam;
+# or a camera name as shown on the status page
+camera = auto
+# auto = use whatever the camera reports
+framerate = auto
+setup_hotspot_password = ezcamsetup
+# empty = no password on the status page
+web_password =
+ssh_enabled = false
+# needed (8+ characters) when ssh_enabled = true; user name is ezcam
+ssh_password =

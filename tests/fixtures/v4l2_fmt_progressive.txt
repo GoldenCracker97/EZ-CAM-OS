@@ -1,0 +1,5 @@
+Format Video Capture:
+	Width/Height      : 1920/1080
+	Pixel Format      : 'NV12' (Y/UV 4:2:0)
+	Field             : None
+	Bytes per Line    : 1920

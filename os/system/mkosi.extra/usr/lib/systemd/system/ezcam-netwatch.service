@@ -1,0 +1,12 @@
+[Unit]
+Description=EZCam: setup hotspot
+After=NetworkManager.service ezcam-config.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -m ezcam.netwatch
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
