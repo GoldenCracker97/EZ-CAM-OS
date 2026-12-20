@@ -11,3 +11,4 @@ build/
 docker/extra-ca/*.crt
 auto.crt
 auto.key
+os/system/mkosi.extra/usr/lib/ezcam/build.json

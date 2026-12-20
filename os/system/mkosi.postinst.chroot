@@ -10,3 +10,6 @@ systemctl preset-all
 # Never write to the FAT boot partition after install: a power cut during such a
 # write could leave the box unbootable.
 systemctl mask systemd-boot-random-seed.service systemd-boot-update.service
+# A new version is accepted by ezcam-bless.service after a health check, not by
+# systemd as soon as the system has started.
+systemctl mask systemd-bless-boot.service
