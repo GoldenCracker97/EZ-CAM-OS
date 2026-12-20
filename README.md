@@ -56,7 +56,7 @@ You never need a screen or keyboard on the box after the one-time install.
 
 ## 3. Make your settings stick
 
-1. Download [`ezcam.conf.example`](src/ezcam/ezcam.conf.example) (it's also on the status page later).
+1. Download **`ezcam.conf`** from the [Releases](../../releases) page, next to the installer. (It's also on the status page later, and in the source as [`ezcam.conf.example`](src/ezcam/ezcam.conf.example).)
 2. Save it on any USB stick or SD card as **`ezcam.conf`**. FAT32, exFAT and NTFS all work. Put it in the top folder, not inside a folder.
 3. Open it in any text editor (Notepad is fine) and fill in your WiFi:
 

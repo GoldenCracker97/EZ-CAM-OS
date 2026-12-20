@@ -114,3 +114,9 @@ def test_ci_checks_out_the_event_ref():
     t = (ROOT / ".github/workflows/ci.yml").read_text()
     assert t.count('git fetch --quiet origin "$GITHUB_REF"') == 2 and t.count("checkout --quiet FETCH_HEAD") == 2
     assert "github.sha" not in t
+
+
+def test_release_attaches_sample_settings_file():
+    t = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert 'cp src/ezcam/ezcam.conf.example "$RUNNER_TEMP/ezcam.conf"' in t
+    assert 'gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" --clobber' in t
