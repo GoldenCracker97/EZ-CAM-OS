@@ -52,6 +52,10 @@ async function refresh() {
     if (s.version) $("header_version").textContent = s.version;   // stays right if the page is open across an update
     $("encoder").textContent = s.encoder_label;
     if (s.settings) {
+      $("brb_card").hidden = !s.settings.brb_enabled;
+      brbOn = s.settings.brb_on;
+      $("brb_toggle").textContent = brbOn ? "Back to the camera" : "Show the Be Right Back card";
+      $("brb_toggle").classList.toggle("on", brbOn);
       $("twitch_card").hidden = s.settings.twitch_mode === "off";
       $("twitch_state").textContent = s.twitch_label;
       $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
@@ -98,6 +102,18 @@ async function refresh() {
       form.video_codec.value = s.settings.video_codec;
       form.srt_latency_ms.value = s.settings.srt_latency_ms;
       form.protocol.value = s.settings.protocol;
+      if (s.settings.pip_camera && ![...form.pip_camera.options].some((o) => o.value === s.settings.pip_camera)) {
+        form.pip_camera.add(new Option(s.settings.pip_camera + " (not connected)", s.settings.pip_camera));
+      }
+      form.pip_camera.value = s.settings.pip_camera;
+      form.pip_corner.value = s.settings.pip_corner;
+      form.pip_size_pct.value = s.settings.pip_size_pct;
+      form.logo_enabled.checked = s.settings.logo_enabled;
+      form.logo_corner.value = s.settings.logo_corner;
+      form.logo_size_pct.value = s.settings.logo_size_pct;
+      form.brb_enabled.checked = s.settings.brb_enabled;
+      $("logo_note").textContent = s.settings.logo_uploaded ? "A logo is uploaded." : "No logo yet.";
+      $("brb_note").textContent = s.settings.brb_uploaded ? "Your own card is uploaded." : "Using the plain card.";
       form.twitch_mode.value = s.settings.twitch_mode;
       form.twitch_server.value = s.settings.twitch_server;
       form.twitch_bitrate_mbps.value = s.settings.twitch_bitrate_mbps;
@@ -139,6 +155,9 @@ async function refresh() {
 
 async function loadCameras() {
   const cams = await (await fetch("/api/cameras")).json();
+  const pip = document.querySelector("select[name=pip_camera]"), keep = pip.value;
+  pip.replaceChildren(new Option("None", ""), ...cams.filter((c) => c.kind !== "auto").map((c) => new Option(c.name, c.name)));
+  pip.value = keep;
   const sel = $("camera_select");
   sel.replaceChildren(...cams.map((c) => {
     const o = document.createElement("option");
@@ -246,12 +265,16 @@ $("settings").addEventListener("submit", (e) => {
   for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                       "srt_latency_ms", "protocol", "recording_mode", "recording_keep_hours",
                       "recording_file_minutes", "recording_max_gb", "twitch_mode", "twitch_server",
-                      "twitch_bitrate_mbps", "twitch_backup_minutes", "framerate",
+                      "twitch_bitrate_mbps", "twitch_backup_minutes", "pip_camera", "pip_corner", "pip_size_pct",
+                      "logo_corner", "logo_size_pct", "framerate",
                       "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }
   if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;
   if (f.recording.checked !== was.recording) values.recording = f.recording.checked;
+  if (f.logo_enabled.checked !== was.logo_enabled) values.logo_enabled = f.logo_enabled.checked;
+  if (f.brb_enabled.checked !== was.brb_enabled) values.brb_enabled = f.brb_enabled.checked;
+  if (f.pip_camera.value !== was.pip_camera) values.pip_camera = f.pip_camera.value;      // empty: none
   // Password boxes: empty means "leave as it is"; the tick boxes remove a password.
   if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
   if (f.setup_hotspot_password.value) values.setup_hotspot_password = f.setup_hotspot_password.value;
@@ -479,3 +502,35 @@ for (const [id, action] of [["twitch_go", "start"], ["twitch_stop", "stop"]]) {
     $("twitch_result").textContent = d.ok ? (action === "start" ? "Starting…" : "Stopping…") : d.error;
   });
 }
+
+
+// ---------- Picture extras: uploads and the Be Right Back button ----------
+let brbOn = false;
+for (const kind of ["logo", "brb"]) {
+  $(kind + "_upload").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const r = await fetch("/api/overlay/" + kind, {method: "POST", headers: {"Content-Type": file.type}, body: file});
+    const d = await r.json();
+    $(kind + "_note").textContent = d.ok ? "Uploaded. The stream restarts for a moment to show it." : d.error;
+    e.target.value = "";
+  });
+  $(kind + "_remove").addEventListener("click", async () => {
+    await fetch("/api/overlay/" + kind, {method: "DELETE"});
+    $(kind + "_note").textContent = kind === "logo" ? "Removed." : "Using the plain card.";
+  });
+}
+$("brb_toggle").addEventListener("click", async () => {
+  const want = !brbOn;
+  const r = await fetch("/api/brb", {method: "POST", headers: {"Content-Type": "application/json"},
+                                     body: JSON.stringify({on: want})});
+  const d = await r.json();
+  if (d.ok) {
+    brbOn = want;
+    $("brb_toggle").textContent = want ? "Back to the camera" : "Show the Be Right Back card";
+    $("brb_toggle").classList.toggle("on", want);
+    $("brb_result").textContent = d.live ? "" : "It shows from the next stream start.";
+  } else {
+    $("brb_result").textContent = d.error;
+  }
+});

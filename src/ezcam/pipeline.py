@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .devices import AudioSource
 from .encoder import EncoderChoice, vaapi_encoder_args
+from .graph import Extras, build_video_graph, extra_inputs
 from .modes import MAX_H, MAX_W, Mode
 from .health import PROGRESS_HOST, PROGRESS_PERIOD_S, PROGRESS_PORT
 from .paths import RENDER_NODE, RTSP_PUBLISH_URL
@@ -29,6 +30,7 @@ def build_ffmpeg_command(
     audio_delay_ms: int = 0,
     codec: str = "h264",
     audio_filter: str = "aresample=async=1000",
+    extras: Extras | None = None,
 ) -> list[str]:
     vaapi = enc.kind == "vaapi"
     mjpeg = mode.pixfmt == "MJPG"
@@ -60,7 +62,10 @@ def build_ffmpeg_command(
                 "-channels", "2", "-i", audio.mic.alsa_device]
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
-    cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+    graph = extras is not None and extras.any()
+    if graph:
+        cmd += extra_inputs(extras, mode.fps, INPUT_FORMATS)
+    cmd += ["-map", "[vout]" if graph else "0:v:0", "-map", "1:a:0"]
 
     deint = ["yadif=mode=0"] if interlaced else []
     size = _fit(mode.width, mode.height)  # None unless the input is larger than 1080p
@@ -70,7 +75,12 @@ def build_ffmpeg_command(
         filters = [f"scale_vaapi=w={size[0]}:h={size[1]}:format=nv12" if size else "scale_vaapi=format=nv12"]
     else:
         filters = deint + ["format=nv12", "hwupload"] + ([f"scale_vaapi=w={size[0]}:h={size[1]}"] if size else [])
-    cmd += ["-vf", ",".join(filters)]
+    if graph:
+        out_w, out_h = size or (mode.width, mode.height)
+        main = filters[:-1] if not vaapi else filters          # the graph ends in yuv420p itself
+        cmd += ["-filter_complex", build_video_graph(main, vaapi, out_w, out_h, extras)]
+    else:
+        cmd += ["-vf", ",".join(filters)]
 
     if vaapi:
         cmd += vaapi_encoder_args(rate, gop, codec)

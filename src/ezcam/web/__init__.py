@@ -29,10 +29,12 @@ from ..update import BUSY_PHASES, NOT_READY
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
-BOOL_KEYS = {"stream_encryption", "recording", "mic_muted"}
+OVERLAY_MAX_BYTES = 5 * 1024 * 1024
+BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
                  "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
                  "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
+                 "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct", "brb_enabled",
                  "recording_keep_hours", "recording_file_minutes", "recording_max_gb",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
@@ -138,6 +140,12 @@ def create_app(system) -> Flask:
                            "twitch_mode": cfg.twitch_mode, "twitch_key_set": bool(cfg.twitch_stream_key),
                            "twitch_server": cfg.twitch_server, "twitch_bitrate_mbps": cfg.twitch_bitrate_mbps,
                            "twitch_backup_minutes": cfg.twitch_backup_minutes,
+                           "pip_camera": cfg.pip_camera, "pip_corner": cfg.pip_corner, "pip_size_pct": cfg.pip_size_pct,
+                           "logo_enabled": cfg.logo_enabled, "logo_corner": cfg.logo_corner,
+                           "logo_size_pct": cfg.logo_size_pct, "brb_enabled": cfg.brb_enabled,
+                           "brb_on": bool(system.brb_state().get("on")),
+                           "logo_uploaded": (system.overlays_dir() / "logo.png").is_file(),
+                           "brb_uploaded": any(system.overlays_dir().glob("brb.*")),
                            "recording_mode": cfg.recording_mode, "recording_keep_hours": cfg.recording_keep_hours,
                            "recording_file_minutes": cfg.recording_file_minutes,
                            "recording_max_gb": cfg.recording_max_gb,
@@ -340,6 +348,51 @@ def create_app(system) -> Flask:
         if out.get("ok"):
             event(f"Lip-sync test: sound delay set to {s['suggested_ms']} ms (measured {s['offset_ms']} ms)")
         return jsonify(out), 200 if out.get("ok") else 400
+
+    @app.post("/api/overlay/<kind>")
+    def api_overlay_upload(kind: str):
+        if kind not in ("logo", "brb"):
+            return Response("Not found", status=404)
+        data = request.get_data(cache=False)
+        if len(data) > OVERLAY_MAX_BYTES:
+            return jsonify({"ok": False, "error": "The picture is over 5 MB."}), 413
+        is_png, is_jpeg = data.startswith(b"\x89PNG\r\n\x1a\n"), data.startswith(b"\xff\xd8\xff")
+        # A logo needs see-through parts, so PNG only; the card can also be a photo.
+        if not (is_png or (is_jpeg and kind == "brb")):
+            return jsonify({"ok": False, "error": "Use a PNG picture" + (" or a JPEG photo." if kind == "brb" else ".")}), 400
+        folder = system.overlays_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob(f"{kind}.*"):
+            old.unlink()
+        target = folder / f"{kind}.{'png' if is_png else 'jpg'}"
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        event(f"{'Logo' if kind == 'logo' else 'Be Right Back card'} uploaded on the status page")
+        system.run_actions(["pipeline"], config())       # the stream picks the new picture up
+        return jsonify({"ok": True})
+
+    @app.delete("/api/overlay/<kind>")
+    def api_overlay_remove(kind: str):
+        if kind not in ("logo", "brb"):
+            return Response("Not found", status=404)
+        for old in system.overlays_dir().glob(f"{kind}.*"):
+            old.unlink()
+        system.run_actions(["pipeline"], config())
+        return jsonify({"ok": True})
+
+    @app.post("/api/brb")
+    def api_brb():
+        data = request.get_json(silent=True)
+        on = data.get("on") if isinstance(data, dict) else None
+        if not isinstance(on, bool):
+            return jsonify({"ok": False, "error": "on must be true or false"}), 400
+        if not config().brb_enabled:
+            return jsonify({"ok": False, "error": "Turn on the Be right back button under Settings first."}), 409
+        system.set_brb_state({"on": on})             # kept for the next stream start
+        live = system.send_video_command(f"streamselect map {1 if on else 0}")
+        event("Be Right Back card shown" if on else "Be Right Back card hidden")
+        return jsonify({"ok": True, "live": live})
 
     @app.get("/api/audio")
     def api_audio():

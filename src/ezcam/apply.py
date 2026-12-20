@@ -7,7 +7,9 @@ from .paths import FPS_LIMIT
 from .config import Config
 
 NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
-PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec"}
+PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
+                 "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
+                 "brb_enabled"}
 STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol", "recording", "recording_mode",
                "recording_keep_hours", "recording_file_minutes"}
 SSH_KEYS = {"ssh_enabled", "ssh_password"}

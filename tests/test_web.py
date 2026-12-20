@@ -1,4 +1,5 @@
 import base64
+import struct
 import time
 from pathlib import Path
 
@@ -95,6 +96,20 @@ class FakeSystem:
         return getattr(self, "sync", {})
 
     def start_sync(self, cfg):
+        return False
+
+    def overlays_dir(self):
+        d = self.tmp / "overlays"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def brb_state(self):
+        return getattr(self, "brb", {"on": False})
+
+    def set_brb_state(self, data):
+        self.brb = data
+
+    def send_video_command(self, command):
         return False
 
     def audio_state(self):
@@ -1029,3 +1044,44 @@ def test_sync_cannot_start_twice(client, fake):
 def test_nothing_to_apply_without_a_result(client, fake):
     fake.sync = {"state": "failed", "offset_ms": None, "error": "Saw 0 flashes"}
     assert client.post("/api/sync/apply").status_code == 409
+
+
+# ---------- overlays and the Be Right Back card (v0.1.9) ----------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 400, 200) + b"\0" * 40
+
+
+def test_upload_and_remove_the_logo_and_card(client, fake):
+    over = fake.overlays_dir()
+    r = client.post("/api/overlay/logo", data=PNG, content_type="image/png")
+    assert r.status_code == 200 and (over / "logo.png").read_bytes() == PNG
+    r = client.post("/api/overlay/brb", data=b"\xff\xd8\xff\xe0" + b"\0" * 40, content_type="image/jpeg")
+    assert r.status_code == 200 and (over / "brb.jpg").exists()
+    assert client.post("/api/overlay/logo", data=b"<svg>", content_type="image/svg+xml").status_code == 400
+    assert client.post("/api/overlay/logo", data=b"\xff\xd8\xff\xe0", content_type="image/jpeg").status_code == 400
+    assert client.post("/api/overlay/nonsense", data=PNG).status_code == 404
+    assert client.post("/api/overlay/brb", data=PNG + b"\0" * (6 * 1024 * 1024)).status_code == 413
+    assert client.delete("/api/overlay/brb").status_code == 200 and not (over / "brb.jpg").exists()
+
+
+def test_brb_button_switches_live(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", brb_enabled=True)))
+    sent = []
+    fake.send_video_command = lambda cmd: sent.append(cmd) or True
+    assert client.post("/api/brb", json={"on": True}).json["ok"]
+    assert fake.brb == {"on": True} and sent == ["streamselect map 1"]
+    assert client.post("/api/brb", json={"on": False}).json["ok"] and sent[-1] == "streamselect map 0"
+    assert client.post("/api/brb", json={"on": "yes"}).status_code == 400
+
+
+def test_brb_needs_the_setting(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/brb", json={"on": True}).status_code == 409
+
+
+def test_overlay_settings_on_the_page(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    for name in ("pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
+                 "brb_enabled"):
+        assert f'name="{name}"' in page, name
+    assert 'id="logo_upload"' in page and 'id="brb_upload"' in page and 'id="brb_toggle"' in page

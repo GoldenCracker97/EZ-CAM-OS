@@ -39,6 +39,17 @@ recording_mode = streaming
 recording_keep_hours = 8
 recording_file_minutes = 10
 recording_max_gb = 0
+# a second camera in a corner (its name; empty = none), where (top-left, top-right, bottom-left,
+# bottom-right) and how wide (10 to 50 percent of the picture)
+pip_camera =
+pip_corner = bottom-right
+pip_size_pct = 25
+# the logo uploaded on the status page, in a corner, 3 to 40 percent wide
+logo_enabled = false
+logo_corner = top-right
+logo_size_pct = 12
+# a Be right back button on the Live tab (switches to a card without restarting the stream)
+brb_enabled = false
 # straight to Twitch from the box: off, manual (button on the page), backup (when Streamlabs or OBS
 # drops out after streaming a while, for twitch_backup_minutes at most) or always
 twitch_mode = off

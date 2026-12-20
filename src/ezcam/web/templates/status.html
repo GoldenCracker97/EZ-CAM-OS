@@ -77,6 +77,13 @@
       <ul id="warnings" class="warnings"></ul>
     </section>
 
+    <section class="card" id="brb_card" hidden>
+      <h2>Be right back</h2>
+      <p><button id="brb_toggle" type="button">Show the Be Right Back card</button>
+        <span id="brb_result" class="hint"></span></p>
+      <p class="hint">Switches the picture to the card and back at once. The microphone stays on; mute it below if you like.</p>
+    </section>
+
     <section class="card" id="twitch_card" hidden>
       <h2>Twitch from the box</h2>
       <p id="twitch_state">–</p>
@@ -190,6 +197,27 @@
           <p class="hint">If the sound comes before the picture in Streamlabs or OBS, hold it back by this much.
             Or let the box measure it: open <a href="/sync">ezcam.local/sync</a> on your phone and hold it in front of
             the camera.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Picture extras</legend>
+          <label>Second camera in a corner
+            <select name="pip_camera"><option value="">None</option></select>
+          </label>
+          <label>Its corner <select name="pip_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
+              <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
+          <label>Its width (% of the picture, 10–50) <input name="pip_size_pct" type="number" min="10" max="50" placeholder="unchanged"></label>
+          <label class="check"><input type="checkbox" name="logo_enabled"> Show my logo</label>
+          <label>Logo corner <select name="logo_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
+              <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
+          <label>Logo width (% of the picture, 3–40) <input name="logo_size_pct" type="number" min="3" max="40" placeholder="unchanged"></label>
+          <p>Logo picture (PNG, see-through parts stay see-through): <input type="file" id="logo_upload" accept="image/png">
+            <button type="button" class="quiet" id="logo_remove">Remove</button> <span id="logo_note" class="hint"></span></p>
+          <label class="check"><input type="checkbox" name="brb_enabled"> Be right back button on the Live tab</label>
+          <p>Be Right Back card (PNG or JPEG; without one, a plain card is used):
+            <input type="file" id="brb_upload" accept="image/png,image/jpeg">
+            <button type="button" class="quiet" id="brb_remove">Use the plain card</button> <span id="brb_note" class="hint"></span></p>
+          <p class="hint">These are drawn on the graphics chip. If they keep stopping the stream, the box turns them off
+            until it restarts and says so on the timeline. A second camera needs its own USB port.</p>
         </fieldset>
         <fieldset>
           <legend>Straight to Twitch</legend>
