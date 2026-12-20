@@ -9,6 +9,8 @@ wifi_password =
 wifi_country = US
 hostname = ezcam
 video_bitrate_mbps = 12
+# h264, or hevc (H.265): a better picture at the same bitrate; Streamlabs or OBS must be able to play it
+video_codec = h264
 # auto = Cam Link if present, else first webcam;
 # or a camera name as shown on the status page
 camera = auto

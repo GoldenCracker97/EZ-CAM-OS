@@ -128,3 +128,10 @@ def test_no_delay_by_default_and_none_for_silence():
     assert "-itsoffset" not in build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("usb-mic", MIC), VAAPI, 12)
     assert "-itsoffset" not in build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("silent", None), VAAPI, 12,
                                                     audio_delay_ms=150)
+
+
+# ---------- HEVC (v0.1.8) ----------
+
+def test_hevc_stream_uses_the_hevc_encoder():
+    cmd = build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("usb-mic", MIC), VAAPI, 12, codec="hevc")
+    assert cmd[cmd.index("-c:v") + 1] == "hevc_vaapi"

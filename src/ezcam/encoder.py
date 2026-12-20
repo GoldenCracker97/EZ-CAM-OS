@@ -18,15 +18,17 @@ class EncoderChoice:
     kind: Literal["vaapi", "software"]
     driver: str | None
     mjpeg_hw_decode: bool
+    hevc: bool = False   # the graphics chip can also encode HEVC (H.265)
 
 
 SOFTWARE = EncoderChoice("software", None, False)
 
 
-def vaapi_encoder_args(bitrate: str, gop: str) -> list[str]:
-    """The h264_vaapi options used by the stream (and by the probe, so it tests the same thing)."""
-    return ["-c:v", "h264_vaapi", "-rc_mode", "CBR", "-b:v", bitrate, "-maxrate", bitrate,
-            "-bufsize", bitrate, "-g", gop, "-bf", "0", "-profile:v", "high"]
+def vaapi_encoder_args(bitrate: str, gop: str, codec: str = "h264") -> list[str]:
+    """The VA-API encoder options used by the stream (and by the probe, so it tests the same thing)."""
+    encoder, profile = ("hevc_vaapi", "main") if codec == "hevc" else ("h264_vaapi", "high")
+    return ["-c:v", encoder, "-rc_mode", "CBR", "-b:v", bitrate, "-maxrate", bitrate,
+            "-bufsize", bitrate, "-g", gop, "-bf", "0", "-profile:v", profile]
 
 
 def _ok(run, args, env=None) -> bool:
@@ -62,7 +64,9 @@ def probe(run=subprocess.run, render_node: str = RENDER_NODE, exists=os.path.exi
                       "-loop", "1", "-framerate", "5", "-i", jpg, "-t", "1",
                       "-vf", "scale_vaapi=format=nv12", *vaapi_encoder_args("4M", "5"), "-f", "null", "-"]
             mjpeg = _ok(run, make) and _ok(run, decode, env)
-        return EncoderChoice("vaapi", driver, mjpeg)
+        hevc_encode = encode[:-3 - len(vaapi_encoder_args("4M", "5"))] + [
+            *vaapi_encoder_args("4M", "5", codec="hevc"), "-f", "null", "-"]
+        return EncoderChoice("vaapi", driver, mjpeg, _ok(run, hevc_encode, env))
     return SOFTWARE
 
 
@@ -115,4 +119,4 @@ def to_dict(c: EncoderChoice) -> dict:
 
 
 def from_dict(d: dict) -> EncoderChoice:
-    return EncoderChoice(d["kind"], d.get("driver"), bool(d.get("mjpeg_hw_decode")))
+    return EncoderChoice(d["kind"], d.get("driver"), bool(d.get("mjpeg_hw_decode")), bool(d.get("hevc")))

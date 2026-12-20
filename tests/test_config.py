@@ -281,3 +281,16 @@ def test_test_camera_setting_is_hidden_unless_on():
     assert parse("test_camera = true").config.test_camera is True
     assert "test_camera" not in to_text(Config())
     assert "test_camera = true" in to_text(Config(test_camera=True))
+
+
+# ---------- video codec (v0.1.8) ----------
+
+def test_video_codec_setting():
+    assert parse("").config.video_codec == "h264"
+    assert parse("video_codec = HEVC").config.video_codec == "hevc"
+    assert parse("video_codec = h265").config.video_codec == "hevc"
+    r = parse("video_codec = vp9")
+    assert r.config.video_codec == "h264" and any("video_codec" in w for w in r.warnings)
+    assert "video_codec = h264" in to_text(Config())
+    from ezcam.apply import actions_for
+    assert actions_for({"video_codec"}) == ["pipeline"]

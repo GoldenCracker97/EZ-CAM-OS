@@ -203,3 +203,20 @@ def test_software_encoding_is_flagged_as_emergency_mode():
 def test_decode_cap_is_explained():
     s = summary(dict(PIPE_CAMLINK, decode_cap={"limit": 30, "from": 60.0}))
     assert any(w.startswith("Using 30 fps: 60 fps from this camera needs the graphics chip to decode") for w in s["warnings"])
+
+
+# ---------- SRT and HEVC on the page (v0.1.8) ----------
+
+def test_srt_address_and_codec_are_shown():
+    s = summary(dict(PIPE_CAMLINK, codec="hevc"))
+    assert s["srt_url"] == "srt://cam.local:8890?streamid=read:camera"
+    assert s["encoder_label"] == "Hardware (Intel), HEVC"
+    s = summary(dict(PIPE_CAMLINK, codec="h264", codec_fallback=True))
+    assert any(w.startswith("HEVC is not supported by this graphics chip") for w in s["warnings"])
+    s = summary(cfg=Config(hostname="cam", stream_encryption=True))
+    assert s["srt_url"] is None and "10 or more characters" in s["srt_note"]
+
+
+def test_srt_viewers_count_as_streaming_software():
+    s = summary(path_info={"ready": True, "readers": [{"type": "srtConn"}]})
+    assert s["streamlabs_connected"] is True

@@ -27,6 +27,7 @@ def build_ffmpeg_command(
     bitrate_mbps: int,
     url: str = RTSP_PUBLISH_URL,
     audio_delay_ms: int = 0,
+    codec: str = "h264",
 ) -> list[str]:
     vaapi = enc.kind == "vaapi"
     mjpeg = mode.pixfmt == "MJPG"
@@ -71,7 +72,7 @@ def build_ffmpeg_command(
     cmd += ["-vf", ",".join(filters)]
 
     if vaapi:
-        cmd += vaapi_encoder_args(rate, gop)
+        cmd += vaapi_encoder_args(rate, gop, codec)
     else:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
                 "-b:v", rate, "-maxrate", rate, "-bufsize", rate, "-g", gop,

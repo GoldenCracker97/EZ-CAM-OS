@@ -44,7 +44,9 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - **Picture and sound in one stream.** A USB mic, the webcam's mic, or the camera's own sound over HDMI.
 - **Hardware video encoding** on the PC's Intel or AMD graphics chip, up to 1080p at 60 fps.
 - **Settings from a USB stick, an SD card or the web page.** The box remembers them until you change them.
-- **A status page** at `http://ezcam.local` with a live preview, box health, settings, updates and logs.
+- **RTSP or SRT.** SRT copes better with WiFi dips.
+- **H.264 or HEVC.** HEVC gives a better picture at the same bitrate.
+- **A status page** at `http://ezcam.local` with a live preview, box health, a stability report, settings, updates and logs.
 - **Optional passwords and encryption** for the stream and the page.
 - **Updates itself** from this project's releases, and falls back by itself if an update doesn't start.
 - **Logs that survive restarts**, with a plain-language timeline of what happened.
@@ -160,6 +162,8 @@ The box remembers its settings, so you can take the settings stick out once it's
 
 > If `ezcam.local` doesn't work on your computer, use the box's IP address instead (from your router's device list), e.g. `rtsp://192.168.1.50:8554/camera`.
 
+**Or use SRT, which copes better with WiFi.** SRT resends lost packets within a small delay (300 ms), so a WiFi dip doesn't freeze or tear the picture. The status page shows the SRT address under the RTSP one, for example `srt://ezcam.local:8890?streamid=read:camera`. In OBS, add a **Media Source**, untick **Local File**, paste the address, and set **Input Format** to `mpegts`. Streamlabs Desktop is built on OBS and should work the same way, but this hasn't been confirmed yet. With a stream password, the address carries it (`…read:camera:ezcam:PASSWORD`); with encryption on, it also has `&passphrase=PASSWORD`. With encryption on, SRT needs a stream password of 10 or more characters, because it is also the SRT passphrase; otherwise SRT stays off and the page says why.
+
 ---
 
 ## Everyday use
@@ -205,7 +209,7 @@ The installed version is shown next to the name at the top of every tab.
 
 - **Live:** the preview, the stream address, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**: the frames the camera really delivers, CPU, temperature and memory, refreshed every few seconds.
 - **Settings:** security notes, the camera and microphone choosers, and every setting in `ezcam.conf` except remote login. Pick a **Page theme** here too.
-- **System:** **Update**, **Restart the box**, and **Logs**.
+- **System:** **Update**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter (count, total time and share of streaming time), stream restarts, network drops, frames lost by viewers, unclean shutdowns and automatic changes. Leave the box running between releases and compare these numbers.
 
 **Logs** are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the status, the connected devices and their drivers, the timeline and the logs. It contains no passwords.
 
@@ -282,6 +286,8 @@ If the new version doesn't start properly, the box goes back to the previous ver
 
 **First time only: one more stick install.** Self-updating needs a drive layout with two system slots, which arrived in v0.1.3. A box installed with an older version shows "This box needs one install from a USB stick before it can update itself." Flash the newest installer `.iso` and boot the box from it once, just like the first install. It rearranges the drive and **keeps your saved settings**. After that, updates come from the status page.
 
+**Monthly security refresh.** On the 3rd of each month, the project rebuilds the system with Debian's latest security fixes and publishes it as the next patch release (for example v0.1.8 to v0.1.9). It shows up on the Update card like any release, and you choose when to install it.
+
 **From a stick, any time.** Booting the newest installer stick always works too: it replaces the system and keeps your saved settings.
 
 The box needs to reach `github.com` to find and download updates. It trusts what is published on this project's GitHub releases, checked against the release's checksums.
@@ -330,7 +336,7 @@ Open **http://ezcam.local**:
 | `No video for over …; restarting the stream` | The camera stopped sending; the box restarted the stream. |
 | `The last shutdown was not clean` | The power was cut or the box crashed; the last few seconds of logs may be missing. |
 | `Hardware JPEG decoding kept failing` | The processor now decodes the webcam's video, which is heavier. |
-| `Network connection lost` | WiFi dropped; the box reconnects by itself. |
+| `Network connection lost` | WiFi dropped; the box reconnects by itself. If this happens often, switch to SRT, a non-radar (non-DFS) WiFi channel, or a cable. |
 | `A viewer's network fell behind: …` | The streaming computer's connection couldn't keep up, so that viewer lost frames; the stream itself was fine. Move the streaming computer or the box closer to the router, use a cable, or lower the bitrate. |
 
 When asking for help, attach the file from **System → Logs → Download logs**.
@@ -346,6 +352,7 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `wifi_country` | `US` | Two-letter country code for WiFi channels. |
 | `hostname` | `ezcam` | The box's name: `http://<hostname>.local`. |
 | `video_bitrate_mbps` | `12` | Stream quality, 1–50. Lower it if the picture stutters over weak WiFi. |
+| `video_codec` | `h264` | `h264`, or `hevc` (H.265): a better picture at the same bitrate. Streamlabs or OBS must be able to play HEVC, and the status page preview may not show it. If the graphics chip can't encode HEVC, the box uses H.264 and says so. |
 | `camera` | `auto` | `auto`, or a camera name as shown on the status page. |
 | `mic` | `auto` | `auto`, `none` (silent), or a microphone name as shown on the status page. |
 | `framerate` | `auto` | `auto`, or a number up to 60. |
@@ -388,5 +395,7 @@ SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
 ```
 
 **CI** runs the unit tests on every pull request, push to `main` and release tag, then builds the image and runs the VM test. A newer push cancels an older pull request run, and pull requests that change only documentation skip the image build.
+
+**Monthly refresh:** `.github/workflows/refresh.yml` runs on the 3rd of each month (or by hand from the Actions tab). It creates the next patch release on `main` and calls the CI workflow to build, test and attach it. If that build fails, it deletes the release again.
 
 **Releases:** publish a GitHub release with a new `vX.Y.Z` tag on `main`. CI then attaches the installer ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`), about 20 minutes later.

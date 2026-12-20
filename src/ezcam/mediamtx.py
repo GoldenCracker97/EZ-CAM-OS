@@ -20,7 +20,26 @@ from .paths import MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
 log = logging.getLogger("ezcam.mediamtx")
 
 STREAM_USER = "ezcam"
-PLAIN_PORT, TLS_PORT = 8554, 8322
+PLAIN_PORT, TLS_PORT, SRT_PORT = 8554, 8322, 8890
+SRT_LATENCY_MS = 300      # time SRT has to resend lost packets: rides out WiFi dips
+
+
+def srt_off_reason(cfg: Config) -> str | None:
+    """Why SRT is off, or None when it is on. With encryption on, SRT is encrypted too, and its
+    passphrase is the stream password, which SRT needs to be 10 to 79 characters long."""
+    if cfg.stream_encryption and not 10 <= len(cfg.stream_password) <= 79:
+        return ("SRT is off: with encryption on, SRT needs a stream password of 10 or more characters "
+                "(it is also the SRT passphrase).")
+    return None
+
+
+def srt_address(cfg: Config) -> str | None:
+    """The SRT address to show the user (PASSWORD stands for the stream password), or None when off."""
+    if srt_off_reason(cfg):
+        return None
+    stream_id = "read:camera" + (f":{STREAM_USER}:PASSWORD" if cfg.stream_password else "")
+    passphrase = "&passphrase=PASSWORD" if cfg.stream_encryption else ""
+    return f"srt://{cfg.hostname}.local:{SRT_PORT}?streamid={stream_id}{passphrase}"
 
 
 def publish_url(cfg: Config) -> str:
@@ -78,7 +97,11 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
         "\n"
         "rtmp: false\n"
         "hls: false\n"
-        "srt: false\n"
+        "\n"
+        f"srt: {'false' if srt_off_reason(cfg) else 'true'}\n"
+        f"srtAddress: :{SRT_PORT}\n"
+        f"srtMinLatency: {SRT_LATENCY_MS}ms\n"
+        "\n"
         "moq: false\n"
         "\n"
         "webrtc: true\n"
@@ -90,6 +113,8 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
         "paths:\n"
         "  camera:\n"
         "    source: publisher\n"
+        + (f"    srtReadPassphrase: {json.dumps(cfg.stream_password)}\n"
+           if cfg.stream_encryption and not srt_off_reason(cfg) else "")
     )
 
 

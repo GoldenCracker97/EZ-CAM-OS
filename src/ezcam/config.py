@@ -19,7 +19,8 @@ class Config:
     wifi_country: str = "US"
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
-    audio_delay_ms: int = 0  # holds the sound back to line it up with the picture
+    audio_delay_ms: int = 0
+    video_codec: str = "h264"  # h264, or hevc (H.265): a better picture at the same bitrate  # holds the sound back to line it up with the picture
     camera: str = "auto"
     mic: str = "auto"  # auto, none, or a microphone name
     framerate: int | None = None  # None means auto
@@ -155,6 +156,14 @@ def parse(text: str) -> ParseResult:
         else:
             bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
 
+    if "video_codec" in raw:
+        v = raw["video_codec"].strip().lower().replace(".", "")
+        v = {"h264": "h264", "avc": "h264", "hevc": "hevc", "h265": "hevc"}.get(v)
+        if v:
+            values["video_codec"] = v
+        else:
+            bad("video_codec", "must be h264 or hevc")
+
     if "camera" in raw:
         v = raw["camera"]
         if not v:
@@ -286,6 +295,8 @@ def to_text(cfg: Config) -> str:
         f"{line('wifi_country')}\n"
         f"{line('hostname')}\n"
         f"{line('video_bitrate_mbps')}\n"
+        "# h264, or hevc (H.265): a better picture at the same bitrate; Streamlabs or OBS must be able to play it\n"
+        f"{line('video_codec')}\n"
         "# auto = Cam Link if present, else first webcam;\n"
         "# or a camera name as shown on the status page\n"
         f"{line('camera')}\n"
