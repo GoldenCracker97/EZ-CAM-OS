@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,20 @@ def _machine_id(path: Path) -> str | None:
     return text if len(text) == 32 and all(c in "0123456789abcdef" for c in text) else None
 
 
+KEEP_OTHER_IDS = 3
+
+
+def _prune_other_ids(store: Path, current: str | None) -> None:
+    """The journal trims only the running machine's folder; keep a few others, newest first."""
+    try:
+        others = [d for d in store.iterdir() if d.is_dir() and d.name != current]
+        others.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+        for d in others[KEEP_OTHER_IDS:]:
+            shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
+
+
 def start(version: str, log_dir: Path = LOG_DIR, var_journal: Path = VAR_JOURNAL,
           machine_id_file: Path = MACHINE_ID_FILE, is_mount=os.path.ismount, run=subprocess.run) -> int:
     started = f"Box started: version {version}"
@@ -45,16 +60,14 @@ def start(version: str, log_dir: Path = LOG_DIR, var_journal: Path = VAR_JOURNAL
     unclean = marker.exists()                       # a clean shutdown removes it
     event(started + (". The last shutdown was not clean (power cut or crash), so the last few "
                      "seconds of logs before it may be missing." if unclean else ""))
-    machine_id = _machine_id(machine_id_file)
-    if machine_id is None:
-        event(NOT_KEPT + "this box has no machine ID.", "warning")
-        return 0
+    store = log_dir / "journal"
     try:
-        store, target = log_dir / "journal", var_journal / machine_id
         store.mkdir(parents=True, exist_ok=True)
-        target.mkdir(parents=True, exist_ok=True)
+        var_journal.mkdir(parents=True, exist_ok=True)
         marker.touch()
-        result = run(["mount", "--bind", str(store), str(target)], capture_output=True)
+        _prune_other_ids(store, _machine_id(machine_id_file))
+        # The whole folder: logs stay readable even if this box's machine ID ever changes.
+        result = run(["mount", "--bind", str(store), str(var_journal)], capture_output=True)
     except OSError as e:
         event(NOT_KEPT + str(e), "warning")
         return 0
@@ -66,15 +79,15 @@ def start(version: str, log_dir: Path = LOG_DIR, var_journal: Path = VAR_JOURNAL
 
 def stop(log_dir: Path = LOG_DIR, var_journal: Path = VAR_JOURNAL, machine_id_file: Path = MACHINE_ID_FILE,
          is_mount=os.path.ismount, run=subprocess.run) -> int:
-    machine_id = _machine_id(machine_id_file)
-    if machine_id is None or not is_mount(log_dir.parent):
+    if not is_mount(log_dir.parent) or not (log_dir / "journal").is_dir():
         return 0
     event("Box shutting down")
     try:
-        # The journal goes back to memory, so its folder (and then the data partition) can be unmounted cleanly.
+        # Everything said so far is written out, then the journal goes back to memory,
+        # so its folder (and then the data partition) can be unmounted cleanly.
         run(["journalctl", "--sync"], capture_output=True)
         run(["journalctl", "--relinquish-var"], capture_output=True)
-        run(["umount", str(var_journal / machine_id)], capture_output=True)
+        run(["umount", str(var_journal)], capture_output=True)
         (log_dir / "running").unlink(missing_ok=True)
         run(["sync"], capture_output=True)
     except OSError:

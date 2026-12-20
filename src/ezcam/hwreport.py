@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 SPANS = {  # span -> (journalctl arguments, title)
-    "boot": (["-b"], "since the box started"),
+    "boot": ([], "since the box started"),            # a --since time, worked out when asked
     "day": (["--since", "-24h"], "the last 24 hours"),
     "week": (["--since", "-7d"], "the last 7 days"),
     "all": ([], "everything kept"),
@@ -26,8 +26,18 @@ def span_of(value: str | None) -> str:
     return value if value in SPANS else DEFAULT_SPAN
 
 
-def journal_args(span: str) -> list[str]:
+def journal_args(span: str, boot_at: float | None = None) -> list[str]:
+    """journalctl arguments for a span. Not -b for "boot": journalctl refuses it with --merge."""
+    if span_of(span) == "boot":
+        return ["--since", f"@{int(boot_at if boot_at is not None else time.time() - _uptime())}"]
     return list(SPANS[span_of(span)][0])
+
+
+def _uptime() -> float:
+    try:
+        return float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 0.0
 
 
 def span_title(span: str) -> str:

@@ -64,19 +64,19 @@ class System:
         return parse_hotspot_active(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))
 
     def logs(self, lines: int) -> str:
-        return _out(["journalctl", "-n", str(lines), "--no-pager", "-o", "short",
+        return _out(["journalctl", "--merge", "-n", str(lines), "--no-pager", "-o", "short",
                      "-u", "ezcam-*", "-u", "mediamtx"], timeout=15) or "No logs available."
 
     def timeline(self, lines: int) -> str:
         """The newest timeline lines (see ezcam.events), across restarts."""
-        return format_timeline(_out(["journalctl", "-t", IDENTIFIER, "-n", str(lines), "--no-pager", "-o", "json"],
+        return format_timeline(_out(["journalctl", "--merge", "-t", IDENTIFIER, "-n", str(lines), "--no-pager", "-o", "json"],
                                     timeout=15))
 
     def log_chunks(self, span: str):
         """The whole journal for a time span (all services and the kernel), a piece at a time:
         kept logs can be far too large to hold in memory."""
         try:
-            proc = subprocess.Popen(["journalctl", *journal_args(span), "--no-pager", "-o", "short-iso"],
+            proc = subprocess.Popen(["journalctl", "--merge", *journal_args(span), "--no-pager", "-o", "short-iso"],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
             yield b"No logs available.\n"

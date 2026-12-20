@@ -102,8 +102,10 @@ def test_empty_timeline():
 
 
 def test_journal_args_for_each_span():
-    assert journal_args("boot") == ["-b"]
+    # "Since the box started" is a time, not -b: journalctl refuses -b together with --merge.
+    assert journal_args("boot", boot_at=1797752094.7) == ["--since", "@1797752094"]
     assert journal_args("day") == ["--since", "-24h"]
     assert journal_args("week") == ["--since", "-7d"]
     assert journal_args("all") == []
     assert journal_args("nonsense") == ["--since", "-24h"]        # anything else: the default
+    assert "-b" not in journal_args("boot", boot_at=1.0)

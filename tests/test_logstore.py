@@ -1,4 +1,5 @@
 import logging
+import os
 from types import SimpleNamespace
 
 from ezcam import logstore
@@ -32,13 +33,14 @@ def messages(caplog):
     return [r.message for r in caplog.records]
 
 
-def test_start_puts_the_journal_on_the_data_partition(tmp_path, caplog):
+def test_start_puts_the_whole_journal_folder_on_the_data_partition(tmp_path, caplog):
+    # The whole folder, not one machine's: logs stay readable even if the machine ID ever changes.
     box = Box(tmp_path)
     with caplog.at_level(logging.INFO):
         assert logstore.start("v1.2.3", **box.kw()) == 0
-    store, target = box.data / "logs" / "journal", box.var / MID
-    assert store.is_dir() and target.is_dir()
-    assert box.ran == [["mount", "--bind", str(store), str(target)]]
+    store = box.data / "logs" / "journal"
+    assert store.is_dir() and box.var.is_dir()
+    assert box.ran == [["mount", "--bind", str(store), str(box.var)]]
     assert messages(caplog) == ["Box started: version v1.2.3"]
     assert (box.data / "logs" / "running").exists()
 
@@ -61,10 +63,8 @@ def test_clean_stop_then_start_says_nothing_about_the_shutdown(tmp_path, caplog)
         assert logstore.stop(**box.kw()) == 0
         assert not (box.data / "logs" / "running").exists()
         logstore.start("v1.2.4", **box.kw())
-    # The journal lets go of the data partition before the folder is unmounted.
     # First everything said so far is written out; then the journal lets go of the data partition.
-    assert box.ran[:3] == [["journalctl", "--sync"], ["journalctl", "--relinquish-var"],
-                           ["umount", str(box.var / MID)]]
+    assert box.ran[:3] == [["journalctl", "--sync"], ["journalctl", "--relinquish-var"], ["umount", str(box.var)]]
     assert messages(caplog) == ["Box shutting down", "Box started: version v1.2.4"]
 
 
@@ -86,16 +86,22 @@ def test_a_failed_mount_never_stops_the_start(tmp_path, caplog):
     assert messages(caplog)[-1] == "Logs are not being kept across restarts: it failed"
 
 
-def test_a_missing_machine_id_never_stops_the_start(tmp_path, caplog):
+def test_folders_of_other_machine_ids_are_pruned_to_the_newest_few(tmp_path):
+    # Only the running machine's folder is trimmed by the journal itself.
     box = Box(tmp_path)
-    box.mid_file.write_text("")
-    with caplog.at_level(logging.INFO):
-        assert logstore.start("v1.2.3", **box.kw()) == 0
-    assert box.ran == []
-    assert messages(caplog)[-1] == "Logs are not being kept across restarts: this box has no machine ID."
+    store = box.data / "logs" / "journal"
+    for i in range(6):
+        d = store / f"{i:032x}"
+        d.mkdir(parents=True)
+        os.utime(d, (1000 + i, 1000 + i))
+    (store / MID).mkdir()
+    os.utime(store / MID, (1, 1))                  # the running one is kept however old
+    logstore.start("v1.2.3", **box.kw())
+    left = sorted(p.name for p in store.iterdir())
+    assert left == sorted([MID] + [f"{i:032x}" for i in (3, 4, 5)])
 
 
-def test_stop_without_a_store_does_nothing(tmp_path):
+def test_stop_without_the_data_partition_does_nothing(tmp_path):
     box = Box(tmp_path, data_mounted=False)
     assert logstore.stop(**box.kw()) == 0
     assert box.ran == []

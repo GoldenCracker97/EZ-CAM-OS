@@ -28,7 +28,9 @@ if [[ -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); slow=1; else accel=(-ac
 cp "$ovmf_vars" "$work/vars.fd"
 qemu-img create -q -f qcow2 "$work/disk.qcow2" 16G
 
+# A fixed hardware ID, as a real PC has: the box's machine ID comes from it.
 base=(qemu-system-x86_64 -name "ezcam-smoke-$$" -machine q35 -m 2048 -smp 2 "${accel[@]}"
+  -uuid 5b1c6e7a-2f43-4d0e-9a51-3c8e2d7f6a10
   -drive if=pflash,format=raw,readonly=on,file="$ovmf_code"
   -drive if=pflash,format=raw,file="$work/vars.fd"
   -drive file="$work/disk.qcow2",if=virtio,format=qcow2
