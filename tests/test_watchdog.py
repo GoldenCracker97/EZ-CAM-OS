@@ -163,17 +163,17 @@ from ezcam.watchdog import ViewerWatch, health_line  # noqa: E402
 
 def test_viewer_watch_reports_streaming_software_coming_and_going():
     w = ViewerWatch()
-    rtsp = {"readers": [{"type": "rtspsSession"}, {"type": "webRTCSession"}]}
-    assert w.update({"readers": []}) is None
-    assert w.update(rtsp) == "Streaming software connected"
-    assert w.update(rtsp) is None
-    assert w.update({"readers": [{"type": "rtspsSession"}, {"type": "rtspSession"}]}) is None   # still connected
-    assert w.update({"readers": [{"type": "webRTCSession"}]}) == "Streaming software disconnected"
+    one = [{"kind": "rtsp", "address": "192.168.1.20"}]
+    assert w.update([]) is None
+    assert w.update(one) == "Streaming software connected"
+    assert w.update(one) is None
+    assert w.update(one + [{"kind": "srt", "address": "192.168.1.21"}]) is None      # still connected
+    assert w.update([]) == "Streaming software disconnected"
     assert w.update(None) is None                    # the stream server is restarting: says nothing by itself
 
 
 def test_viewer_watch_says_connected_when_it_starts_mid_stream():
-    assert ViewerWatch().update({"readers": [{"type": "rtspSession"}]}) == "Streaming software connected"
+    assert ViewerWatch().update([{"kind": "rtsp", "address": "192.168.1.20"}]) == "Streaming software connected"
 
 
 def test_health_line_with_a_stream():
@@ -335,7 +335,7 @@ def test_srt_drop_line_only_when_packets_arrived_too_late():
     assert srt_drop_line({"viewers": 1, "resent": 30, "lost": 31, "dropped": 0, "rtt_ms": 10}, 300) is None
     assert srt_drop_line({"viewers": 1, "resent": 30, "lost": 40, "dropped": 7, "rtt_ms": 120}, 300) == (
         "An SRT viewer lost 7 packets that could not be resent in time (300 ms allowed, 120 ms round trip). "
-        "Raise the SRT delay under Settings, Video, or improve the WiFi")
+        "Raise the SRT delay under Camera, Video, or improve the WiFi")
 
 
 def test_health_line_includes_the_srt_link():
@@ -447,3 +447,120 @@ def test_twitch_runner_starts_and_stops_the_service(caplog):
     assert [r.message for r in caplog.records] == ["Live on Twitch from the box (started on the page)",
                                                    "Stopped streaming to Twitch from the box"]
     assert t.state() == {"live": False, "reason": None}
+
+
+# ---------- one failing job never stops the watchdog (v0.2.0) ----------
+
+def test_safely_logs_a_failure_once_a_minute_and_carries_on(caplog):
+    import logging
+
+    from ezcam.watchdog import Safely
+
+    s = Safely()
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise ValueError("bad answer from the stream server")
+
+    with caplog.at_level(logging.WARNING):
+        assert s.run("recording", boom, default="fallback", now=0.0) == "fallback"
+        assert s.run("recording", boom, now=30.0) is None
+        assert s.run("recording", boom, now=61.0) is None
+        assert s.run("twitch", lambda: 5, now=62.0) == 5
+    assert len(calls) == 3
+    msgs = [r.message for r in caplog.records]
+    assert msgs == ["Watchdog job 'recording' failed: ValueError: bad answer from the stream server",
+                    "Watchdog job 'recording' failed: ValueError: bad answer from the stream server"]
+
+
+def test_one_pass_survives_failing_jobs_and_still_checks_for_stalls(monkeypatch, tmp_path):
+    import ezcam.watchdog as wd
+
+    def boom(*a, **k):
+        raise OSError("stream server went away")
+
+    for name in ("fetch_path_info", "outside_readers", "list_cameras", "list_mics", "cleanup", "fetch_srt_conns"):
+        monkeypatch.setattr(wd, name, boom)
+    monkeypatch.setattr(wd, "write_snapshot", boom)
+    monkeypatch.setattr(wd, "event", lambda *a, **k: None)
+    monkeypatch.setattr(wd, "_n_restarts", lambda: None)
+    monkeypatch.setattr(wd, "INTERVAL_S", 0)
+    monkeypatch.setattr(wd, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(wd, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    seen = []
+
+    class Detector:
+        stall_s = 20
+
+        def update(self, now, has_camera, received, started=None):
+            seen.append(received)
+            return False
+
+    class Recorder:
+        def update(self, *a):
+            raise RuntimeError("recording api")
+
+    out = wd._loop_once(wd.Safely(), Detector(), wd.HealthReporter(), None, wd.ViewerWatch(), wd.DeviceWatch(),
+                        wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(), Recorder(), wd.TwitchRunner(),
+                        wd.AudioLevels(), wd.RestartWatch(), 0.0, 0.0, None, False, 0.0)
+    assert seen == [None]               # the stall check ran despite every other job failing
+    assert len(out) == 5
+
+
+# ---------- HEVC that cannot keep up falls back to H.264 (v0.2.0) ----------
+
+def test_codec_guard_falls_back_after_20s_of_hevc_shortfall():
+    from ezcam.watchdog import CodecGuard
+    g = CodecGuard()
+    slow = {"stutter": True, "camera_fps": 22.6}
+    assert g.feed(0, slow, "hevc", 60.0) is False
+    assert g.feed(15, slow, "hevc", 60.0) is False
+    assert g.feed(21, slow, "hevc", 60.0) is True
+    assert g.feed(40, slow, "hevc", 60.0) is False           # once only
+
+
+def test_codec_guard_leaves_h264_and_a_short_hiccup_alone():
+    from ezcam.watchdog import CodecGuard
+    g = CodecGuard()
+    slow, fine = {"stutter": True, "camera_fps": 22.6}, {"stutter": False, "camera_fps": 59.6}
+    assert g.feed(0, slow, "h264", 60.0) is False and g.feed(30, slow, "h264", 60.0) is False
+    assert g.feed(31, slow, "hevc", 60.0) is False
+    assert g.feed(40, fine, "hevc", 60.0) is False           # recovered: the clock starts again
+    assert g.feed(55, slow, "hevc", 60.0) is False and g.feed(70, slow, "hevc", 60.0) is False
+    assert g.feed(76, slow, "hevc", 60.0) is True
+
+
+# ---------- a new stream start gets its own grace (v0.2.0) ----------
+
+def test_a_restarted_stream_gets_the_full_grace_again():
+    # From a real box: every settings change restarted the stream, and 3 s later the detector
+    # (still counting from before the restart) restarted it again.
+    d = StallDetector()
+    assert d.update(0, True, 100, started=1.0) is False
+    assert d.update(30, True, 900, started=1.0) is False      # streaming
+    assert d.update(40, True, 900, started=2.0) is False      # restarted at 40: no bytes yet
+    assert d.update(48, True, 900, started=2.0) is False      # 8 s in: still within its grace
+    assert d.update(54, True, 900, started=2.0) is False      # 14 s in
+    assert d.update(56, True, 900, started=2.0) is True       # 16 s in, nothing: now a stall
+
+
+def test_second_camera_frames_per_second():
+    from ezcam.watchdog import PipFrames
+    f = PipFrames()
+    assert f.rate(0.0) is None
+    frame = b"frame:1 pts:1 pts_time:0.03\nezcam.pip=1\n"
+    t = 0.0
+    for i in range(150):                    # 30 fps for 5 s, cut into small packets like FFmpeg's
+        data = frame
+        f.feed(data[:20], t)
+        f.feed(data[20:], t)
+        t += 1 / 30
+    assert f.rate(t) == 30.0
+    assert f.rate(t + 11) is None           # nothing for over 10 s: not running
+
+
+def test_health_line_names_the_second_camera_rate():
+    from ezcam.watchdog import health_line
+    assert "second camera 29.8 fps" in health_line({"stream": None, "pip_fps": 29.8})
+    assert "second camera" not in health_line({"stream": None, "pip_fps": None})

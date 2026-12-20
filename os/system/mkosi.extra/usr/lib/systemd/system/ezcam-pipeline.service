@@ -5,12 +5,17 @@ Requires=mediamtx.service
 StartLimitIntervalSec=0
 
 [Service]
+# A flood of one repeated warning (seen at a stream start) must not bury the rest of the log.
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=1000
 ExecStart=/usr/bin/python3 -m ezcam.runner
 # One timeline line for every stop, with how it ended.
 ExecStopPost=/usr/bin/python3 -m ezcam.events --stream-stopped
 Restart=always
 # FFmpeg exits with 255 when stopped by a signal; that is a normal stop, not a failure.
 SuccessExitStatus=255
+# FFmpeg stops within a second when asked; a stuck one (seen once, 40 s at a restart) is not waited for.
+TimeoutStopSec=8
 RestartSec=2
 RestartSteps=4
 RestartMaxDelaySec=10

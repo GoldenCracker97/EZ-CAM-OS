@@ -1,0 +1,18 @@
+<section class="card" id="card-wifi" data-tab="system" data-title="WiFi">
+  <h2>WiFi</h2>
+  <form class="settings" data-card="wifi">
+    <label>WiFi name <input name="wifi_ssid" autocomplete="off"></label>
+    <label>WiFi password <input name="wifi_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+    <div class="row2">
+      <label>Country (e.g. US) <input name="wifi_country" maxlength="2" size="2" autocomplete="off"></label>
+      <label>Band
+        <select name="wifi_band">
+          <option value="auto">Automatic</option>
+          <option value="5">5 GHz only (faster)</option>
+          <option value="2.4">2.4 GHz only (reaches further)</option>
+        </select>
+      </label>
+    </div>
+    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+  </form>
+</section>

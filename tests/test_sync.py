@@ -1,3 +1,4 @@
+import json
 from ezcam.sync import analyse, edges, measure_command, suggested_delay
 from ezcam.config import Config
 from ezcam.encoder import EncoderChoice
@@ -59,3 +60,31 @@ def test_inconsistent_timing_is_a_failure():
     audio = series([1.0, 2.2, 3.0, 4.25, 5.0, 6.3], -70.0, -12.0, step=0.01)
     r = analyse(video, audio)
     assert r["offset_ms"] is None and "kept changing" in r["error"]
+
+
+# ---------- v0.2.0: no stale results, no password in errors ----------
+
+def test_measurement_never_reuses_the_last_runs_files(tmp_path):
+    from ezcam.encoder import EncoderChoice
+    from ezcam.sync import run_measurement
+
+    (tmp_path / "video.txt").write_text("frame:0 pts:0 pts_time:12\nlavfi.signalstats.YAVG=200\n")
+    (tmp_path / "audio.txt").write_text("frame:0 pts:0 pts_time:12\nlavfi.astats.Overall.RMS_level=-10\n")
+    out = run_measurement(Config(), EncoderChoice("software", None, False), folder=tmp_path, state=tmp_path / "s.json",
+                          run=lambda *a, **k: None)          # FFmpeg wrote nothing this time
+    assert out["state"] == "failed" and "could not be read" in out["error"]
+
+
+def test_measurement_error_never_shows_the_stream_password(tmp_path):
+    import subprocess
+
+    from ezcam.encoder import EncoderChoice
+    from ezcam.sync import run_measurement
+
+    def slow(cmd, **k):
+        raise subprocess.TimeoutExpired(cmd, 50)
+
+    out = run_measurement(Config(stream_password="hunter2secret"), EncoderChoice("software", None, False),
+                          folder=tmp_path, state=tmp_path / "s.json", run=slow)
+    assert out["state"] == "failed"
+    assert "hunter2secret" not in json.dumps(out) and "hunter2secret" not in (tmp_path / "s.json").read_text()

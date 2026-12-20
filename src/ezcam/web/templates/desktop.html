@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="layout">
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    {% for tab, cards in tab_cards.items() %}
+    <button type="button" role="tab" id="tab-{{ tab }}" aria-controls="panel-{{ tab }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ tab_titles[tab] }}</button>
+    <ul class="jump" data-tab="{{ tab }}">
+      {% for card in cards %}<li><a href="#{{ tab }}/{{ card }}" data-jump="{{ card }}">{{ card_titles[card] }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+    <p class="switch-view"><a href="/view/phone">Phone view</a></p>
+  </nav>
+  <main>
+    {% for tab, cards in tab_cards.items() %}
+    <div id="panel-{{ tab }}" role="tabpanel" aria-labelledby="tab-{{ tab }}" class="panel grid"{% if not loop.first %} hidden{% endif %}>
+      {% for card in cards %}{% include "cards/" ~ card ~ ".html" %}
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </main>
+</div>
+{% endblock %}

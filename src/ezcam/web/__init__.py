@@ -24,15 +24,40 @@ from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, health_summary, summarize
-from ..update import BUSY_PHASES, NOT_READY
+from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
+_PHONE = re.compile(r"iPhone|iPod|Mobi|Android.*Mobile", re.I)
+
+
+def page_view(user_agent: str, cookie: str | None) -> str:
+    """'phone' or 'desktop': the cookie set by the switch link wins, else the browser decides
+    (phones get the phone page; tablets, which say neither Mobi nor iPhone, the desktop one)."""
+    if cookie in ("phone", "desktop"):
+        return cookie
+    return "phone" if _PHONE.search(user_agent or "") else "desktop"
+
+
+# The status page's tabs and the cards on each (templates/cards/<name>.html), in order.
+TAB_CARDS = {
+    "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
+    "camera": ["devices", "video", "picture", "extras"],
+    "recordings": ["storage", "recording"],
+    "system": ["update", "wifi", "protection", "box", "twitch", "restart", "stability", "logs"],
+}
+TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "system": "System"}
+CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
+               "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
+               "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
+               "storage": "Recordings", "recording": "Settings",
+               "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch",
+               "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled"}
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "video_bitrate_mbps", "audio_delay_ms",
                  "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
                  "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct", "brb_enabled",
@@ -58,6 +83,7 @@ def quiet_request_log() -> None:
 
 def create_app(system) -> Flask:
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
     sample: dict = {"prev": None}
 
     def config():
@@ -112,13 +138,24 @@ def create_app(system) -> Flask:
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
         scheme = "https" if cfg.stream_encryption else "http"
-        return render_template("status.html", host=bare_host(), hostname=cfg.hostname,
+        view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
+        return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
+                               tab_cards=TAB_CARDS, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
                                preview_url=f"{scheme}://{bare_host()}:8889/camera",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
                                version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
+
+    @app.get("/view/<kind>")
+    def switch_view(kind: str):
+        """The link at the bottom of each page: remembered in this browser for a year."""
+        if kind not in ("phone", "desktop"):
+            return Response("Not found", status=404)
+        r = redirect("/")
+        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax")
+        return r
 
     @app.get("/api/status")
     def api_status():
@@ -131,9 +168,12 @@ def create_app(system) -> Flask:
         cfg = config()
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate,
-                        health=health_summary(system.health_state(), time.time()), wired=system.wired_status())
+                        health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
         out["version"] = system.version()
-        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
+        # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
+        out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
+        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
+                           "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
                            "protocol": cfg.protocol, "recording": cfg.recording,
@@ -235,7 +275,7 @@ def create_app(system) -> Flask:
     def update_state() -> dict:
         state = {"installed": system.version(), "latest": None, "available": False, "can_install": False,
                  "reason": "", "message": "", "phase": "idle", "percent": None, "failed": None,
-                 "booted": None, "accepted": None, "checked_at": None}
+                 "booted": None, "accepted": None, "checked_at": None, "previous": None, "older": []}
         state.update(system.update_state())
         return state
 
@@ -269,10 +309,45 @@ def create_app(system) -> Flask:
         system.start_update_install()
         return jsonify({"ok": True})
 
+    @app.post("/api/update/go-back")
+    def api_update_go_back():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        state = update_state()
+        version = data.get("version")
+        if state["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "An update is being installed."}), 409
+        if version != state["previous"] and version not in (state["older"] or []):
+            return jsonify({"ok": False, "error": "That version is not offered. Press Check now and try again."}), 409
+        if state["booted"] and state["accepted"] != state["booted"]:
+            return jsonify({"ok": False, "error": ON_TRIAL}), 409
+        event(f"Going back to {version} requested on the status page")
+        system.start_go_back(version)
+        return jsonify({"ok": True})
+
     @app.get("/api/camera/controls")
     def api_camera_controls():
         name, controls = system.camera_controls()
-        return jsonify({"camera": name, "controls": controls})
+        own = system.camera_framerate()
+        return jsonify({"camera": name, "controls": controls, "framerate": "auto" if own is None else str(own)})
+
+    @app.post("/api/camera/framerate")
+    def api_camera_framerate():
+        """This camera's own frame rate ("auto": follow the general setting). Restarts the stream."""
+        data = request.get_json(silent=True)
+        value = data.get("value") if isinstance(data, dict) else None
+        if value == "auto":
+            fps = None
+        elif isinstance(value, str) and value.isascii() and value.isdigit() and 24 <= int(value) <= 60:
+            fps = int(value)
+        else:
+            return jsonify({"ok": False, "error": "Choose Automatic or 24 to 60"}), 400
+        if not system.set_camera_framerate(fps):
+            return jsonify({"ok": False, "error": "No camera is streaming"}), 409
+        system.run_actions(["pipeline"], config())
+        event(f"Frame rate for this camera: {'automatic' if fps is None else f'{fps} fps'}")
+        return jsonify({"ok": True})
 
     @app.post("/api/camera/controls")
     def api_camera_set():
@@ -301,8 +376,10 @@ def create_app(system) -> Flask:
         _name, controls = system.camera_controls()
         for name, value in preset_values(preset, controls).items():
             system.set_camera_control(name, value)
-        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60.
-        save({"framerate": "auto" if preset == "bright" else "30"})
+        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60. For this
+        # camera only; other cameras keep their own.
+        system.set_camera_framerate(None if preset == "bright" else 30)
+        system.run_actions(["pipeline"], config())
         event(f"Lighting preset: {PRESET_NAMES[preset]}")
         return jsonify({"ok": True})
 
@@ -314,7 +391,7 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "Unknown action"}), 400
         cfg = config()
         if action == "start" and not cfg.twitch_stream_key:
-            return jsonify({"ok": False, "error": "Add your Twitch stream key under Settings first."}), 409
+            return jsonify({"ok": False, "error": "Add your Twitch stream key under System, Twitch first."}), 409
         control = dict(system.twitch_control())
         if action == "start":
             control["manual"] = True
@@ -354,7 +431,9 @@ def create_app(system) -> Flask:
     def api_overlay_upload(kind: str):
         if kind not in ("logo", "brb"):
             return Response("Not found", status=404)
-        data = request.get_data(cache=False)
+        if (request.content_length or 0) > OVERLAY_MAX_BYTES:       # refused before reading any of it
+            return jsonify({"ok": False, "error": "The picture is over 5 MB."}), 413
+        data = request.stream.read(OVERLAY_MAX_BYTES + 1)            # never more than the limit in memory
         if len(data) > OVERLAY_MAX_BYTES:
             return jsonify({"ok": False, "error": "The picture is over 5 MB."}), 413
         is_png, is_jpeg = data.startswith(b"\x89PNG\r\n\x1a\n"), data.startswith(b"\xff\xd8\xff")
@@ -389,7 +468,7 @@ def create_app(system) -> Flask:
         if not isinstance(on, bool):
             return jsonify({"ok": False, "error": "on must be true or false"}), 400
         if not config().brb_enabled:
-            return jsonify({"ok": False, "error": "Turn on the Be right back button under Settings first."}), 409
+            return jsonify({"ok": False, "error": "Turn on the Be right back button under Camera, Extras first."}), 409
         system.set_brb_state({"on": on})             # kept for the next stream start
         live = system.send_video_command(f"streamselect map {1 if on else 0}")
         event("Be Right Back card shown" if on else "Be Right Back card hidden")
@@ -436,7 +515,7 @@ def create_app(system) -> Flask:
         cfg = config()
         status = summarize(cfg, system.pipeline_state(), system.config_state(), system.path_info(),
                            system.wifi_status(), system.uptime_s(), None,
-                           health=health_summary(system.health_state(), time.time()), wired=system.wired_status())
+                           health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
         stamp = time.strftime("%Y%m%d-%H%M%S")
         span = span_of(request.args.get("span"))
         head = (

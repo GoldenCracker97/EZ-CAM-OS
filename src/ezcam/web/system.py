@@ -15,13 +15,14 @@ from ..graph import VIDEO_CONTROL_PORT
 from ..sync import SYNC_STATE, run_measurement
 from ..encoder import from_dict
 from ..apply import run_actions
-from ..camctl import camera_key, list_controls, reset_controls, save_control, set_control
+from ..camctl import (camera_key, list_controls, reset_controls, save_control, save_framerate, saved_framerate,
+                      set_control)
 from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
 from ..paths import AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from ..state import read_json, write_json_atomic
-from ..status import fetch_path_info
+from ..status import fetch_path_info, outside_readers
 from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
 
 
@@ -52,6 +53,9 @@ class System:
         # 30 s old, and a scan takes the radio off its channel and stalls the stream.
         return parse_wifi_status(_out(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL",
                                        "device", "wifi", "list", "--rescan", "no"]))
+
+    def outside_readers(self):
+        return outside_readers()
 
     def wired_status(self):
         return parse_wired(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))
@@ -125,6 +129,17 @@ class System:
         if not cam or not set_control(cam["dev"], name, value):
             return False
         save_control(camera_key(cam), name, value)
+        return True
+
+    def camera_framerate(self) -> int | None:
+        cam = self._camera()
+        return saved_framerate(camera_key(cam)) if cam else None
+
+    def set_camera_framerate(self, value: int | None) -> bool:
+        cam = self._camera()
+        if not cam:
+            return False
+        save_framerate(camera_key(cam), value)
         return True
 
     def reset_camera_controls(self) -> bool:
@@ -203,6 +218,10 @@ class System:
 
     def start_update_install(self) -> None:
         subprocess.run(["systemctl", "--no-block", "start", "ezcam-update.service"])
+
+    def start_go_back(self, version: str) -> None:
+        # The version was checked against the offered list; it becomes the unit's instance name.
+        subprocess.run(["systemctl", "--no-block", "start", f"ezcam-go-back@{version}.service"])
 
     def reboot_soon(self) -> None:
         subprocess.run(["systemd-run", "--on-active=3", "systemctl", "reboot"])

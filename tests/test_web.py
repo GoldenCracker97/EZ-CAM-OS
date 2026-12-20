@@ -45,6 +45,9 @@ class FakeSystem:
     def uptime_s(self):
         return 5.0
 
+    def outside_readers(self):
+        return None                                  # unknown: fall back to the readers' types
+
     def wired_status(self):
         return getattr(self, "wired", None)
 
@@ -84,6 +87,12 @@ class FakeSystem:
         return False
 
     def reset_camera_controls(self):
+        return False
+
+    def camera_framerate(self):
+        return None
+
+    def set_camera_framerate(self, value):
         return False
 
     def twitch_control(self):
@@ -663,17 +672,19 @@ def test_page_has_a_box_health_card(client, fake):
 
 # ---------- tabs ----------
 
-def test_page_is_split_into_three_tabs(client, fake):
+def test_page_is_split_into_four_tabs(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
     assert 'role="tablist"' in page
-    for name in ("live", "settings", "system"):
+    for name in ("live", "camera", "recordings", "system"):
         assert f'id="tab-{name}"' in page and f'aria-controls="panel-{name}"' in page
         assert f'id="panel-{name}" role="tabpanel" aria-labelledby="tab-{name}"' in page
     # what lives on which tab, in page order
     order = [page.index(x) for x in (
-        'id="panel-live"', 'id="stream_url"', 'id="camera"', 'id="health_frames"',
-        'id="panel-settings"', 'id="security"', 'id="camera_select"', 'id="mic_select"', 'id="settings"',
-        'id="panel-system"', 'id="update_check"', 'id="reboot"', 'id="logs_box"')]
+        'id="panel-live"', 'id="camera"', 'id="stream_url"', 'id="mic_meter"', 'id="health_frames"',
+        'id="panel-camera"', 'id="camera_select"', 'name="video_codec"', 'id="camera_controls"', 'name="pip_camera"',
+        'id="panel-recordings"', 'id="recordings"', 'name="recording_keep_hours"',
+        'id="panel-system"', 'id="update_check"', 'name="wifi_ssid"', 'id="security"', 'name="hostname"',
+        'name="twitch_mode"', 'id="reboot"', 'id="logs_box"')]
     assert order == sorted(order)
 
 
@@ -834,7 +845,7 @@ def test_page_shows_the_srt_address_and_offers_hevc(client):
 
 def test_srt_delay_and_hevc_preview_note_on_the_page(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'name="srt_latency_ms"' in page and "preview on this page may not show HEVC" in page
+    assert 'name="srt_latency_ms"' in page and "preview on this page may not" in page
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"srt_latency_ms": "800"}).json["ok"]
     assert client.get("/api/status").json["settings"]["srt_latency_ms"] == 800
@@ -899,7 +910,7 @@ def test_audio_level_api(client, fake):
 
 def test_mute_and_gain_from_the_live_tab(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    live = page[page.index('id="panel-live"'):page.index('id="panel-settings"')]
+    live = page[page.index('id="panel-live"'):page.index('id="panel-camera"')]
     assert 'id="mic_meter"' in live and 'id="mic_mute"' in live and 'id="mic_gain"' in live
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"mic_muted": True}).json["ok"]
@@ -938,6 +949,16 @@ def cam(fake):
 
     fake.camera_controls, fake.set_camera_control, fake.reset_camera_controls = (
         camera_controls, set_camera_control, reset_camera_controls)
+    fake.own_fps = None
+
+    def camera_framerate():
+        return fake.own_fps
+
+    def set_camera_framerate(value):
+        fake.own_fps = value
+        return True
+
+    fake.camera_framerate, fake.set_camera_framerate = camera_framerate, set_camera_framerate
     return fake
 
 
@@ -956,7 +977,7 @@ def test_camera_controls_reset_needs_confirmation(client, cam):
     assert cam.set_calls == [("reset", None)]
 
 
-def test_lighting_preset_sets_controls_and_frame_rate(client, cam, caplog):
+def test_lighting_preset_sets_controls_and_this_cameras_frame_rate(client, cam, caplog):
     import logging
 
     save_atomic(cam.saved, to_text(Config(wifi_ssid="Home")))
@@ -964,16 +985,18 @@ def test_lighting_preset_sets_controls_and_frame_rate(client, cam, caplog):
         r = client.post("/api/camera/preset", json={"preset": "night"})
     assert r.json["ok"]
     assert ("gain", 255) in cam.set_calls and ("brightness", 179) in cam.set_calls
-    assert load_saved(cam.saved).config.framerate == 30          # longer exposure per frame in the dark
+    assert cam.own_fps == 30                                     # longer exposure per frame in the dark
+    assert load_saved(cam.saved).config.framerate is None        # other cameras keep theirs
+    assert ["pipeline"] in cam.actions
     assert "Lighting preset: Night" in [rec.message for rec in caplog.records]
     client.post("/api/camera/preset", json={"preset": "bright"})
-    assert load_saved(cam.saved).config.framerate is None
+    assert cam.own_fps is None
     assert client.post("/api/camera/preset", json={"preset": "disco"}).status_code == 400
 
 
-def test_camera_card_on_the_settings_tab(client):
+def test_camera_picture_card_on_the_camera_tab(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    settings = page[page.index('id="panel-settings"'):page.index('id="panel-system"')]
+    settings = page[page.index('id="panel-camera"'):page.index('id="panel-recordings"')]
     assert 'id="camera_controls"' in settings and 'data-preset="dim"' in settings and 'id="camera_reset"' in settings
 
 
@@ -1013,7 +1036,7 @@ def test_twitch_status_label(client, fake):
         "Live from the box (backup)"
     assert twitch_label(Config(twitch_mode="manual"), {"live": False}) == "Needs a stream key"
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'id="twitch_card"' in page and 'name="twitch_stream_key"' in page and 'name="twitch_mode"' in page
+    assert 'id="card-twitch-live"' in page and 'name="twitch_stream_key"' in page and 'name="twitch_mode"' in page
 
 
 # ---------- lip-sync test (v0.1.9) ----------
@@ -1093,3 +1116,127 @@ def test_recordings_api_estimates_the_recording_time(client, fake):
     assert e["available_bytes"] == 90_000_000_000 and e["hours"] == 16.4 and e["fits"] is True
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert 'id="storage_available"' in page and 'id="recording_estimate"' in page
+
+
+def test_overlay_upload_refuses_a_huge_body_without_reading_it(client, fake):
+    import io
+
+    from ezcam.web import OVERLAY_MAX_BYTES
+
+    body = io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\0" * (OVERLAY_MAX_BYTES + 100))
+    r = client.post("/api/overlay/logo", input_stream=body, content_type="image/png",
+                    environ_overrides={"CONTENT_LENGTH": str(10**10)})
+    assert r.status_code == 413
+    assert body.tell() <= OVERLAY_MAX_BYTES + 1           # never read past the limit
+
+
+def test_every_request_body_is_capped(client, fake):
+    from ezcam.web import OVERLAY_MAX_BYTES
+    r = client.post("/api/settings", data=b"{" + b" " * (OVERLAY_MAX_BYTES + 10) + b"}",
+                    content_type="application/json")
+    assert r.status_code == 413
+
+
+# ---------- device lists for the page (v0.2.0) ----------
+
+def test_status_lists_devices_so_the_page_can_follow_plugging(client):
+    d = client.get("/api/status").get_json()["devices"]
+    assert d == {"cameras": [WEBCAM.name], "mics": ["AT2020USB+", "Cam Link 4K"]}
+
+
+
+# ---------- frame rate per camera (v0.2.0) ----------
+
+def test_this_cameras_frame_rate_is_listed_and_saved(client, cam):
+    assert client.get("/api/camera/controls").json["framerate"] == "auto"
+    r = client.post("/api/camera/framerate", json={"value": "30"})
+    assert r.json["ok"] and cam.own_fps == 30 and ["pipeline"] in cam.actions
+    assert client.get("/api/camera/controls").json["framerate"] == "30"
+    assert client.post("/api/camera/framerate", json={"value": "auto"}).json["ok"] and cam.own_fps is None
+    for bad in ("7", "x", "", None, True):
+        assert client.post("/api/camera/framerate", json={"value": bad}).status_code == 400
+
+
+def test_wifi_band_can_be_saved_from_the_page(client, fake):
+    assert client.get("/api/status").get_json()["settings"]["wifi_band"] == "auto"
+    r = client.post("/api/settings", json={"wifi_band": "5"})
+    assert r.get_json()["ok"] and load_saved(fake.saved).config.wifi_band == "5"
+
+
+# ---------- going back to an older version (v0.2.0) ----------
+
+def test_go_back_needs_confirmation_and_a_listed_version(client, fake):
+    fake.update = {"installed": "v0.1.3", "phase": "idle", "previous": "v0.1.2", "older": ["v0.1.2", "v0.1.1"],
+                   "booted": "v0.1.3", "accepted": "v0.1.3"}
+    fake.go_back_calls = []
+    fake.start_go_back = lambda v: fake.go_back_calls.append(v)
+    assert client.post("/api/update/go-back", json={"version": "v0.1.2"}).status_code == 400
+    assert client.post("/api/update/go-back", json={"version": "v0.0.1", "confirm": True}).status_code == 409
+    assert client.post("/api/update/go-back", json={"version": "v0.1.1", "confirm": True}).json["ok"]
+    assert fake.go_back_calls == ["v0.1.1"]
+    fake.update["phase"] = "downloading"
+    assert client.post("/api/update/go-back", json={"version": "v0.1.2", "confirm": True}).status_code == 409
+
+
+
+# ---------- desktop page: four tabs, a Save per card (v0.2.0) ----------
+
+SETTING_INPUTS = ["wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "theme", "video_codec",
+                  "video_bitrate_mbps", "framerate", "protocol", "srt_latency_ms", "audio_delay_ms",
+                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
+                  "brb_enabled", "twitch_mode", "twitch_stream_key", "twitch_bitrate_mbps",
+                  "twitch_backup_minutes", "twitch_server", "recording", "recording_mode",
+                  "recording_keep_hours", "recording_file_minutes", "recording_max_gb", "web_password",
+                  "stream_password", "stream_encryption", "setup_hotspot_password"]
+
+
+def test_desktop_page_has_every_setting_once(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert 'data-view="desktop"' in page and 'href="/view/phone"' in page
+    for name in SETTING_INPUTS:
+        assert page.count(f'name="{name}"') == 1, name
+
+
+def test_recording_settings_sit_with_the_recordings(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    panel = page[page.index('id="panel-recordings"'):page.index('id="panel-system"')]
+    assert 'id="recordings"' in panel and 'name="recording_keep_hours"' in panel
+
+
+def test_each_settings_card_has_its_own_save(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert page.count('class="settings"') == page.count("save-result") == 7
+
+
+# ---------- phone page, chosen by device (v0.2.0) ----------
+
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+IPAD = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1"
+PIXEL = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+TAB_ANDROID = "Mozilla/5.0 (Linux; Android 15; SM-X710) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
+
+
+def test_page_view_by_device_and_cookie():
+    from ezcam.web import page_view
+    assert page_view(IPHONE, None) == "phone" and page_view(PIXEL, None) == "phone"
+    assert page_view(IPAD, None) == "desktop" and page_view(TAB_ANDROID, None) == "desktop"
+    assert page_view(IPHONE, "desktop") == "desktop" and page_view(IPAD, "phone") == "phone"
+    assert page_view(IPHONE, "garbage") == "phone" and page_view("", None) == "desktop"
+
+
+def test_phone_gets_the_phone_page_with_every_setting_once(client):
+    page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
+    assert 'data-view="phone"' in page and 'href="/view/desktop"' in page
+    for name in SETTING_INPUTS:
+        assert page.count(f'name="{name}"') == 1, name
+    for tab in ("live", "camera", "recordings", "system"):
+        assert f'id="tab-{tab}"' in page and f'id="panel-{tab}"' in page
+
+
+def test_view_switch_sets_cookie_and_returns_home(client):
+    r = client.get("/view/desktop", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/")
+    assert "ezcam_view=desktop" in r.headers["Set-Cookie"]
+    assert client.get("/view/tablet", headers={"Host": "192.168.1.50"}).status_code == 404
+    page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
+    assert 'data-view="desktop"' in page                                   # the cookie wins

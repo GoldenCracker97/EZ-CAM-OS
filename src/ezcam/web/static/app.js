@@ -1,32 +1,42 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let settingsLoaded = false;
-let loadedSettings = null;   // what the box had saved when the form was filled in
+let loadedSettings = null;
+let lastDevices = null;      // the device names from the last status, to notice plugging   // what the box had saved when the form was filled in
 
 // ---------- tabs ----------
-const TABS = ["live", "settings", "system"];
+const TABS = ["live", "camera", "recordings", "system"];
 
+// The hash is "#<tab>" or "#<tab>/<card>" (a card opened on the phone page, or jumped to on the desktop).
 function showTab(name, remember = true) {
-  if (!TABS.includes(name)) name = TABS[0];
+  const [tab, card] = String(name || "").split("/");
+  const t0 = TABS.includes(tab) ? tab : TABS[0];
   for (const t of TABS) {
-    $("tab-" + t).setAttribute("aria-selected", String(t === name));
-    $("tab-" + t).tabIndex = t === name ? 0 : -1;
-    $("panel-" + t).hidden = t !== name;
+    $("tab-" + t).setAttribute("aria-selected", String(t === t0));
+    $("tab-" + t).tabIndex = t === t0 ? 0 : -1;
+    $("panel-" + t).hidden = t !== t0;
   }
-  // Keep the tab across the reloads that follow some saves; replaceState adds no history entry.
-  if (remember) history.replaceState(null, "", "#" + name);
+  document.body.dataset.tab = t0;
+  if (t0 === "camera") loadCameraControls();
+  if (window.EZ_VIEW_CARD) window.EZ_VIEW_CARD(t0, card);       // the phone page opens the card full-screen
+  else if (card && $("card-" + card)) $("card-" + card).scrollIntoView({block: "start"});
+  // Keep the place across the reloads that follow some saves; replaceState adds no history entry.
+  const hash = "#" + t0 + (card ? "/" + card : "");
+  if (remember && location.hash !== hash) history.pushState(null, "", hash);
 }
 
 for (const t of TABS) $("tab-" + t).addEventListener("click", () => showTab(t));
+for (const a of document.querySelectorAll("[data-jump]")) {
+  a.addEventListener("click", (e) => { e.preventDefault(); showTab(a.getAttribute("href").slice(1)); });
+}
 document.querySelector(".tabs").addEventListener("keydown", (e) => {
-  const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-  if (!step) return;
+  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+  if (!step || e.target.getAttribute("role") !== "tab") return;
   const now = TABS.findIndex((t) => $("tab-" + t).getAttribute("aria-selected") === "true");
   const next = TABS[(now + step + TABS.length) % TABS.length];
   showTab(next);
   $("tab-" + next).focus();
 });
-showTab(location.hash.slice(1), false);
 
 function fmtUptime(s) {
   s = Math.floor(s);
@@ -37,6 +47,12 @@ function fmtUptime(s) {
 async function refresh() {
   try {
     const s = await (await fetch("/api/status")).json();
+    const devices = JSON.stringify(s.devices || {});
+    if (lastDevices !== null && devices !== lastDevices) {      // a camera or mic was plugged in or out
+      loadCameras().catch(() => {});
+      loadMics().catch(() => {});
+    }
+    lastDevices = devices;
     const live = $("live");
     live.textContent = s.camera_label;
     live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
@@ -48,15 +64,26 @@ async function refresh() {
     $("srt_note").hidden = !s.srt_note;
     $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
     $("resolution").textContent = s.resolution || "–";
+    $("pip_label").hidden = $("pip_label_dt").hidden = !s.pip_label;
+    $("pip_label").textContent = s.pip_label || "";
+    const ph = s.health || {}, pipShown = Boolean(s.pip_label);
+    $("health_pip").hidden = $("health_pip_label").hidden = !pipShown;
+    if (pipShown) {
+      $("health_pip").textContent = ph.pip_fps == null ? "waiting for its first frames"
+        : `${ph.pip_fps.toFixed(1)} of ${ph.pip_expected_fps} per second`;
+      $("health_pip").classList.toggle("warn", ph.pip_fps != null && ph.pip_fps < 0.85 * ph.pip_expected_fps);
+    }
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
     if (s.version) $("header_version").textContent = s.version;   // stays right if the page is open across an update
     $("encoder").textContent = s.encoder_label;
     if (s.settings) {
-      $("brb_card").hidden = !s.settings.brb_enabled;
+      $("card-brb").hidden = !s.settings.brb_enabled;
+      if ($("tile-brb")) $("tile-brb").hidden = $("card-brb").hidden;
       brbOn = s.settings.brb_on;
       $("brb_toggle").textContent = brbOn ? "Back to the camera" : "Show the Be Right Back card";
       $("brb_toggle").classList.toggle("on", brbOn);
-      $("twitch_card").hidden = s.settings.twitch_mode === "off";
+      $("card-twitch-live").hidden = s.settings.twitch_mode === "off";
+      if ($("tile-twitch-live")) $("tile-twitch-live").hidden = $("card-twitch-live").hidden;
       $("twitch_state").textContent = s.twitch_label;
       $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
       $("twitch_stop").hidden = !s.twitch_live;
@@ -91,62 +118,24 @@ async function refresh() {
     const notes = s.security_notes || [];
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
-    $("tab-settings").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
+    $("tab-system").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
-      const form = $("settings"), sel = $("camera_select");
-      form.hostname.value = s.settings.hostname;
-      form.wifi_ssid.value = s.settings.wifi_ssid;
-      form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
-      form.audio_delay_ms.value = s.settings.audio_delay_ms;
-      form.video_codec.value = s.settings.video_codec;
-      form.srt_latency_ms.value = s.settings.srt_latency_ms;
-      form.protocol.value = s.settings.protocol;
-      if (s.settings.pip_camera && ![...form.pip_camera.options].some((o) => o.value === s.settings.pip_camera)) {
-        form.pip_camera.add(new Option(s.settings.pip_camera + " (not connected)", s.settings.pip_camera));
-      }
-      form.pip_camera.value = s.settings.pip_camera;
-      form.pip_corner.value = s.settings.pip_corner;
-      form.pip_size_pct.value = s.settings.pip_size_pct;
-      form.logo_enabled.checked = s.settings.logo_enabled;
-      form.logo_corner.value = s.settings.logo_corner;
-      form.logo_size_pct.value = s.settings.logo_size_pct;
-      form.brb_enabled.checked = s.settings.brb_enabled;
+      loadedSettings = s.settings;
+      fillForms(s.settings);
       $("logo_note").textContent = s.settings.logo_uploaded ? "A logo is uploaded." : "No logo yet.";
       $("brb_note").textContent = s.settings.brb_uploaded ? "Your own card is uploaded." : "Using the plain card.";
-      form.twitch_mode.value = s.settings.twitch_mode;
-      form.twitch_server.value = s.settings.twitch_server;
-      form.twitch_bitrate_mbps.value = s.settings.twitch_bitrate_mbps;
-      form.twitch_backup_minutes.value = s.settings.twitch_backup_minutes;
       if (!micLoaded) { showMic(s.settings.mic_muted, s.settings.mic_gain_db); micLoaded = true; }
-      form.recording.checked = s.settings.recording;
-      form.recording_mode.value = s.settings.recording_mode;
-      form.recording_keep_hours.value = s.settings.recording_keep_hours;
-      form.recording_file_minutes.value = s.settings.recording_file_minutes;
-      form.recording_max_gb.value = s.settings.recording_max_gb;
-      form.wifi_country.value = s.settings.wifi_country;
-      if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
-        form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
-      }
-      form.framerate.value = s.settings.framerate;
-      form.stream_encryption.checked = s.settings.stream_encryption;
-      loadedSettings = s.settings;
       $("web_password_state").textContent = s.settings.web_password_set ? "(set)" : "(none: anyone on your network can open this page)";
       $("stream_password_state").textContent = s.settings.stream_password_set ? "(set)" : "(none: anyone on your network can watch)";
       $("hotspot_password_state").textContent = s.settings.hotspot_password_default ? "(still the default, ezcamsetup)" : "(changed)";
-      form.remove_web_password.disabled = !s.settings.web_password_set;
-      form.remove_stream_password.disabled = !s.settings.stream_password_set;
-      if (![...sel.options].some((o) => o.value === s.settings.camera)) {
-        sel.add(new Option(`${s.settings.camera} (not connected)`, s.settings.camera));
-      }
-      sel.value = s.settings.camera;
-      const mic = $("mic_select");
-      if (![...mic.options].some((o) => o.value === s.settings.mic)) {
-        mic.add(new Option(`${s.settings.mic} (not connected)`, s.settings.mic));
-      }
-      mic.value = s.settings.mic;
+      document.querySelector("[name=remove_web_password]").disabled = !s.settings.web_password_set;
+      document.querySelector("[name=remove_stream_password]").disabled = !s.settings.stream_password_set;
+      keepChoice($("camera_select"), s.settings.camera);
+      keepChoice($("mic_select"), s.settings.mic);
       settingsLoaded = true;
     }
+    if (window.EZ_PHONE) window.EZ_PHONE(s);
   } catch (e) {
     $("live").textContent = "Can't reach the box";
     $("live").className = "pill pill-off";
@@ -158,19 +147,27 @@ async function loadCameras() {
   const pip = document.querySelector("select[name=pip_camera]"), keep = pip.value;
   pip.replaceChildren(new Option("None", ""), ...cams.filter((c) => c.kind !== "auto").map((c) => new Option(c.name, c.name)));
   pip.value = keep;
-  const sel = $("camera_select");
+  const sel = $("camera_select"), was = sel.value;
   sel.replaceChildren(...cams.map((c) => {
     const o = document.createElement("option");
     o.value = c.name;
     o.textContent = c.kind === "auto" ? "Automatic (Cam Link first)" : `${c.name} (${c.kind === "camlink" ? "Cam Link" : "webcam"})`;
     return o;
   }));
+  keepChoice(sel, was);
+}
+
+// After the list is rebuilt, keep what was chosen; a chosen device that is unplugged stays listed.
+function keepChoice(sel, value, label = `${value} (not connected)`) {
+  if (!value) return;
+  if (![...sel.options].some((o) => o.value === value)) sel.add(new Option(label, value));
+  sel.value = value;
 }
 
 const MIC_LABELS = {"webcam-mic": " (webcam)", "camera-audio": " (camera's HDMI audio)", "usb-mic": ""};
 
 async function loadMics() {
-  const mics = await (await fetch("/api/mics")).json();
+  const mics = await (await fetch("/api/mics")).json(), was = $("mic_select").value;
   $("mic_select").replaceChildren(...mics.map((m) => {
     const o = document.createElement("option");
     o.value = m.name;
@@ -178,15 +175,17 @@ async function loadMics() {
       : m.kind === "none" ? "No microphone (silent)" : m.name + (MIC_LABELS[m.kind] || "");
     return o;
   }));
+  keepChoice($("mic_select"), was);
 }
 
-async function post(values) {
+async function post(values, out = $("devices_result")) {
   const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(values)});
   const data = await r.json();
   const msgs = [data.ok ? "Saved." : (data.error || "Not saved.")];
   if (data.stick_message) msgs.push(data.stick_message);
   if (data.warnings && data.warnings.length) msgs.push(...data.warnings);
-  $("save_result").textContent = msgs.join(" ");
+  out.textContent = msgs.join(" ");
+  if (window.EZ_SAVED) window.EZ_SAVED(out.textContent);     // the phone shows it in the card's top bar
   return data;
 }
 
@@ -265,53 +264,76 @@ setInterval(loadRecordings, 30000);
 $("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
 $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
 
-$("settings").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const f = e.target, values = {}, was = loadedSettings;
-  if (!was) {                    // never send the form's blank defaults over the saved settings
-    $("save_result").textContent = "The current settings haven't loaded yet. Try again in a moment.";
-    return;
+// ---------- settings cards: each form saves only its own fields ----------
+const SETTINGS_FORMS = [...document.querySelectorAll("form.settings")];
+
+// Fill every settings field whose name the box sent (or only those in one form, after it saved).
+function fillForms(settings, only = null) {
+  for (const form of only ? [only] : SETTINGS_FORMS) {
+    for (const el of form.elements) {
+      if (!el.name || !(el.name in settings) || el.dataset.secret !== undefined) continue;
+      const v = settings[el.name];
+      if (el.type === "checkbox") el.checked = Boolean(v);
+      else if (el.tagName === "SELECT" && el.name !== "theme" && v !== "" && v != null) {
+        // only a device can be "not connected"; any other saved value is listed as it is
+        keepChoice(el, String(v), el.name === "pip_camera" ? undefined : String(v));
+      }
+      else el.value = String(v ?? "");
+    }
+    form.classList.toggle("off", form.twitch_mode ? form.twitch_mode.value === "off" : false);
   }
-  // Only what was changed on this page is sent, so nothing else is touched.
-  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
-                      "srt_latency_ms", "protocol", "recording_mode", "recording_keep_hours",
-                      "recording_file_minutes", "recording_max_gb", "twitch_mode", "twitch_server",
-                      "twitch_bitrate_mbps", "twitch_backup_minutes", "pip_camera", "pip_corner", "pip_size_pct",
-                      "logo_corner", "logo_size_pct", "framerate",
-                      "theme"]) {
-    if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
+}
+
+// What changed in one form compared with the box's saved settings.
+function collect(form, was) {
+  const values = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.dataset.clears !== undefined) { if (el.checked) values[el.dataset.clears] = ""; continue; }
+    if (el.dataset.secret !== undefined) { if (el.value && !(el.name in values)) values[el.name] = el.value; continue; }
+    if (!(el.name in was)) continue;
+    if (el.type === "checkbox") { if (el.checked !== Boolean(was[el.name])) values[el.name] = el.checked; continue; }
+    const empty = !el.value && el.dataset.emptyOk === undefined;
+    if (!empty && el.value !== String(was[el.name] ?? "")) values[el.name] = el.value;
   }
-  if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;
-  if (f.recording.checked !== was.recording) values.recording = f.recording.checked;
-  if (f.logo_enabled.checked !== was.logo_enabled) values.logo_enabled = f.logo_enabled.checked;
-  if (f.brb_enabled.checked !== was.brb_enabled) values.brb_enabled = f.brb_enabled.checked;
-  if (f.pip_camera.value !== was.pip_camera) values.pip_camera = f.pip_camera.value;      // empty: none
-  // Password boxes: empty means "leave as it is"; the tick boxes remove a password.
-  if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
-  if (f.setup_hotspot_password.value) values.setup_hotspot_password = f.setup_hotspot_password.value;
-  if (f.remove_web_password.checked) values.web_password = "";
-  else if (f.web_password.value) values.web_password = f.web_password.value;
-  if (f.remove_twitch_key.checked) values.twitch_stream_key = "";
-  else if (f.twitch_stream_key.value) values.twitch_stream_key = f.twitch_stream_key.value;
-  if (f.remove_stream_password.checked) values.stream_password = "";
-  else if (f.stream_password.value) values.stream_password = f.stream_password.value;
-  if (!Object.keys(values).length) {
-    $("save_result").textContent = "Nothing was changed.";
-    return;
-  }
-  const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
-  post(values).then((data) => {
-    if (!data.ok) return;
-    for (const name of ["wifi_password", "web_password", "stream_password", "setup_hotspot_password", "twitch_stream_key"]) f[name].value = "";
-    f.remove_web_password.checked = f.remove_stream_password.checked = false;
-    // The stream address, the preview and the login all follow these: load the page afresh.
-    if (protection) setTimeout(() => location.reload(), 1500);
-    else { settingsLoaded = false; refresh(); }
-  }).catch(() => { $("save_result").textContent = "Could not reach the box."; });
-});
+  // a remove tick wins over a password typed in the same form
+  for (const el of form.querySelectorAll("[data-clears]")) if (el.checked) values[el.dataset.clears] = "";
+  return values;
+}
+
+for (const form of SETTINGS_FORMS) {
+  const out = form.querySelector(".save-result");
+  const say = (t) => { out.textContent = t; if (window.EZ_SAVED) window.EZ_SAVED(t); };
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!loadedSettings) {               // never send the form's blank fields over the saved settings
+      say("The current settings haven't loaded yet. Try again in a moment.");
+      return;
+    }
+    const values = collect(form, loadedSettings);
+    if (!Object.keys(values).length) { say("Nothing was changed."); return; }
+    const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
+    post(values, out).then(async (data) => {
+      if (!data.ok) return;
+      for (const el of form.elements) {
+        if (el.dataset.secret !== undefined) el.value = "";
+        if (el.dataset.clears !== undefined) el.checked = false;
+      }
+      // The stream address, the preview and the login all follow these: load the page afresh.
+      if (protection) { setTimeout(() => location.reload(), 1500); return; }
+      try {                              // refill this form only: other cards keep any unsaved edits
+        const s = await (await fetch("/api/status")).json();
+        loadedSettings = s.settings;
+        fillForms(s.settings, form);
+      } catch (err) { /* the next refresh shows it */ }
+    }).catch(() => { say("Could not reach the box."); });
+  });
+}
 
 // Try a theme straight away; it is only kept once Save is pressed.
-$("settings").theme.addEventListener("change", (e) => { document.documentElement.dataset.theme = e.target.value; });
+document.querySelector("[name=theme]").addEventListener("change", (e) => { document.documentElement.dataset.theme = e.target.value; });
+// Twitch details only matter once a mode is chosen.
+document.querySelector("[name=twitch_mode]").addEventListener("change", (e) => e.target.form.classList.toggle("off", e.target.value === "off"));
 
 $("reboot").addEventListener("click", async () => {
   if (!confirm("Restart the box now? The stream stops for about a minute.")) return;
@@ -349,7 +371,32 @@ async function refreshUpdate() {
   else if (u.phase === "error") progress = u.message;
   else if (u.available && !u.can_install) progress = u.reason;
   $("update_result").textContent = progress;
+  // Going back: the previous version still on the box (instant), or an older release (download).
+  const older = (u.older || []).filter((v) => v !== u.previous);
+  const settled = !busy && (!u.booted || u.accepted === u.booted);
+  $("go_back").hidden = !settled || !(u.previous || older.length);
+  $("go_back_previous").hidden = !u.previous;
+  if (u.previous) { $("go_back_previous").textContent = `Go back to ${u.previous}`; $("go_back_previous").dataset.version = u.previous; }
+  $("go_back_older_row").hidden = !older.length;
+  const sel = $("go_back_older"), keep = sel.value;
+  if ([...sel.options].map((o) => o.value).join() !== older.join()) {
+    sel.replaceChildren(...older.map((v) => new Option(v, v)));
+    if (older.includes(keep)) sel.value = keep;
+  }
 }
+
+async function goBack(version) {
+  if (!version || !confirm(`Go back to ${version}? The stream stops for about a minute while the box restarts.`)) return;
+  $("update_result").textContent = `Going back to ${version}…`;
+  try {
+    const r = await (await fetch("/api/update/go-back", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({version, confirm: true})})).json();
+    if (!r.ok) $("update_result").textContent = r.error || "Could not go back.";
+  } catch (e) { $("update_result").textContent = "Could not reach the box."; }
+  setTimeout(refreshUpdate, 2000);
+}
+$("go_back_previous").addEventListener("click", (e) => goBack(e.target.dataset.version));
+$("go_back_install").addEventListener("click", () => goBack($("go_back_older").value));
 
 $("update_check").addEventListener("click", async () => {
   $("update_latest").textContent = "Checking…";
@@ -412,6 +459,7 @@ function showMic(muted, gain) {
   micMuted = muted;
   $("mic_mute").textContent = muted ? "Unmute" : "Mute";
   $("mic_mute").classList.toggle("on", muted);
+  if ($("ph_mute")) { $("ph_mute").textContent = $("mic_mute").textContent; $("ph_mute").classList.toggle("on", muted); }
   $("mic_gain").value = gain;
   $("mic_gain_text").textContent = (gain > 0 ? "+" : "") + gain + " dB";
 }
@@ -435,6 +483,10 @@ async function pollMic() {
       $("mic_meter").querySelector(".meter-level").style.width = pct(a.rms_db) + "%";
       $("mic_meter").querySelector(".meter-peak").style.left = pct(a.peak_db) + "%";
       $("mic_meter").classList.toggle("hot", a.peak_db != null && a.peak_db > -3);
+      if ($("ph_meter")) {
+        $("ph_meter").querySelector(".meter-level").style.width = pct(a.rms_db) + "%";
+        $("ph_meter").classList.toggle("hot", a.peak_db != null && a.peak_db > -3);
+      }
       $("mic_level").textContent = micMuted ? "Muted" : a.peak_db == null ? "No sound"
         : `Peak ${a.peak_db} dB` + (a.peak_db > -3 ? " (too loud: lower the gain)" : "");
     } catch (e) { /* the next poll tries again */ }
@@ -448,6 +500,10 @@ pollMic();
 async function loadCameraControls() {
   let r;
   try { r = await (await fetch("/api/camera/controls")).json(); } catch (e) { return; }
+  const fr = $("camera_framerate");
+  if (![...fr.options].some((o) => o.value === r.framerate)) fr.add(new Option(r.framerate, r.framerate));
+  fr.value = r.framerate || "auto";
+  fr.disabled = !r.camera;
   const box = $("camera_controls");
   if (!r.controls.length) {
     box.replaceChildren(Object.assign(document.createElement("p"), {className: "hint",
@@ -499,7 +555,7 @@ $("camera_reset").addEventListener("click", async () => {
   $("camera_result").textContent = "Back to the camera's defaults.";
   loadCameraControls();
 });
-$("tab-settings").addEventListener("click", loadCameraControls);
+
 loadCameraControls();
 
 
@@ -545,3 +601,138 @@ $("brb_toggle").addEventListener("click", async () => {
     $("brb_result").textContent = d.error;
   }
 });
+
+$("camera_framerate").addEventListener("change", async (e) => {
+  $("camera_result").textContent = "Saving… the stream restarts for a moment.";
+  try {
+    const r = await (await fetch("/api/camera/framerate", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({value: e.target.value})})).json();
+    $("camera_result").textContent = r.ok ? "Saved for this camera." : (r.error || "Could not be saved.");
+  } catch (err) { $("camera_result").textContent = "Could not reach the box."; }
+});
+
+showTab(location.hash.slice(1), false);
+// Back and forward (and the phone's back gesture) move between tabs and cards.
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1), false));
+
+// ---------- the phone page: one screen per tab, cards open full-screen, nothing scrolls ----------
+if (document.body.dataset.view === "phone") {
+  const bar = $("sheet_bar"), pager = $("sheet_pager");
+  let open = null, units = [], pages = [], page = 0;
+
+  // What a card is made of, for paging: form fields, controls, table rows; never the heading.
+  function unitsOf(card) {
+    const out = [];
+    const walk = (el) => {
+      for (const c of el.children) {
+        if (c.matches("h2, .save, [hidden]") || getComputedStyle(c).display === "none") continue;
+        if (c.matches("form, .controls, .when-on, div:not([class]), #go_back")) walk(c);
+        else if (c.tagName === "TABLE") out.push(...c.tBodies[0].rows);
+        else out.push(c);
+      }
+    };
+    walk(card);
+    return out;
+  }
+
+  function paginate() {
+    units.forEach((u) => u.classList.remove("off-page"));
+    pager.hidden = true;
+    if (!units.length) return;
+    // Each field takes the space from its top to the next one's top (margins and gaps included).
+    const tops = units.map((u) => u.getBoundingClientRect().top);
+    const sizes = units.map((u, i) => (i + 1 < units.length && tops[i + 1] > tops[i]
+      ? tops[i + 1] - tops[i] : u.getBoundingClientRect().height + 12));
+    // Room: down to the pager (42 px) above the tab bar.
+    const room = innerHeight - $("tab-live").parentElement.offsetHeight - 42 - 6 - tops[0];
+    pages = [[]];
+    let used = 0;
+    units.forEach((u, i) => {
+      if (used + sizes[i] > room && pages[pages.length - 1].length) { pages.push([]); used = 0; }
+      pages[pages.length - 1].push(u);
+      used += sizes[i];
+    });
+    showPage(Math.min(page, pages.length - 1));
+  }
+
+  function showPage(n) {
+    page = n;
+    pages.forEach((p, i) => p.forEach((u) => u.classList.toggle("off-page", i !== n)));
+    pager.hidden = pages.length < 2;
+    $("sheet_page").textContent = `${n + 1} of ${pages.length}`;
+    $("sheet_prev").disabled = n === 0;
+    $("sheet_next").disabled = n === pages.length - 1;
+  }
+
+  function openCard(name) {
+    const card = $("card-" + name);
+    if (!card) return closeCard();
+    if (open && open !== card) closeCard();
+    open = card;
+    card.classList.add("open");
+    document.body.classList.add("sheet");
+    bar.hidden = false;
+    $("sheet_title").textContent = card.dataset.title;
+    const form = card.querySelector("form.settings");
+    $("sheet_save").hidden = !form;
+    if (name === "camera" || name === "picture") loadCameraControls();
+    page = 0;
+    units = unitsOf(card);
+    requestAnimationFrame(paginate);
+    watcher.disconnect();
+    watcher.observe(card, {childList: true, subtree: true});
+  }
+
+  function closeCard() {
+    watcher.disconnect();
+    if (open) { units.forEach((u) => u.classList.remove("off-page")); open.classList.remove("open"); }
+    open = null; units = []; pages = [];
+    document.body.classList.remove("sheet");
+    bar.hidden = pager.hidden = true;
+  }
+
+  window.EZ_VIEW_CARD = (tab, card) => (card ? openCard(card) : closeCard());
+  // Save's answer replaces the card's title for a few seconds (the card's own line is not shown here).
+  let titleTimer = null;
+  window.EZ_SAVED = (text) => {
+    if (!open) return;
+    $("sheet_title").textContent = text;
+    clearTimeout(titleTimer);
+    titleTimer = setTimeout(() => { if (open) $("sheet_title").textContent = open.dataset.title; }, 4000);
+  };
+  for (const t of document.querySelectorAll("[data-open]")) {
+    t.addEventListener("click", () => showTab(document.body.dataset.tab + "/" + t.dataset.open));
+  }
+  $("sheet_back").addEventListener("click", () => showTab(document.body.dataset.tab));
+  $("sheet_save").addEventListener("click", () => open && open.querySelector("form.settings").requestSubmit());
+  $("sheet_prev").addEventListener("click", () => showPage(page - 1));
+  $("sheet_next").addEventListener("click", () => showPage(page + 1));
+  // Lists that grow while a card is open (recordings, camera controls) are paged again. Only the
+  // open card is watched: the pager's own text must not set it off.
+  const watcher = new MutationObserver(() => { if (open) { units = unitsOf(open); paginate(); } });
+  addEventListener("resize", () => open && paginate());
+
+  // The Live screen: one status line, big buttons, the mic meter, one health line.
+  $("ph_mute").addEventListener("click", () => $("mic_mute").click());
+  $("ph_brb").addEventListener("click", () => $("brb_toggle").click());
+  $("ph_go").addEventListener("click", () => $(twitchLive ? "twitch_stop" : "twitch_go").click());
+  let twitchLive = false;
+  window.EZ_PHONE = (s) => {
+    const res = (s.resolution || "").replace(/^\d+x(\d+) @ (\d+(\.\d+)?) fps$/, "$1p$2");
+    const parts = [s.camera_name || "No camera", res, s.streamlabs_connected ? "Streamlabs on" : "No viewer"];
+    $("ph_status").textContent = parts.filter(Boolean).join(" · ");
+    const n = (s.warnings || []).length;
+    $("ph_warn").hidden = !n;
+    $("ph_warn").textContent = `⚠ ${n} ${n === 1 ? "warning" : "warnings"}`;
+    const h = s.health || {};
+    $("ph_health").textContent = h.cpu_percent == null ? "–"
+      : `Camera ${h.camera_fps ?? "–"} fps · CPU ${h.cpu_percent}% · ${h.temp_c ?? "–"} °C`;
+    $("ph_brb").hidden = $("card-brb").hidden;
+    $("ph_brb").textContent = $("brb_toggle").textContent.replace("Show the Be Right Back card", "Be right back");
+    // Go live, or Stop while the box streams to Twitch (the card itself has no tile on this screen).
+    twitchLive = Boolean(s.twitch_live);
+    $("ph_go").hidden = $("card-twitch-live").hidden || ($("twitch_go").hidden && !twitchLive);
+    $("ph_go").textContent = twitchLive ? "Stop Twitch" : "Go live";
+  };
+  showTab(location.hash.slice(1), false);
+}

@@ -9,6 +9,37 @@ from .mediamtx import srt_address, srt_off_reason, stream_address
 from .paths import MEDIAMTX_API
 
 STREAMLABS_READER_TYPES = {"rtspSession", "rtspsSession", "srtConn"}
+READER_LISTS = {"rtspsessions": "rtsp", "rtspssessions": "rtsps", "srtconns": "srt"}
+
+
+def _fetch_list(name: str, api: str = MEDIAMTX_API, timeout: float = 2) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"{api}/v3/{name}/list", timeout=timeout) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None                                   # off (404) or not answering
+
+
+def outside_readers(fetch=_fetch_list) -> list[dict] | None:
+    """Who watches the stream from another computer: Streamlabs, OBS. The box's own readers
+    (the Twitch output, the lip-sync test, its own FFmpeg) connect from the box itself and are
+    left out. None when the stream server isn't answering at all."""
+    found, answered = [], False
+    for name, kind in READER_LISTS.items():
+        data = fetch(name)
+        if data is None:
+            continue
+        answered = True
+        for item in data.get("items") or []:
+            if item.get("state") != "read" or item.get("path") != "camera":
+                continue
+            host = str(item.get("remoteAddr", "")).rsplit(":", 1)[0].strip("[]")
+            if host in ("127.0.0.1", "::1", "localhost") or host.startswith("::ffff:127."):
+                continue
+            found.append({"kind": kind, "address": host})
+    return found if answered else None
+
+
 CHIPS = {"iHD": "Intel", "i965": "Intel", "radeonsi": "AMD"}
 CAMERA_LABELS = {"streaming": "Streaming", "no_camera": "No camera connected", "no_signal": "No camera signal"}
 
@@ -49,7 +80,8 @@ def health_summary(health: dict, now: float, max_age_s: float = 15) -> dict | No
             "stutter": bool(stream.get("stutter")), "restarts_last_hour": health.get("restarts_last_hour") or 0,
             "srt": health.get("srt") if isinstance(health.get("srt"), dict) else None,
             "mic_silent_s": health.get("mic_silent_s") or 0,
-            "twitch": health.get("twitch") if isinstance(health.get("twitch"), dict) else None}
+            "twitch": health.get("twitch") if isinstance(health.get("twitch"), dict) else None,
+            "pip_fps": round(health["pip_fps"], 1) if isinstance(health.get("pip_fps"), (int, float)) else None}
 
 
 def twitch_label(cfg: Config, state: dict | None) -> str:
@@ -82,19 +114,19 @@ def security_notes(cfg: Config) -> list[str]:
     """What is still open, in plain words. Empty when every protection is on."""
     notes = []
     if not cfg.stream_password:
-        notes.append("Anyone on your network can watch the stream. Add a stream password under Settings.")
+        notes.append("Anyone on your network can watch the stream. Add a stream password under System, Passwords.")
     if not cfg.stream_encryption:
-        notes.append("The stream is not encrypted on your network. Turn on encryption under Settings.")
+        notes.append("The stream is not encrypted on your network. Turn on encryption under System, Passwords.")
     if not cfg.web_password:
-        notes.append("Anyone on your network can change settings on this page. Add a page password under Settings.")
+        notes.append("Anyone on your network can change settings on this page. Add a page password under System, Passwords.")
     if cfg.setup_hotspot_password == Config().setup_hotspot_password:
-        notes.append("The setup hotspot uses the default password. Change it under Settings.")
+        notes.append("The setup hotspot uses the default password. Change it under System, Passwords.")
     return notes
 
 
 def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict | None,
               wifi: dict | None, uptime_s: float, bitrate: float | None, health: dict | None = None,
-              wired: dict | None = None) -> dict:
+              wired: dict | None = None, outside: list | None = None) -> dict:
     camera = pipeline.get("camera")
     if path_info and path_info.get("ready"):
         camera_status = "streaming"
@@ -132,6 +164,9 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
                         "until then the processor encodes the stream at 30 fps at most, and it may stutter.")
     if pipeline.get("codec_fallback"):
         warnings.append("HEVC is not supported by this graphics chip, so the stream uses H.264.")
+    if pipeline.get("codec_slow"):
+        warnings.append("HEVC could not keep up at this frame rate on this graphics chip, so the stream switched to "
+                        "H.264. Choose H.264 under Camera, Video, or HEVC at 30 fps.")
     if ((health or {}).get("mic_silent_s") or 0) >= 60 and not cfg.mic_muted and kind in ("usb-mic", "webcam-mic",
                                                                                               "camera-audio"):
         warnings.append("The microphone has been silent for over a minute. Is it muted on the mic itself, turned "
@@ -143,12 +178,22 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     limit = pipeline.get("fps_limit")
     if limit:
         warnings.append(f"Frame rate lowered to {limit['limit']} fps because the box could not keep up at "
-                        f"{limit['from']:g} fps. Choose a frame rate under Settings, Video to change this.")
+                        f"{limit['from']:g} fps. Choose a frame rate under Camera, Video to change this.")
     restarts = (health or {}).get("restarts_last_hour") or 0
     if restarts >= 4:
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "
                         "shows why.")
     chip = CHIPS.get(pipeline.get("encoder_driver"), "Intel")
+    pip = pipeline.get("pip") if isinstance(pipeline.get("pip"), dict) else None
+    pip_label = f"{pip['name']}, {pip['width']}x{pip['height']} @ {pip['fps']:g} fps" if pip else None
+    if health is not None:
+        health = dict(health, pip_expected_fps=pip["fps"] if pip else None)
+        if not pip:
+            health["pip_fps"] = None
+        got = health.get("pip_fps")
+        if pip and isinstance(got, (int, float)) and got < 0.85 * pip["fps"]:
+            warnings.append(f"The second camera ({pip['name']}) is delivering {got:.0f} of {pip['fps']:g} frames "
+                            "per second, so the corner picture stutters.")
     return {
         "stream_url": stream_address(cfg),
         "srt_url": srt_address(cfg),
@@ -176,11 +221,14 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "network_label": "Wired (Ethernet)" if wired else (f"WiFi: {wifi['ssid']} ({wifi['signal']}%)" if wifi
                                                           else "Not connected"),
         "bitrate_mbps": round(bitrate, 1) if bitrate is not None else None,
-        "streamlabs_connected": any(r.get("type") in STREAMLABS_READER_TYPES for r in readers),
+        # From the readers' addresses when known, so the box's own readers don't count.
+        "streamlabs_connected": bool(outside) if outside is not None
+        else any(r.get("type") in STREAMLABS_READER_TYPES for r in readers),
         "wifi": wifi,
         "uptime_s": uptime_s,
         "config_source": {"source": config_state.get("source", "default"),
                           "stick_label": config_state.get("stick_label")},
         "warnings": warnings,
+        "pip_label": pip_label,
         "health": health,
     }

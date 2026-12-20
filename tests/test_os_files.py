@@ -363,3 +363,26 @@ def test_vm_test_checks_recording_and_the_live_card():
     smoke = (ROOT / "tests/vm/smoke.sh").read_text()
     assert "/api/recordings" in smoke and "/api/brb" in smoke
     assert "brb_enabled = true" in (ROOT / "tests/vm/ezcam-test.conf").read_text()
+
+
+def test_noisy_services_cannot_flood_the_log():
+    # MediaMTX wrote 54,000 "without absolute time" warnings in 5 s at one stream start (8 MB of log).
+    for unit in ("mediamtx.service", "ezcam-pipeline.service"):
+        t = (UNITS / unit).read_text()
+        assert "LogRateLimitIntervalSec=" in t and "LogRateLimitBurst=" in t, unit
+
+
+def test_the_startup_ramdisk_stays_small():
+    t = (SYS / "mkosi.conf").read_text()
+    assert "KernelModulesInitrdInclude=default" in t
+    for m in ("/mmc_block.ko", "/sdhci-pci.ko", "/uas.ko"):     # eMMC-only and USB-disk boxes still boot
+        assert m in t
+
+
+def test_a_stuck_stream_is_not_waited_for_at_a_restart():
+    assert "TimeoutStopSec=8" in (UNITS / "ezcam-pipeline.service").read_text()
+
+
+def test_go_back_service_runs_the_go_back_command():
+    t = (UNITS / "ezcam-go-back@.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.update go-back %i" in t and "SuccessExitStatus=SIGTERM" in t

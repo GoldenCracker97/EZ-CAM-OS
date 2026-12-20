@@ -1,0 +1,24 @@
+<section class="card" id="card-address" data-tab="live" data-title="Stream address">
+  <h2>Stream address</h2>
+  <div id="rtsp_block"{% if not stream_url %} hidden{% endif %}>
+    <h3 class="sub">RTSP</h3>
+    <div class="copyrow">
+      <code id="stream_url">{{ stream_url or "" }}</code>
+      <button id="copy" type="button">Copy</button>
+    </div>
+    <p class="hint more">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.
+      {% if stream_protected %}Replace <b>PASSWORD</b> with your stream password.{% endif %}</p>
+  </div>
+  <div id="srt_row"{% if not srt_url %} hidden{% endif %}>
+    <h3 class="sub">SRT</h3>
+    <div class="copyrow">
+      <code id="srt_url">{{ srt_url or "" }}</code>
+      <button id="copy_srt" type="button">Copy</button>
+    </div>
+    <p class="hint more" id="srt_hint">SRT copes better with WiFi dips. In OBS: a <b>Media Source</b> with this address
+      and <b>Input Format</b> set to <b>mpegts</b>.
+      {% if stream_protected %}Replace each <b>PASSWORD</b> with your stream password.{% endif %}</p>
+  </div>
+  <p class="hint" id="srt_note"{% if not srt_note %} hidden{% endif %}>{{ srt_note or "" }}</p>
+  <p class="hint">Both or one of these follow <b>Protocol</b> on the Camera tab.</p>
+</section>

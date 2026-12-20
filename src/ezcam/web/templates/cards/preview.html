@@ -1,0 +1,15 @@
+<section class="card wide" id="card-preview" data-tab="live" data-title="Preview">
+  <h2>Preview</h2>
+  {% if preview_embedded %}
+  <div class="preview"><iframe src="{{ preview_url }}" title="Live preview" allow="autoplay"></iframe></div>
+  {% else %}
+  <p>The stream is protected, so the preview opens in its own tab:
+    <a href="{{ preview_url }}" target="_blank" rel="noopener">Open preview</a></p>
+  <p class="hint more">
+    {% if stream_protected %}Your browser asks for a user name (<b>ezcam</b>) and your stream password.{% endif %}
+    {% if stream_encrypted %}It also warns once about the box's own certificate; that is expected.{% endif %}
+  </p>
+  {% endif %}
+  <p class="hint">The preview has no sound<span class="more">. The microphone is in the stream itself: check it on the
+    source's audio meter in Streamlabs or OBS</span>.</p>
+</section>

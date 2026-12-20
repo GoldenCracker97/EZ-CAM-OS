@@ -1,0 +1,16 @@
+<section class="card" id="card-box" data-tab="system" data-title="Box">
+  <h2>Box</h2>
+  <form class="settings" data-card="box">
+    <label>Box name <input name="hostname" autocomplete="off"></label>
+    <label>Page theme
+      <select name="theme">
+        {% for key, label in themes.items() %}<option value="{{ key }}"{% if key == theme %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="hint more">Pick a theme to try it on this page; Save keeps it for everyone who opens the page.</p>
+    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+  </form>
+  <p class="hint more">Remote login (SSH) can only be turned on in the settings file.
+    <a href="/ezcam.conf.example">Download a blank settings file</a> to put on a USB stick or SD card.</p>
+</section>

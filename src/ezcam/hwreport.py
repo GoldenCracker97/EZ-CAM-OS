@@ -88,10 +88,31 @@ def _indent(text: str) -> str:
     return "".join(f"  {line}\n" for line in text.splitlines())
 
 
+def processor_report(proc_root: Path = Path("/proc")) -> list[str]:
+    """The processor's model, cores and the encryption features the stream's encryption uses."""
+    try:
+        text = (Path(proc_root) / "cpuinfo").read_text(errors="replace")
+    except OSError:
+        return ["(could not be read)"]
+    model = next((line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("model name")),
+                 "unknown processor")
+    cores = sum(1 for line in text.splitlines() if line.startswith("processor"))
+    flags = set(next((line.split(":", 1)[1].split() for line in text.splitlines() if line.startswith("flags")), []))
+
+    def yes(flag: str) -> str:
+        return "yes" if flag in flags else "no"
+
+    aes = ("yes (used for RTSPS, SRT and the preview)" if "aes" in flags
+           else "no (encryption runs in software, slower)")
+    return [f"{model}, {cores} core{'s' if cores != 1 else ''}",
+            f"Encryption in hardware: AES-NI {aes}, SHA {yes('sha_ni')}, random numbers {yes('rdrand')}"]
+
+
 def devices_report(sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc"), cameras=(),
                    run=subprocess.run) -> str:
     """cameras: (name, device path) pairs to list picture formats for."""
-    out = "USB devices:\n" + _indent("\n".join(usb_report(sys_root)))
+    out = "Processor:\n" + _indent("\n".join(processor_report(proc_root)))
+    out += "\nUSB devices:\n" + _indent("\n".join(usb_report(sys_root)))
     try:
         cards = (Path(proc_root) / "asound" / "cards").read_text(errors="replace").rstrip("\n")
     except OSError:

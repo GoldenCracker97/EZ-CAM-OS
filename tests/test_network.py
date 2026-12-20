@@ -246,3 +246,9 @@ def test_wired_connection_is_found():
             "lo:loopback:connected (externally):lo\n")
     assert parse_wired(text) == {"name": "Wired connection 1"}
     assert parse_wired("enp2s0:ethernet:unavailable:\nwlp1s0:wifi:connected:ezcam-wifi\n") is None
+
+
+def test_wifi_band_choice():
+    assert "band=a\n" in render_wifi_keyfile(Config(wifi_ssid="Home", wifi_band="5"))
+    assert "band=bg\n" in render_wifi_keyfile(Config(wifi_ssid="Home", wifi_band="2.4"))
+    assert "band=" not in render_wifi_keyfile(Config(wifi_ssid="Home"))

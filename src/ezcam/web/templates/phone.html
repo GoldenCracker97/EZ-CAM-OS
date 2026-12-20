@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="phone">
+  {% for tab, cards in tab_cards.items() %}
+  <div id="panel-{{ tab }}" role="tabpanel" aria-labelledby="tab-{{ tab }}" class="panel"{% if not loop.first %} hidden{% endif %}>
+    {% if tab == "live" %}
+    {% include "cards/preview.html" %}
+    <div class="phone-live">
+      <p id="ph_status" class="ph-line">–</p>
+      <button type="button" id="ph_warn" class="ph-warn" data-open="status" hidden></button>
+      <div class="big">
+        <button type="button" id="ph_mute" class="quiet">Mute</button>
+        <button type="button" id="ph_brb" class="quiet" hidden>Be right back</button>
+        <button type="button" id="ph_go" hidden>Go live</button>
+      </div>
+      <div id="ph_meter" class="meter level" role="meter" aria-label="Microphone level"><span class="meter-level"></span></div>
+      <p id="ph_health" class="ph-line hint">–</p>
+    </div>
+    {% endif %}
+    <div class="tiles">
+      {% for card in cards if not (tab == "live" and card in ("preview", "brb", "twitch-live")) %}
+      <button type="button" class="tile" data-open="{{ card }}" id="tile-{{ card }}">{{ card_titles[card] }}</button>
+      {% endfor %}
+    </div>
+    {% for card in cards if not (tab == "live" and card == "preview") %}{% include "cards/" ~ card ~ ".html" %}
+    {% endfor %}
+  </div>
+  {% endfor %}
+  <div id="sheet_bar" class="sheet-bar" hidden>
+    <button type="button" id="sheet_back" class="quiet">‹ Back</button>
+    <span id="sheet_title"></span>
+    <button type="button" id="sheet_save">Save</button>
+  </div>
+  <div id="sheet_pager" class="sheet-pager" hidden>
+    <button type="button" id="sheet_prev" class="quiet" aria-label="Previous page">‹</button>
+    <span id="sheet_page"></span>
+    <button type="button" id="sheet_next" class="quiet" aria-label="Next page">›</button>
+  </div>
+  <p class="switch-view"><a href="/view/desktop">Desktop view</a></p>
+</main>
+<nav class="tabs tabbar" role="tablist" aria-label="Sections">
+  {% for tab in tab_cards %}
+  <button type="button" role="tab" id="tab-{{ tab }}" aria-controls="panel-{{ tab }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ tab_titles[tab] }}</button>
+  {% endfor %}
+</nav>
+{% endblock %}

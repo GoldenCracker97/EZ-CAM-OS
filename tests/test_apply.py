@@ -67,3 +67,17 @@ def test_a_settings_change_undoes_a_lowered_frame_rate(tmp_path, monkeypatch):
     monkeypatch.setattr(apply, "FPS_LIMIT", limit)
     apply.run_actions(["pipeline"], Config(), run=lambda *a, **k: None)
     assert not limit.exists()
+
+
+def test_a_settings_change_tries_hevc_again(tmp_path, monkeypatch):
+    from ezcam import apply
+    flag = tmp_path / "hevc_slow.json"
+    flag.write_text("{}")
+    monkeypatch.setattr(apply, "HEVC_SLOW", flag)
+    monkeypatch.setattr(apply, "FPS_LIMIT", tmp_path / "fps_limit.json")
+    apply.run_actions(["pipeline"], Config(), run=lambda *a, **k: None)
+    assert not flag.exists()
+
+
+def test_a_wifi_band_change_applies_the_network():
+    assert "network" in actions_for({"wifi_band"})

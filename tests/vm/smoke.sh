@@ -240,8 +240,16 @@ if curl -s -m 30 "http://127.0.0.1:18080/api/logs/download?span=all" | grep -E "
   echo "FAIL: a shutdown did not let go of the kept logs cleanly"; exit 1
 fi
 
-echo "==> 6/6 Self-update to $bad, which never becomes healthy (must fall back to $good)"
+echo "==> 5b/6 Going back to $base_version (still on the box: no download)"
+curl -s -m 10 -X POST http://127.0.0.1:18080/api/update/check >/dev/null
+wait_update 120 ".previous == \"$base_version\"" || { echo "FAIL: $base_version was not offered to go back to"; exit 1; }
+curl -s -m 10 -X POST -H 'Content-Type: application/json' -d "{\"version\": \"$base_version\", \"confirm\": true}" \
+  http://127.0.0.1:18080/api/update/go-back | jq -e '.ok == true' >/dev/null || { echo "FAIL: going back did not start"; exit 1; }
+wait_update 900 ".booted == \"$base_version\" and .accepted == \"$base_version\"" || { echo "FAIL: the box did not go back to $base_version"; exit 1; }
+timeline | grep -q "Went back to $base_version" || { echo "FAIL: going back was not finished"; timeline; exit 1; }
+
+echo "==> 6/6 Self-update to $bad, which never becomes healthy (must fall back to $base_version)"
 ln -sfn bad "$serve/current"
 start_install "$bad"
-wait_update 1500 ".booted == \"$good\" and .failed == \"$bad\"" || { echo "FAIL: the box did not fall back to $good"; exit 1; }
+wait_update 1500 ".booted == \"$base_version\" and .failed == \"$bad\"" || { echo "FAIL: the box did not fall back to $base_version"; exit 1; }
 echo "==> Smoke test passed"

@@ -1,0 +1,27 @@
+<section class="card" id="card-extras" data-tab="camera" data-title="Picture extras">
+  <h2>Picture extras</h2>
+  <form class="settings" data-card="extras">
+    <label>Second camera in a corner
+      <select name="pip_camera" data-empty-ok><option value="">None</option></select>
+    </label>
+    <div class="row2">
+      <label>Its corner <select name="pip_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
+        <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
+      <label>Its width (%, 10–50) <input name="pip_size_pct" type="number" min="10" max="50"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="logo_enabled"> Show my logo</label>
+    <div class="row2">
+      <label>Logo corner <select name="logo_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
+        <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
+      <label>Logo width (%, 3–40) <input name="logo_size_pct" type="number" min="3" max="40"></label>
+    </div>
+    <p>Logo (PNG): <input type="file" id="logo_upload" accept="image/png">
+      <button type="button" class="quiet" id="logo_remove">Remove</button> <span id="logo_note" class="hint"></span></p>
+    <label class="check"><input type="checkbox" name="brb_enabled"> Be right back button on the Live tab</label>
+    <p>Card (PNG or JPEG): <input type="file" id="brb_upload" accept="image/png,image/jpeg">
+      <button type="button" class="quiet" id="brb_remove">Use the plain card</button> <span id="brb_note" class="hint"></span></p>
+    <p class="hint more">These are drawn on the graphics chip. If they keep stopping the stream, the box turns them off
+      until it restarts and says so on the timeline. A second camera needs its own USB port.</p>
+    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+  </form>
+</section>

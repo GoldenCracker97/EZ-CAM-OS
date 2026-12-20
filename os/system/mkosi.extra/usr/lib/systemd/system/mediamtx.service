@@ -4,6 +4,9 @@ After=network.target ezcam-config.service
 StartLimitIntervalSec=0
 
 [Service]
+# A flood of one repeated warning (seen at a stream start) must not bury the rest of the log.
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=300
 RuntimeDirectory=mediamtx
 WorkingDirectory=/run/mediamtx
 # Writes the config from the saved settings (stream password, encryption). If that

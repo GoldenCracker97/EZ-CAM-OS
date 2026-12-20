@@ -17,13 +17,13 @@ from typing import Callable
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
 from .audio import audio_filter
-from .camctl import apply_saved, camera_key, hold_frame_rate
+from .camctl import apply_saved, camera_key, hold_frame_rate, saved_framerate
 from .graph import DEFAULT_BRB, Extras, png_size
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, ENCODER_CACHE, EXTRAS_STATE, FPS_LIMIT, HWDECODE_STATE, OVERLAYS_DIR,
+from .paths import (BRB_STATE, ENCODER_CACHE, EXTRAS_STATE, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
                     PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
@@ -48,6 +48,8 @@ def plan_pipeline(
     fps_limit: dict | None = None,
     want_extras: bool = False,
     brb_on: bool = False,
+    hevc_slow: bool = False,
+    camera_framerate: Callable[[str], int | None] = lambda key: None,
 ) -> PipelinePlan:
     """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
     camera, fallback = select_camera(cameras, cfg.camera)
@@ -65,8 +67,11 @@ def plan_pipeline(
         # Hardware encoding is required; without it the processor encodes, capped at 30 fps.
         "emergency": enc.kind != "vaapi",
         "decode_cap": None,
-        "codec": "hevc" if cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc else "h264",
+        "codec": ("hevc" if cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc and not hevc_slow
+                  else "h264"),
         "codec_fallback": cfg.video_codec == "hevc" and enc.kind == "vaapi" and not enc.hevc,
+        # HEVC was tried and the graphics chip could not keep up (the watchdog's CodecGuard)
+        "codec_slow": bool(hevc_slow and cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc),
         "decoder": None,
         "status": "no_camera",
         "updated_at": time.time(),
@@ -74,7 +79,11 @@ def plan_pipeline(
     if camera is None:
         return PipelinePlan(None, state)
     modes, interlaced = query_modes(camera.dev)
-    framerate = cfg.framerate
+    own = camera_framerate(camera.id.split("@")[0])      # this camera's own frame rate, if it has one
+    framerate = own if own is not None else cfg.framerate
+    state["framerate_auto"] = framerate is None
+    if own is not None:
+        state["fps_limit"] = None
     if framerate is None and state["fps_limit"]:
         framerate = state["fps_limit"]["limit"]
     if framerate is None and state["emergency"]:
@@ -99,6 +108,9 @@ def plan_pipeline(
         state["decoder"] = "hardware" if enc.kind == "vaapi" and enc.mjpeg_hw_decode else "processor"
     extras = extras_for(cfg, camera, cameras, query_modes, enc, brb_on=brb_on) if want_extras else Extras()
     state["extras"] = {"pip": bool(extras.pip_dev), "logo": bool(extras.logo_path), "brb": bool(extras.brb_path)}
+    if extras.pip_dev and extras.pip_mode:
+        m = extras.pip_mode
+        state["pip"] = {"name": extras.pip_name, "width": m.width, "height": m.height, "fps": m.fps}
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
                                url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"],
                                audio_filter=audio_filter(cfg), extras=extras)
@@ -161,7 +173,7 @@ def extras_for(cfg: Config, camera: Camera, cameras: list[Camera], query_modes, 
             # A corner picture needs no more than 720p at 30 fps: less USB and less decoding.
             mode = choose_mode([m for m in modes if m.width <= 1280 and m.height <= 720], 30)
             if mode is not None:
-                pip = {"pip_dev": other.dev, "pip_mode": mode, "pip_corner": cfg.pip_corner,
+                pip = {"pip_dev": other.dev, "pip_name": other.name, "pip_mode": mode, "pip_corner": cfg.pip_corner,
                        "pip_size_pct": cfg.pip_size_pct,
                        "pip_hw_decode": enc.kind == "vaapi" and enc.mjpeg_hw_decode and mode.pixfmt == "MJPG"}
     logo = {}
@@ -263,7 +275,8 @@ def main() -> int:
         enc = guard_hw_decode(_encoder())
         wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
-                             want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")))
+                             want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")),
+                             hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate)
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:

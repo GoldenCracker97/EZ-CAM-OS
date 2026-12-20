@@ -1,0 +1,23 @@
+<section class="card wide" id="card-logs" data-tab="system" data-title="Logs">
+  <h2>Logs</h2>
+  <p class="hint more">Logs are kept on the box across restarts and updates. The timeline lists what happened;
+    the details are what each part of the box wrote.</p>
+  <details id="logs_box" class="desktop-only">
+    <summary>Recent logs</summary>
+    <p class="views">
+      <button type="button" id="logs_view_timeline" class="view on">Timeline</button>
+      <button type="button" id="logs_view_details" class="view">Details</button>
+    </p>
+    <pre id="logs">Loading…</pre>
+  </details>
+  <p><label for="logs_span">Download</label>
+    <select id="logs_span">
+      <option value="boot">since the box started</option>
+      <option value="day" selected>the last 24 hours</option>
+      <option value="week">the last 7 days</option>
+      <option value="all">everything kept</option>
+    </select>
+    <a id="logs_download" class="button" href="/api/logs/download">Download logs</a></p>
+  <p class="hint more">One text file with the box's status, the connected devices, the timeline and the logs.
+    It contains no passwords.</p>
+</section>

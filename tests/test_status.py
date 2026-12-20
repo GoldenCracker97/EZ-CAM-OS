@@ -111,7 +111,7 @@ def test_security_notes_point_at_the_settings_on_the_page():
 
     notes = security_notes(Config())
     assert len(notes) == 4
-    assert all("Settings" in n and "_" not in n for n in notes)
+    assert all("System, Passwords" in n and "_" not in n for n in notes)
 
 
 # ---------- box health ----------
@@ -125,7 +125,8 @@ def test_health_summary_rounds_for_the_page():
     assert health_summary(SNAP, now=1004.0) == {
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
-        "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None}
+        "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None,
+        "pip_fps": None}
 
 
 def test_health_summary_ignores_old_or_missing_numbers():
@@ -243,3 +244,55 @@ def test_silent_mic_is_warned_about():
 
 def test_muted_mic_shows_in_the_audio_row():
     assert summary(cfg=Config(hostname="cam", mic_muted=True))["audio_label"] == "USB mic: Yeti (muted)"
+
+
+# ---------- the box's own readers are not streaming software (v0.2.0) ----------
+
+def test_outside_readers_leave_out_the_box_itself():
+    from ezcam.status import outside_readers
+
+    lists = {
+        "rtspsessions": {"items": [
+            {"remoteAddr": "127.0.0.1:46862", "state": "publish", "path": "camera"},     # the box's own FFmpeg
+            {"remoteAddr": "127.0.0.1:42850", "state": "read", "path": "camera"},       # Twitch output, lip-sync test
+            {"remoteAddr": "192.168.1.20:38480", "state": "read", "path": "camera"}]},
+        "rtspssessions": None,                                                          # off: the API answers 404
+        "srtconns": {"items": [{"remoteAddr": "[::1]:4000", "state": "read", "path": "camera"},
+                               {"remoteAddr": "[fd00::5]:45021", "state": "read", "path": "camera"}]},
+    }
+    found = outside_readers(fetch=lambda name: lists[name])
+    assert found == [{"kind": "rtsp", "address": "192.168.1.20"}, {"kind": "srt", "address": "fd00::5"}]
+    assert outside_readers(fetch=lambda name: None) is None              # the stream server isn't answering
+
+
+def test_connected_comes_from_outside_readers_when_known():
+    s = summarize(Config(), PIPE_CAMLINK, CFG_STATE, {"ready": True, "readers": [{"type": "rtspSession"}]},
+                  None, 1.0, None, outside=[])
+    assert s["streamlabs_connected"] is False                            # only the box itself was reading
+    s = summarize(Config(), PIPE_CAMLINK, CFG_STATE, {"ready": True, "readers": []}, None, 1.0, None,
+                  outside=[{"kind": "srt", "address": "192.168.1.20"}])
+    assert s["streamlabs_connected"] is True
+
+
+def test_hevc_slow_fallback_is_explained():
+    s = summary(dict(PIPE_CAMLINK, codec="h264", codec_slow=True))
+    assert any("HEVC could not keep up" in w for w in s["warnings"])
+
+
+# ---------- second camera on the Live tab (v0.2.0) ----------
+
+PIP = {"name": "HD Pro Webcam C920", "width": 1280, "height": 720, "fps": 30.0}
+
+
+def test_second_camera_is_listed_with_its_frames():
+    snap = dict(SNAP, pip_fps=29.8)
+    s = summary(dict(PIPE_CAMLINK, pip=PIP), health=health_summary(snap, now=1004.0))
+    assert s["pip_label"] == "HD Pro Webcam C920, 1280x720 @ 30 fps"
+    assert s["health"]["pip_fps"] == 29.8 and s["health"]["pip_expected_fps"] == 30.0
+    assert summary()["pip_label"] is None
+
+
+def test_a_slow_second_camera_is_a_warning_naming_it():
+    snap = dict(SNAP, pip_fps=12.0)
+    s = summary(dict(PIPE_CAMLINK, pip=PIP), health=health_summary(snap, now=1004.0))
+    assert any("HD Pro Webcam C920" in w and "12 of 30" in w for w in s["warnings"])

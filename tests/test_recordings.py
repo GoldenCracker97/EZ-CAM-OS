@@ -147,3 +147,13 @@ def test_estimate_respects_the_space_limit_and_warns_when_the_keep_time_wont_fit
 def test_estimate_without_the_data_partition():
     e = estimate({"total": 0, "used": 0, "free": 0, "recordings": 0}, Config())
     assert e["available_bytes"] == 0 and e["hours"] == 0 and e["fits"] is False
+
+
+def test_cleanup_also_deletes_by_age(tmp_path):
+    # Not left to the stream server alone, which may skip it while recording is switched off.
+    now = 100_000.0
+    make(tmp_path, "2026-12-20_01-00-00-000000.mp4", 1000, now - 10 * 3600)
+    make(tmp_path, "2026-12-20_05-00-00-000000.mp4", 1000, now - 6 * 3600)
+    make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 1000, now - 60)
+    assert cleanup(tmp_path, max_gb=0, disk=lambda p: (100e9, 1e9, 99e9), keep_hours=8, now=now) == 1
+    assert sorted(p.name for p in tmp_path.iterdir())[0] == "2026-12-20_05-00-00-000000.mp4"

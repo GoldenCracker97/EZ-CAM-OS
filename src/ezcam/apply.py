@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import subprocess
 
-from .paths import FPS_LIMIT
+from .paths import FPS_LIMIT, HEVC_SLOW
 from .config import Config
 
-NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
+NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "setup_hotspot_password"}
 PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
                  "brb_enabled"}
@@ -44,6 +44,7 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
         run(["systemctl", "--no-block", "try-restart", "mediamtx.service"])
     if "pipeline" in actions:
         FPS_LIMIT.unlink(missing_ok=True)            # a settings change undoes a lowered frame rate
+        HEVC_SLOW.unlink(missing_ok=True)            # and tries HEVC again
         run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if "twitch" in actions:
         # A running Twitch output picks up the new key or bitrate; the watchdog starts or stops it.
