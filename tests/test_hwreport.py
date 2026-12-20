@@ -109,3 +109,38 @@ def test_journal_args_for_each_span():
     assert journal_args("all") == []
     assert journal_args("nonsense") == ["--since", "-24h"]        # anything else: the default
     assert "-b" not in journal_args("boot", boot_at=1.0)
+
+
+# ---------- the processor (v0.2.0) ----------
+
+from ezcam.hwreport import processor_report  # noqa: E402
+
+CPUINFO = """processor\t: 0
+vendor_id\t: GenuineIntel
+model name\t: Intel(R) Celeron(R) J4005 CPU @ 2.00GHz
+flags\t\t: fpu vme sse sse2 ssse3 sse4_1 sse4_2 aes rdrand sha_ni rdseed
+
+processor\t: 1
+model name\t: Intel(R) Celeron(R) J4005 CPU @ 2.00GHz
+flags\t\t: fpu vme sse sse2 ssse3 sse4_1 sse4_2 aes rdrand sha_ni rdseed
+"""
+
+
+def test_processor_report_names_the_encryption_features(tmp_path):
+    (tmp_path / "cpuinfo").write_text(CPUINFO)
+    assert processor_report(tmp_path) == [
+        "Intel(R) Celeron(R) J4005 CPU @ 2.00GHz, 2 cores",
+        "Encryption in hardware: AES-NI yes (used for RTSPS, SRT and the preview), SHA yes, random numbers yes"]
+
+
+def test_processor_without_aes(tmp_path):
+    (tmp_path / "cpuinfo").write_text("processor\t: 0\nmodel name\t: Old CPU\nflags\t\t: fpu sse\n")
+    assert processor_report(tmp_path)[1] == ("Encryption in hardware: AES-NI no (encryption runs in software, "
+                                             "slower), SHA no, random numbers no")
+
+
+def test_processor_report_in_the_device_report(tmp_path):
+    (tmp_path / "proc").mkdir()
+    (tmp_path / "proc" / "cpuinfo").write_text(CPUINFO)
+    text = devices_report(tmp_path / "sys", tmp_path / "proc", cameras=[], run=lambda *a, **k: None)
+    assert text.startswith("Processor:\n  Intel(R) Celeron(R) J4005 CPU @ 2.00GHz, 2 cores\n  Encryption in hardware: AES-NI yes")
