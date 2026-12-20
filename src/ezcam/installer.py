@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .configsource import sd_card_disks
+from .configsource import emmc_disks, sd_card_disks
 
 MIN_DISK = 8 * 1024**3
 WIPE_COUNTDOWN_S = 15
@@ -40,18 +40,21 @@ def _flag(value) -> bool:
 
 
 def choose_target_disk(lsblk: dict, sd_disks: set[str] = frozenset(),
-                       exclude: set[str] = frozenset()) -> Disk:
-    candidates = []
+                       exclude: set[str] = frozenset(), emmc_disks: set[str] = frozenset()) -> Disk:
+    candidates, emmc = [], []
     for d in lsblk.get("blockdevices") or []:
         name = d.get("name", "")
         if d.get("type") != "disk" or _SKIP_NAMES.match(name) or name in sd_disks or name in exclude:
             continue
-        if d.get("tran") == "usb" or _flag(d.get("rm")) or _flag(d.get("hotplug")):
+        # lsblk flags everything on the mmc bus as hotplug, soldered eMMC included.
+        is_emmc = name in emmc_disks
+        if d.get("tran") == "usb" or (not is_emmc and (_flag(d.get("rm")) or _flag(d.get("hotplug")))):
             continue
         children = d.get("children") or []
         has_data = any(c.get("partlabel") == "ezcam-data" for c in children)
-        candidates.append(Disk(name, int(d.get("size") or 0), has_data,
-                               (d.get("model") or "").strip(), len(children)))
+        (emmc if is_emmc else candidates).append(Disk(name, int(d.get("size") or 0), has_data,
+                                                      (d.get("model") or "").strip(), len(children)))
+    candidates = candidates or emmc  # built-in eMMC is used only when it is the only drive
     if not candidates:
         raise InstallError("No internal drive found. Check that a drive is installed in the Beelink.")
     if len(candidates) > 1:
@@ -79,6 +82,13 @@ def describe_disk(disk: Disk) -> str:
     else:
         parts.append("empty")
     return f"{disk.path} ({', '.join(parts)})"
+
+
+def boot_mode_notice(efi: bool) -> str | None:
+    if efi:
+        return None
+    return ("NOTE: this computer started the installer in legacy BIOS mode. EZ-RTSP-OS only starts\n"
+            "in UEFI mode: after installing, enable UEFI boot in the BIOS settings (F2 or Del).")
 
 
 def sfdisk_script() -> str:
@@ -140,8 +150,11 @@ def main() -> int:
         medium = subprocess.run(["findmnt", "-no", "SOURCE", "/run/live/medium"],
                                 capture_output=True, text=True).stdout.strip()
         boot_disk = parent_disk(lsblk, medium) if medium else None
-        disk = choose_target_disk(lsblk, sd_card_disks(), {boot_disk} if boot_disk else set())
+        disk = choose_target_disk(lsblk, sd_card_disks(), {boot_disk} if boot_disk else set(), emmc_disks())
         esp, root = _find_images()
+        notice = boot_mode_notice(Path("/sys/firmware/efi").exists())
+        if notice:
+            print(notice + "\n", flush=True)
         if disk.has_ezcam_data:
             print(f"Updating EZ-RTSP-OS on {describe_disk(disk)}. Saved settings are kept.\n", flush=True)
         else:
@@ -160,6 +173,8 @@ def main() -> int:
         while True:
             time.sleep(3600)
     print("\nDone. Remove the USB stick, then power the box back on.", flush=True)
+    if notice:
+        print("\n" + notice, flush=True)
     print("Switching off in 10 seconds...", flush=True)
     time.sleep(10)
     subprocess.run(["systemctl", "poweroff"])

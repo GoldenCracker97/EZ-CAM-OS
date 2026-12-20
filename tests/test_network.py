@@ -187,3 +187,40 @@ def test_hotspot_dropped_by_new_config_gives_wifi_a_full_try():
     assert h.decide(150, False, False, True, 0) == "none"
     assert h.decide(190, False, False, True, 0) == "none"
     assert h.decide(195, False, False, True, 0) == "start_hotspot"
+
+
+def test_hostname_change_does_not_reactivate_wifi(tmp_path):
+    cfg = Config(wifi_ssid="Home", wifi_password="hunter22")
+    apply_network(cfg, run=recorder([]), nm_dir=tmp_path)
+    calls = []
+    apply_network(Config(wifi_ssid="Home", wifi_password="hunter22", hostname="cam2"),
+                  run=recorder(calls), nm_dir=tmp_path)
+    assert ["hostnamectl", "set-hostname", "cam2"] in calls and ["nmcli", "connection", "reload"] in calls
+    assert not any(c[:1] == ["nmcli"] and "up" in c for c in calls)
+
+
+def test_wifi_change_reactivates_wifi(tmp_path):
+    apply_network(Config(wifi_ssid="Home", wifi_password="hunter22"), run=recorder([]), nm_dir=tmp_path)
+    calls = []
+    apply_network(Config(wifi_ssid="Home", wifi_password="newpass99"), run=recorder(calls), nm_dir=tmp_path)
+    assert calls[-1] == ["nmcli", "--wait", "0", "connection", "up", "ezcam-wifi"]
+
+
+def test_sync_connections_reloads_and_connects_idle_wifi():
+    from ezcam.network import sync_connections
+
+    calls = []
+    sync_connections("wlp1s0:wifi:disconnected:\nlo:loopback:connected (externally):lo\n", True, run=recorder(calls))
+    assert calls == [["nmcli", "connection", "reload"], ["nmcli", "--wait", "0", "connection", "up", "ezcam-wifi"]]
+
+
+def test_sync_connections_leaves_a_working_link_alone():
+    from ezcam.network import sync_connections
+
+    for devices in (DEVICES, "wlp1s0:wifi:connecting (configuring):ezcam-wifi\n"):
+        calls = []
+        sync_connections(devices, True, run=recorder(calls))
+        assert calls == [["nmcli", "connection", "reload"]]
+    calls = []
+    sync_connections("wlp1s0:wifi:disconnected:\n", False, run=recorder(calls))
+    assert calls == [["nmcli", "connection", "reload"]]

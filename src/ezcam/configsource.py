@@ -66,8 +66,7 @@ class SystemMounter:
             pass
 
 
-def sd_card_disks(sys_root: Path = Path("/sys")) -> set[str]:
-    """Disks in a built-in SD card slot (not internal eMMC storage)."""
+def _mmc_disks(sys_root: Path, wanted: str) -> set[str]:
     result = set()
     base = Path(sys_root) / "block"
     if not base.is_dir():
@@ -77,9 +76,19 @@ def sd_card_disks(sys_root: Path = Path("/sys")) -> set[str]:
             kind = (disk / "device" / "type").read_text().strip()
         except OSError:
             continue
-        if kind == "SD":
+        if kind == wanted:
             result.add(f"/dev/{disk.name}")
     return result
+
+
+def sd_card_disks(sys_root: Path = Path("/sys")) -> set[str]:
+    """Disks in a built-in SD card slot (not internal eMMC storage)."""
+    return _mmc_disks(sys_root, "SD")
+
+
+def emmc_disks(sys_root: Path = Path("/sys")) -> set[str]:
+    """Built-in (soldered) eMMC storage."""
+    return _mmc_disks(sys_root, "MMC")
 
 
 def list_config_volumes(lsblk: dict, sd_disks: set[str] = frozenset()) -> list[UsbVolume]:

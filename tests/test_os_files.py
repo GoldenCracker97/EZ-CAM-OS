@@ -95,3 +95,22 @@ def test_ssh_keys_restored_before_sshd_config_test():
     lines = [l.strip() for l in (UNITS / "ssh.service.d/ezcam.conf").read_text().splitlines()
              if l.strip().startswith("ExecStartPre=")]
     assert lines == ["ExecStartPre=", "ExecStartPre=/usr/lib/ezcam/ssh-host-keys", "ExecStartPre=/usr/sbin/sshd -t"]
+
+
+def test_sound_rule_waits_for_complete_card_and_never_starts_the_service():
+    lines = [l for l in (EXTRA / "usr/lib/udev/rules.d/90-ezcam.rules").read_text().splitlines()
+             if "ezcam-pipeline" in l]
+    sound = next(l for l in lines if 'SUBSYSTEM=="sound"' in l)
+    assert 'ACTION=="change|remove"' in sound
+    assert all("try-restart ezcam-pipeline.service" in l for l in lines)
+
+
+def test_boot_partition_writers_are_masked():
+    t = (SYS / "mkosi.postinst.chroot").read_text()
+    assert "systemctl mask systemd-boot-random-seed.service systemd-boot-update.service" in t
+
+
+def test_ci_checks_out_the_event_ref():
+    t = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert t.count('git fetch --quiet origin "$GITHUB_REF"') == 2 and t.count("checkout --quiet FETCH_HEAD") == 2
+    assert "github.sha" not in t

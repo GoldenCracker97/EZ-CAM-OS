@@ -3,10 +3,18 @@ from __future__ import annotations
 
 from .devices import AudioSource
 from .encoder import EncoderChoice, vaapi_encoder_args
-from .modes import Mode
+from .modes import MAX_H, MAX_W, Mode
 from .paths import RENDER_NODE, RTSP_PUBLISH_URL
 
 INPUT_FORMATS = {"NV12": "nv12", "YUYV": "yuyv422", "MJPG": "mjpeg"}
+
+
+def _fit(width: int, height: int) -> tuple[int, int] | None:
+    """Output size for an input larger than 1920x1080 (same shape, even numbers)."""
+    if width <= MAX_W and height <= MAX_H:
+        return None
+    factor = min(MAX_W / width, MAX_H / height)
+    return int(width * factor) // 2 * 2, int(height * factor) // 2 * 2
 
 
 def build_ffmpeg_command(
@@ -44,12 +52,13 @@ def build_ffmpeg_command(
     cmd += ["-map", "0:v:0", "-map", "1:a:0"]
 
     deint = ["yadif=mode=0"] if interlaced else []
+    size = _fit(mode.width, mode.height)  # None unless the input is larger than 1080p
     if not vaapi:
-        filters = deint + ["format=yuv420p"]
+        filters = deint + ([f"scale={size[0]}:{size[1]}"] if size else []) + ["format=yuv420p"]
     elif hw_decode:
-        filters = ["scale_vaapi=format=nv12"]
+        filters = [f"scale_vaapi=w={size[0]}:h={size[1]}:format=nv12" if size else "scale_vaapi=format=nv12"]
     else:
-        filters = deint + ["format=nv12", "hwupload"]
+        filters = deint + ["format=nv12", "hwupload"] + ([f"scale_vaapi=w={size[0]}:h={size[1]}"] if size else [])
     cmd += ["-vf", ",".join(filters)]
 
     if vaapi:

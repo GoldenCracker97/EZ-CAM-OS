@@ -28,10 +28,16 @@ async function refresh() {
     $("uptime").textContent = fmtUptime(s.uptime_s);
     const w = $("warnings");
     w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
-    if (!settingsLoaded) {
-      const form = $("settings");
-      form.hostname.value = s.stream_url.replace(/^rtsp:\/\/|\.local:.*$/g, "");
-      if (s.wifi) form.wifi_ssid.value = s.wifi.ssid;
+    if (!settingsLoaded && s.settings) {
+      // Prefill from the saved settings, not from whatever network the radio is on right now.
+      const form = $("settings"), sel = $("camera_select");
+      form.hostname.value = s.settings.hostname;
+      form.wifi_ssid.value = s.settings.wifi_ssid;
+      form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
+      if (![...sel.options].some((o) => o.value === s.settings.camera)) {
+        sel.add(new Option(`${s.settings.camera} (not connected)`, s.settings.camera));
+      }
+      sel.value = s.settings.camera;
       settingsLoaded = true;
     }
   } catch (e) {
@@ -87,6 +93,5 @@ $("logs_box").addEventListener("toggle", async (e) => {
   if (e.target.open) $("logs").textContent = await (await fetch("/api/logs")).text();
 });
 
-loadCameras();
-refresh();
+loadCameras().catch(() => {}).then(refresh);
 setInterval(refresh, 2000);

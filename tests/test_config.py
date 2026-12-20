@@ -144,3 +144,27 @@ def test_garbage_line_warning_does_not_echo_the_line():
     r = parse("wifi_ssid=x\nwifi_password: hunter22secret\n")
     assert any("line 2" in w for w in r.warnings)
     assert not any("hunter22secret" in w for w in r.warnings)
+
+
+def test_framerate_with_non_ascii_digit_falls_back():
+    r = parse("wifi_ssid=x\nframerate = 3\u00b2\n")
+    assert r.config.framerate is None and any("framerate" in w for w in r.warnings)
+
+
+def test_utf16_file_is_read(tmp_path):
+    for enc in ("utf-16", "utf-16-le", "utf-16-be"):
+        p = tmp_path / f"{enc}.conf"
+        bom = {"utf-16-le": b"\xff\xfe", "utf-16-be": b"\xfe\xff"}.get(enc, b"")
+        p.write_bytes(bom + "wifi_ssid = Home\r\nwifi_password = hunter22\r\n".encode(enc))
+        assert parse(read_text_file(p)).config.wifi_ssid == "Home", enc
+
+
+def test_camera_name_with_hash_round_trips():
+    c = Config(wifi_ssid="x", camera="USB Camera #2")
+    assert parse(to_text(c)).config == c
+    c = Config(wifi_ssid="x", camera='27" Cam #1')
+    assert parse(to_text(c)).config == c
+
+
+def test_quoted_value_keeps_hash_and_allows_trailing_comment():
+    assert parse('wifi_ssid=x\ncamera = "Cam #1"   # the good one\n').config.camera == "Cam #1"

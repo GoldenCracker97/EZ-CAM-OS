@@ -17,12 +17,13 @@ from .config import Config, load_saved
 from .devices import Camera, Mic, list_cameras, list_mics, select_audio, select_camera
 from .encoder import EncoderChoice, from_dict, probe, to_dict
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import ENCODER_CACHE, PIPELINE_STATE, SAVED_CONFIG
+from .paths import ENCODER_CACHE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
 
 log = logging.getLogger("ezcam.runner")
 WAIT_S = 3
+GPU_BOOT_WINDOW_S = 30  # how long after power-on to wait for the graphics driver
 
 
 @dataclass
@@ -78,10 +79,14 @@ def query_modes(dev: str) -> tuple[list[Mode], bool]:
     return parse_formats(formats.stdout), parse_interlaced(current.stdout)
 
 
-def _encoder() -> EncoderChoice:
+def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> EncoderChoice:
     cached = read_json(ENCODER_CACHE, {})
     if cached.get("kind") in ("vaapi", "software"):
         return from_dict(cached)
+    # Right after power-on the graphics driver may still be loading; probing too
+    # early would lock in software encoding until the next reboot.
+    while not exists(RENDER_NODE) and now() < GPU_BOOT_WINDOW_S:
+        sleep(1)
     choice = probe()
     write_json_atomic(ENCODER_CACHE, to_dict(choice))
     log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)

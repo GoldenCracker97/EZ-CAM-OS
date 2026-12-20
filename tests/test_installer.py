@@ -108,3 +108,41 @@ def test_parent_disk():
     assert parent_disk(data, "/dev/sda2") == "/dev/sda"
     assert parent_disk(data, "/dev/sda") == "/dev/sda"
     assert parent_disk(data, "/dev/nope1") is None
+
+
+def _emmc_hotplug():
+    data = load("lsblk_installer_emmc.json")
+    data["blockdevices"][0]["hotplug"] = True   # what lsblk really reports for anything on the mmc bus
+    return data
+
+
+def test_internal_emmc_is_accepted_despite_hotplug_flag():
+    assert choose_target_disk(_emmc_hotplug(), emmc_disks={"/dev/mmcblk0"}).path == "/dev/mmcblk0"
+
+
+def test_unidentified_hotplug_mmc_is_not_a_target():
+    with pytest.raises(InstallError):
+        choose_target_disk(_emmc_hotplug())
+
+
+def test_other_internal_drive_preferred_over_emmc():
+    data = load("lsblk_installer_sd_card.json")   # sda (sata) + mmcblk0
+    data["blockdevices"][1]["hotplug"] = True
+    assert choose_target_disk(data, emmc_disks={"/dev/mmcblk0"}).path == "/dev/sda"
+
+
+def test_emmc_disks_from_sysfs(tmp_path):
+    from ezcam.configsource import emmc_disks
+
+    for name, kind in (("mmcblk0", "MMC"), ("mmcblk1", "SD")):
+        d = tmp_path / "block" / name / "device"
+        d.mkdir(parents=True)
+        (d / "type").write_text(kind + "\n")
+    assert emmc_disks(tmp_path) == {"/dev/mmcblk0"}
+
+
+def test_legacy_boot_notice():
+    from ezcam.installer import boot_mode_notice
+
+    assert boot_mode_notice(True) is None
+    assert "UEFI" in boot_mode_notice(False)

@@ -43,6 +43,7 @@ VERBATIM_KEYS = {
 }
 _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
+_QUOTED_RE = re.compile(r'^"(.*)"\s*(#.*)?$')
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0"}
 
@@ -78,6 +79,8 @@ def parse(text: str) -> ParseResult:
             continue
         if key in VERBATIM_KEYS:
             value = _unquote(value.strip())
+        elif m := _QUOTED_RE.match(value.strip()):
+            value = m.group(1)  # a quoted value is taken whole, "#" included
         else:
             value = _unquote(_INLINE_COMMENT_RE.sub("", value).strip())
         if key in raw:
@@ -138,7 +141,7 @@ def parse(text: str) -> ParseResult:
         v = raw["framerate"]
         if v.lower() == "auto":
             values["framerate"] = None
-        elif v.isdigit() and 1 <= int(v) <= 60:
+        elif v.isascii() and v.isdigit() and 1 <= int(v) <= 60:
             values["framerate"] = int(v)
         else:
             bad("framerate", "must be 'auto' or a number from 1 to 60")
@@ -174,6 +177,8 @@ def parse(text: str) -> ParseResult:
 
 def read_text_file(path: Path) -> str:
     data = Path(path).read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):  # UTF-16 ("Unicode" in old Notepad)
+        return data.decode("utf-16", errors="replace")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -187,6 +192,8 @@ def _render_value(key: str, value: object) -> str:
         return "true" if value else "false"
     s = str(value)
     if key in VERBATIM_KEYS and s and (s != s.strip() or s.startswith('"')):
+        return f'"{s}"'
+    if key not in VERBATIM_KEYS and "#" in s:  # would otherwise be read back as a comment
         return f'"{s}"'
     return s
 

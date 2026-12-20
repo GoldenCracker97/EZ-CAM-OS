@@ -169,3 +169,26 @@ def test_logs(client):
 def test_example_download(client):
     r = client.get("/ezcam.conf.example")
     assert b"wifi_ssid" in r.data and "attachment" in r.headers.get("Content-Disposition", "")
+
+
+def test_setup_wifi_does_not_switch_network_before_replying(client, fake):
+    r = client.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "hunter22"})
+    assert r.json["ok"] and fake.rebooted and fake.actions == []
+
+
+def test_status_includes_saved_settings(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", camera="HD Pro Webcam C920",
+                                           video_bitrate_mbps=20)))
+    s = client.get("/api/status").json["settings"]
+    assert s == {"wifi_ssid": "Home", "hostname": "ezcam", "video_bitrate_mbps": 20, "camera": "HD Pro Webcam C920"}
+
+
+def test_control_characters_rejected(client, fake):
+    r = client.post("/api/settings", json={"camera": "x\nwifi_country = ZZ"})
+    assert r.status_code == 400 and not fake.saved.exists() and fake.written == []
+    assert client.post("/api/setup-wifi", json={"wifi_ssid": "a\rb", "wifi_password": "hunter22"}).status_code == 400
+    assert not fake.rebooted
+
+
+def test_non_text_setting_values_rejected(client):
+    assert client.post("/api/settings", json={"camera": {"a": 1}}).status_code == 400

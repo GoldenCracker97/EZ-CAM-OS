@@ -13,6 +13,7 @@ from .network import (
     count_stations,
     parse_connected,
     parse_hotspot_active,
+    sync_connections,
     wifi_interface,
 )
 from .paths import SAVED_CONFIG
@@ -31,6 +32,8 @@ def _out(args: list[str]) -> str:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ctl = HotspotController()
+    sync_connections(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]),
+                     bool(load_saved(SAVED_CONFIG).config.wifi_ssid))
     while True:
         devices = _out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
         hotspot = parse_hotspot_active(devices)

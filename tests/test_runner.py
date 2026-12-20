@@ -109,3 +109,40 @@ def test_main_execs_ffmpeg_with_camera(monkeypatch, tmp_path):
         runner.main()
     assert e.value.args[0] == "ffmpeg" and "libx264" in e.value.args[1]
     assert read_json(tmp_path / "pipeline.json", {})["status"] == "starting"
+
+
+def _enc_paths(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "encoder.json")
+
+
+def test_encoder_waits_for_gpu_early_in_boot(monkeypatch, tmp_path):
+    _enc_paths(monkeypatch, tmp_path)
+    clock = {"t": 5.0}
+    present = {"at": 8.0}
+    monkeypatch.setattr(runner, "probe", lambda: VAAPI if clock["t"] >= present["at"] else SW)
+
+    def sleep(s):
+        clock["t"] += s
+
+    choice = runner._encoder(exists=lambda p: clock["t"] >= present["at"], now=lambda: clock["t"], sleep=sleep)
+    assert choice.kind == "vaapi" and clock["t"] >= 8.0
+    assert read_json(tmp_path / "encoder.json", {})["kind"] == "vaapi"
+
+
+def test_encoder_gives_up_waiting_after_boot_window(monkeypatch, tmp_path):
+    _enc_paths(monkeypatch, tmp_path)
+    clock = {"t": 5.0}
+    monkeypatch.setattr(runner, "probe", lambda: SW)
+
+    def sleep(s):
+        clock["t"] += s
+
+    choice = runner._encoder(exists=lambda p: False, now=lambda: clock["t"], sleep=sleep)
+    assert choice.kind == "software" and 30 <= clock["t"] < 40
+    assert read_json(tmp_path / "encoder.json", {})["kind"] == "software"
+
+
+def test_encoder_does_not_wait_long_after_boot(monkeypatch, tmp_path):
+    _enc_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(runner, "probe", lambda: SW)
+    runner._encoder(exists=lambda p: False, now=lambda: 500.0, sleep=lambda s: pytest.fail("must not wait"))

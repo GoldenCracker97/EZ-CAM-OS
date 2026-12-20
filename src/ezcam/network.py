@@ -81,7 +81,13 @@ def render_hotspot_keyfile(cfg: Config) -> str:
     )
 
 
-def _write_secret(path: Path, text: str) -> None:
+def _write_secret(path: Path, text: str) -> bool:
+    """Write a keyfile (mode 0600). Returns False when it already had this content."""
+    try:
+        if path.read_text() == text:
+            return False
+    except OSError:
+        pass
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -89,13 +95,15 @@ def _write_secret(path: Path, text: str) -> None:
         f.write(text)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
+    return True
 
 
 def apply_network(cfg: Config, run=subprocess.run, nm_dir: Path = NM_RUNTIME_DIR) -> None:
     nm_dir = Path(nm_dir)
     wifi_file = nm_dir / f"{WIFI_ID}.nmconnection"
+    wifi_changed = False
     if cfg.wifi_ssid:
-        _write_secret(wifi_file, render_wifi_keyfile(cfg))
+        wifi_changed = _write_secret(wifi_file, render_wifi_keyfile(cfg))
     else:
         wifi_file.unlink(missing_ok=True)
     _write_secret(nm_dir / f"{HOTSPOT_ID}.nmconnection", render_hotspot_keyfile(cfg))
@@ -106,7 +114,15 @@ def apply_network(cfg: Config, run=subprocess.run, nm_dir: Path = NM_RUNTIME_DIR
     if run(["systemctl", "is-active", "--quiet", "NetworkManager.service"]).returncode != 0:
         return
     run(["nmcli", "connection", "reload"])
-    if cfg.wifi_ssid:
+    if wifi_changed:  # leave a working link alone when only the name or hotspot password changed
+        run(["nmcli", "--wait", "0", "connection", "up", WIFI_ID])
+
+
+def sync_connections(nmcli_device_text: str, wifi_configured: bool, run=subprocess.run) -> None:
+    """Make NetworkManager load keyfiles written while it was still starting up."""
+    run(["nmcli", "connection", "reload"])
+    idle = any(len(f) >= 3 and f[1] == "wifi" and f[2] == "disconnected" for f in _devices(nmcli_device_text))
+    if wifi_configured and idle:
         run(["nmcli", "--wait", "0", "connection", "up", WIFI_ID])
 
 

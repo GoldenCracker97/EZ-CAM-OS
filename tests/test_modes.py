@@ -47,3 +47,12 @@ def test_interlaced():
     assert parse_interlaced(read("v4l2_fmt_interlaced.txt")) is True
     assert parse_interlaced(read("v4l2_fmt_progressive.txt")) is False
     assert parse_interlaced("") is False
+
+
+def test_oversized_only_input_uses_smallest_larger_mode():
+    modes = [Mode("NV12", 3840, 2160, 29.97), Mode("YUYV", 3840, 2160, 29.97), Mode("NV12", 4096, 2160, 29.97)]
+    assert choose_mode(modes, None) == Mode("NV12", 3840, 2160, 29.97)
+
+
+def test_fitting_mode_still_wins_over_larger():
+    assert choose_mode(parse_formats(read("v4l2_camlink.txt")), None).width == 1920

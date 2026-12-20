@@ -44,10 +44,15 @@ def parse_interlaced(text: str) -> bool:
 
 
 def choose_mode(modes: list[Mode], framerate: int | None) -> Mode | None:
-    usable = [m for m in modes if m.pixfmt in KNOWN_FORMATS and m.width <= MAX_W and m.height <= MAX_H]
-    if not usable:
+    known = [m for m in modes if m.pixfmt in KNOWN_FORMATS]
+    if not known:
         return None
-    best_pixels = max(m.width * m.height for m in usable)
+    usable = [m for m in known if m.width <= MAX_W and m.height <= MAX_H]
+    if usable:
+        best_pixels = max(m.width * m.height for m in usable)
+    else:  # e.g. a 4K HDMI input: take the smallest larger mode; the stream is scaled down
+        usable = known
+        best_pixels = min(m.width * m.height for m in usable)
     at_size = [m for m in usable if m.width * m.height == best_pixels]
     fps_values = sorted({m.fps for m in at_size})
     limit = float(framerate) if framerate is not None else MAX_AUTO_FPS

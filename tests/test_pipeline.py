@@ -67,3 +67,32 @@ def test_audio_sync_filter():
     assert arg_after(cmd, "-af") == "aresample=async=1000"
     assert arg_after(cmd, "-ar") == "48000" and arg_after(cmd, "-c:a") == "aac"
     assert arg_after(cmd, "-map") == "0:v:0" and "1:a:0" in cmd
+
+
+UHD = Mode("NV12", 3840, 2160, 29.97)
+
+
+def test_4k_input_is_scaled_down_software():
+    cmd = build_ffmpeg_command("/dev/video0", UHD, False, AudioSource("silent", None), SW, 12)
+    assert arg_after(cmd, "-video_size") == "3840x2160"
+    assert arg_after(cmd, "-vf") == "scale=1920:1080,format=yuv420p"
+
+
+def test_4k_input_is_scaled_down_vaapi():
+    cmd = build_ffmpeg_command("/dev/video0", UHD, False, AudioSource("silent", None), VAAPI, 12)
+    assert arg_after(cmd, "-vf") == "format=nv12,hwupload,scale_vaapi=w=1920:h=1080"
+
+
+def test_4k_mjpeg_hw_decode_is_scaled_down():
+    cmd = build_ffmpeg_command("/dev/video0", Mode("MJPG", 3840, 2160, 30), False, AudioSource("silent", None), VAAPI_MJPEG, 12)
+    assert arg_after(cmd, "-vf") == "scale_vaapi=w=1920:h=1080:format=nv12"
+
+
+def test_wide_4k_keeps_aspect_ratio():
+    cmd = build_ffmpeg_command("/dev/video0", Mode("NV12", 4096, 2160, 30), False, AudioSource("silent", None), SW, 12)
+    assert arg_after(cmd, "-vf") == "scale=1920:1012,format=yuv420p"
+
+
+def test_1080p_is_not_scaled():
+    cmd = build_ffmpeg_command("/dev/video0", NV12, False, AudioSource("silent", None), SW, 12)
+    assert "scale" not in arg_after(cmd, "-vf")
