@@ -14,6 +14,8 @@ ExecStopPost=/usr/bin/python3 -m ezcam.events --stream-stopped
 Restart=always
 # FFmpeg exits with 255 when stopped by a signal; that is a normal stop, not a failure.
 SuccessExitStatus=255
+# FFmpeg stops within a second when asked; a stuck one (seen once, 40 s at a restart) is not waited for.
+TimeoutStopSec=8
 RestartSec=2
 RestartSteps=4
 RestartMaxDelaySec=10

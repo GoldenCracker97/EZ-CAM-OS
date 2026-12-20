@@ -47,11 +47,17 @@ class StallDetector:
         self.grace_start: float | None = None
         self.last_bytes: int | None = None
         self.last_change = 0.0
+        self.started = None
 
-    def update(self, now: float, camera_present: bool, bytes_received: int | None) -> bool:
+    def update(self, now: float, camera_present: bool, bytes_received: int | None, started=None) -> bool:
+        """started: changes at each stream start (the stream runner's state time); a new start
+        gets the full grace again, so a restart is never mistaken for a stall."""
         if not camera_present:
             self._reset()
             return False
+        if started != self.started:
+            self._reset()
+            self.started = started
         if self.grace_start is None:
             self.grace_start = now
             self.last_change = now
@@ -581,7 +587,7 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     for line in safe.run("devices", lambda: devices.update([c.name for c in list_cameras()],
                                                             [m.name for m in list_mics()]), default=[]):
         event(line)
-    if detector.update(time.monotonic(), camera is not None, received):
+    if detector.update(time.monotonic(), camera is not None, received, started=state.get("updated_at")):
         event(f"No video for over {detector.stall_s}s; restarting the stream", "warning")
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if listener is None:

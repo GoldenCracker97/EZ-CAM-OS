@@ -370,3 +370,14 @@ def test_noisy_services_cannot_flood_the_log():
     for unit in ("mediamtx.service", "ezcam-pipeline.service"):
         t = (UNITS / unit).read_text()
         assert "LogRateLimitIntervalSec=" in t and "LogRateLimitBurst=" in t, unit
+
+
+def test_the_startup_ramdisk_stays_small():
+    t = (SYS / "mkosi.conf").read_text()
+    assert "KernelModulesInitrdInclude=default" in t
+    for m in ("/mmc_block.ko", "/sdhci-pci.ko", "/uas.ko"):     # eMMC-only and USB-disk boxes still boot
+        assert m in t
+
+
+def test_a_stuck_stream_is_not_waited_for_at_a_restart():
+    assert "TimeoutStopSec=8" in (UNITS / "ezcam-pipeline.service").read_text()

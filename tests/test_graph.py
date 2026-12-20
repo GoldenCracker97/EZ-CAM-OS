@@ -36,3 +36,17 @@ def test_processor_graph_ends_in_yuv420p():
     g = build_video_graph(["yadif=mode=0"], False, 1280, 720, Extras(brb_path="/x/brb.png"))
     assert g.startswith("[0:v]yadif=mode=0[m0]") and "[2:v]scale=1280:720,format=yuv420p,loop" in g
     assert g.endswith(",format=yuv420p[vout]")
+
+
+# ---------- pictures start at the camera's clock (v0.2.0) ----------
+
+def test_pictures_start_at_the_cameras_wall_clock():
+    # From a real box: the camera's frames are stamped with the wall clock (-ts mono2abs), the
+    # logo from 0, so the overlay waited forever for the logo to catch up and no video came out.
+    from ezcam.graph import Extras, extra_inputs
+    ex = Extras(logo_path="/data/overlays/logo.png", logo_size=(300, 300),
+                brb_path="/usr/share/brb.png")
+    args = extra_inputs(ex, 60.0, {}, start=1797795000.25)
+    for path in ("/data/overlays/logo.png", "/usr/share/brb.png"):
+        i = args.index(path)
+        assert args[i - 5:i - 3] == ["-itsoffset", "1797795000.250"]

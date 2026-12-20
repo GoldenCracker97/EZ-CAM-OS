@@ -493,7 +493,7 @@ def test_one_pass_survives_failing_jobs_and_still_checks_for_stalls(monkeypatch,
     class Detector:
         stall_s = 20
 
-        def update(self, now, has_camera, received):
+        def update(self, now, has_camera, received, started=None):
             seen.append(received)
             return False
 
@@ -529,3 +529,17 @@ def test_codec_guard_leaves_h264_and_a_short_hiccup_alone():
     assert g.feed(40, fine, "hevc", 60.0) is False           # recovered: the clock starts again
     assert g.feed(55, slow, "hevc", 60.0) is False and g.feed(70, slow, "hevc", 60.0) is False
     assert g.feed(76, slow, "hevc", 60.0) is True
+
+
+# ---------- a new stream start gets its own grace (v0.2.0) ----------
+
+def test_a_restarted_stream_gets_the_full_grace_again():
+    # From a real box: every settings change restarted the stream, and 3 s later the detector
+    # (still counting from before the restart) restarted it again.
+    d = StallDetector()
+    assert d.update(0, True, 100, started=1.0) is False
+    assert d.update(30, True, 900, started=1.0) is False      # streaming
+    assert d.update(40, True, 900, started=2.0) is False      # restarted at 40: no bytes yet
+    assert d.update(48, True, 900, started=2.0) is False      # 8 s in: still within its grace
+    assert d.update(54, True, 900, started=2.0) is False      # 14 s in
+    assert d.update(56, True, 900, started=2.0) is True       # 16 s in, nothing: now a stall

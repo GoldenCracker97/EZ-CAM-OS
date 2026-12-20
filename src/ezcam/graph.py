@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
+import time
 from pathlib import Path
 
 from .modes import Mode
@@ -61,8 +62,14 @@ def corner_xy(corner: str, out_w: int, out_h: int, w: int, h: int) -> tuple[int,
     return x, y
 
 
-def extra_inputs(extras: Extras, fps: float, input_formats: dict) -> list[str]:
-    """FFmpeg input arguments for the extras, in the order the graph expects (after the mic)."""
+def extra_inputs(extras: Extras, fps: float, input_formats: dict, start: float | None = None) -> list[str]:
+    """FFmpeg input arguments for the extras, in the order the graph expects (after the mic).
+
+    start: the wall clock now. The cameras' frames carry wall-clock times (-ts mono2abs); a
+    picture would start at 0 and the overlay would wait for it to catch up (forever, in
+    practice), so each picture is shifted to start at the same clock.
+    """
+    t0 = f"{(time.time() if start is None else start):.3f}"
     args = []
     if extras.pip_dev and extras.pip_mode:
         m = extras.pip_mode
@@ -73,9 +80,9 @@ def extra_inputs(extras: Extras, fps: float, input_formats: dict) -> list[str]:
                  "-i", extras.pip_dev]
     rate = format(fps, "g")
     if extras.logo_path:
-        args += ["-framerate", rate, "-i", extras.logo_path]          # read once: see the loop filter
+        args += ["-itsoffset", t0, "-framerate", rate, "-i", extras.logo_path]   # read once: see the loop filter
     if extras.brb_path:
-        args += ["-framerate", rate, "-i", extras.brb_path]
+        args += ["-itsoffset", t0, "-framerate", rate, "-i", extras.brb_path]
     return args
 
 
