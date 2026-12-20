@@ -227,6 +227,17 @@ async function loadRecordings() {
     const d = r.disk, total = d.total || 1;
     $("storage_meter").querySelector(".meter-rec").style.width = (100 * d.recordings / total) + "%";
     $("storage_meter").querySelector(".meter-other").style.width = (100 * (d.used - d.recordings) / total) + "%";
+    const e = r.estimate;
+    const hours = (h) => h >= 48 ? `${Math.floor(h / 24)} days ${Math.round(h % 24)} h` : `${h} h`;
+    const avail = d.total
+      ? `Available for recordings: ${gb(e.available_bytes)}, about ${hours(e.hours)} at the current bitrate.`
+      : "No space for recordings: the data partition is not available.";
+    const keep = !d.total ? "" : e.fits
+      ? ` Keeping the last ${Math.round(e.keep_needs_bytes / e.bytes_per_hour)} h needs about ${gb(e.keep_needs_bytes)}.`
+      : ` Not enough for the ${Math.round(e.keep_needs_bytes / e.bytes_per_hour)} h you asked to keep: the oldest go sooner.`;
+    $("storage_available").replaceChildren(Object.assign(document.createElement("b"), {textContent: avail}), keep);
+    $("storage_available").classList.toggle("warn", d.total > 0 && !e.fits);
+    $("recording_estimate").textContent = avail + keep;
     $("storage_text").textContent = d.total
       ? `Recordings ${gb(d.recordings)}, other ${gb(d.used - d.recordings)}, free ${gb(d.free)} of ${gb(d.total)}`
       : "The data partition is not available, so nothing is recorded.";

@@ -238,7 +238,7 @@ The box keeps the stream on its own drive, so nothing is lost if the network or 
 
 A tenth of the drive is always left free, oldest files first.
 
-**System → Recordings** shows a meter of the drive's space (recordings, other, free) and lists the files with **Download** links; they play in VLC or any video player. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
+**System → Recordings** shows a meter of the drive's space (recordings, other, free), the **space available for recordings** with about how many hours it holds at your current bitrate, and whether the hours you keep fit (the same estimate is under **Settings → Backup recording**). It lists the files with **Download** links; they play in VLC or any video player. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
 
 ### Picture extras
 

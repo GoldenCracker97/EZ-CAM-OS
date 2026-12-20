@@ -19,6 +19,7 @@ from ..configsource import apply_text
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
+from ..recordings import estimate
 from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
@@ -404,7 +405,8 @@ def create_app(system) -> Flask:
 
     @app.get("/api/recordings")
     def api_recordings():
-        return jsonify({"files": system.recordings(), "disk": system.disk()})
+        disk = system.disk()
+        return jsonify({"files": system.recordings(), "disk": disk, "estimate": estimate(disk, config())})
 
     @app.get("/recordings/<name>")
     def recording_file(name: str):

@@ -1085,3 +1085,11 @@ def test_overlay_settings_on_the_page(client):
                  "brb_enabled"):
         assert f'name="{name}"' in page, name
     assert 'id="logo_upload"' in page and 'id="brb_upload"' in page and 'id="brb_toggle"' in page
+
+
+def test_recordings_api_estimates_the_recording_time(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", video_bitrate_mbps=12, recording_keep_hours=8)))
+    e = client.get("/api/recordings").json["estimate"]
+    assert e["available_bytes"] == 90_000_000_000 and e["hours"] == 16.4 and e["fits"] is True
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="storage_available"' in page and 'id="recording_estimate"' in page

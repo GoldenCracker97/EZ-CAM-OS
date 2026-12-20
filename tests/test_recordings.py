@@ -120,3 +120,30 @@ def test_disk_usage(tmp_path):
     make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 3000, 1000.0)
     d = disk_usage(tmp_path, disk=lambda p: (10_000, 6_000, 4_000))
     assert d == {"total": 10_000, "used": 6_000, "free": 4_000, "recordings": 3000}
+
+
+# ---------- space available and recording time (v0.1.9) ----------
+
+from ezcam.recordings import estimate  # noqa: E402
+
+GB = 1_000_000_000
+
+
+def test_estimate_space_and_hours_at_the_current_bitrate():
+    disk = {"total": 110 * GB, "used": 30 * GB, "free": 80 * GB, "recordings": 21 * GB}
+    e = estimate(disk, Config(video_bitrate_mbps=12, recording_keep_hours=8))
+    # Recordings may use what they have plus the free space, less the tenth kept free: 21 + 80 - 11 = 90 GB.
+    assert e["available_bytes"] == 90 * GB
+    assert e["bytes_per_hour"] == 5_472_000_000                       # (12 + 0.16) Mbps for an hour
+    assert e["hours"] == 16.4 and e["keep_needs_bytes"] == 43_776_000_000 and e["fits"] is True
+
+
+def test_estimate_respects_the_space_limit_and_warns_when_the_keep_time_wont_fit():
+    disk = {"total": 110 * GB, "used": 30 * GB, "free": 80 * GB, "recordings": 21 * GB}
+    e = estimate(disk, Config(video_bitrate_mbps=20, recording_keep_hours=24, recording_max_gb=40))
+    assert e["available_bytes"] == 40 * GB and e["hours"] == 4.4 and e["fits"] is False
+
+
+def test_estimate_without_the_data_partition():
+    e = estimate({"total": 0, "used": 0, "free": 0, "recordings": 0}, Config())
+    assert e["available_bytes"] == 0 and e["hours"] == 0 and e["fits"] is False

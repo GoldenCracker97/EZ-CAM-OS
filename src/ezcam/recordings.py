@@ -77,3 +77,23 @@ def disk_usage(folder: Path = RECORDINGS_DIR, disk=shutil.disk_usage) -> dict:
         except OSError:
             pass
     return {"total": int(total), "used": int(used), "free": int(free), "recordings": size}
+
+
+AUDIO_MBPS = 0.16      # the stream's AAC sound
+
+
+def estimate(disk: dict, cfg: Config) -> dict:
+    """Space recordings can use, and about how many hours that holds at the current bitrate.
+
+    They may use their own space plus the free space, less the tenth of the partition always
+    kept free, and no more than recording_max_gb when that is set.
+    """
+    total, free, rec = disk.get("total", 0), disk.get("free", 0), disk.get("recordings", 0)
+    available = max(0, int(rec + free - FREE_SHARE * total)) if total else 0
+    if cfg.recording_max_gb:
+        available = min(available, cfg.recording_max_gb * 1_000_000_000)
+    per_hour = int((cfg.video_bitrate_mbps + AUDIO_MBPS) * 1_000_000 / 8 * 3600)
+    keep = cfg.recording_keep_hours * per_hour
+    return {"available_bytes": available, "bytes_per_hour": per_hour,
+            "hours": round(available / per_hour, 1) if per_hour else 0.0,
+            "keep_needs_bytes": keep, "fits": bool(available) and keep <= available}

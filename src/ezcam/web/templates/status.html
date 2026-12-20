@@ -251,6 +251,7 @@
           <label>Each file covers (minutes, 1–60) <input name="recording_file_minutes" type="number" min="1" max="60" placeholder="unchanged"></label>
           <label>Space for recordings (GB, 0 = no limit) <input name="recording_max_gb" type="number" min="0" max="2000" placeholder="unchanged"></label>
           <p class="hint">A tenth of the drive is always kept free; the oldest recordings go first.</p>
+          <p id="recording_estimate" class="hint"></p>
         </fieldset>
         <fieldset>
           <legend>Box</legend>
@@ -311,6 +312,7 @@
         <span class="meter-rec"></span><span class="meter-other"></span>
       </div>
       <p id="storage_text" class="hint">Loading…</p>
+      <p id="storage_available"><b>–</b></p>
       <table id="recordings" class="report">
         <thead><tr><th>Started</th><th>Size</th><th></th></tr></thead>
         <tbody><tr><td colspan="3">Loading…</td></tr></tbody>
