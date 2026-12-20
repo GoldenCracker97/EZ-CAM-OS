@@ -17,7 +17,8 @@ from ..config import THEMES, Config, load_saved, parse, to_text
 from ..configsource import apply_text
 from ..events import event
 from ..hwreport import span_of, span_title
-from ..mediamtx import stream_address
+from ..report import ROWS as REPORT_ROWS, format_report
+from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, health_summary, summarize
 from ..update import BUSY_PHASES, NOT_READY
@@ -25,6 +26,7 @@ from ..update import BUSY_PHASES, NOT_READY
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
+                 "video_codec", "srt_latency_ms", "protocol",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
                  "stream_encryption", "theme"}
@@ -106,7 +108,7 @@ def create_app(system) -> Flask:
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
-                               version=system.version())
+                               version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
 
     @app.get("/api/status")
     def api_status():
@@ -123,6 +125,8 @@ def create_app(system) -> Flask:
         out["version"] = system.version()
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
+                           "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
+                           "protocol": cfg.protocol,
                            "framerate": "auto" if cfg.framerate is None else str(cfg.framerate),
                            "camera": cfg.camera, "mic": cfg.mic, "theme": cfg.theme,
                            "stream_encryption": cfg.stream_encryption,
@@ -242,6 +246,12 @@ def create_app(system) -> Flask:
         system.start_update_install()
         return jsonify({"ok": True})
 
+    @app.get("/api/report")
+    def api_report():
+        report = system.report()
+        rows = [[label, show(report["day"]), show(report["week"])] for label, show in REPORT_ROWS]
+        return jsonify(dict(report, rows=rows))
+
     @app.get("/api/logs")
     def api_logs():
         if request.args.get("view") == "timeline":
@@ -263,6 +273,7 @@ def create_app(system) -> Flask:
             f"Saved at: {time.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
             "\n== Status ==\n" + json.dumps(status, indent=2, sort_keys=True) + "\n"
             "\n== Update ==\n" + json.dumps(update_state(), indent=2, sort_keys=True) + "\n"
+            "\n== Stability ==\n" + format_report(system.report()) +
             "\n== Connected devices ==\n" + system.devices_report() +
             "\n== Timeline ==\n" + system.timeline(1000) +
             f"\n== Logs: {span_title(span)} ==\n"

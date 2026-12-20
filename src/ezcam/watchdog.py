@@ -14,6 +14,7 @@ import re
 import subprocess
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 from .devices import list_cameras, list_mics
@@ -21,7 +22,7 @@ from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .config import load_saved
-from .paths import FPS_LIMIT, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG
+from .paths import FPS_LIMIT, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import STREAMLABS_READER_TYPES, fetch_path_info
 
@@ -191,6 +192,52 @@ def _n_restarts() -> int | None:
         return None
 
 
+def timeline_level(line: str) -> str | None:
+    """How a stream health line goes on the timeline; None keeps it in the details only.
+
+    Stutter starting and ending are news. The reminders while it lasts (every minute) and the
+    regular summaries (every 5 minutes) are detail: the Health line has the same numbers.
+    """
+    if line.startswith(("Stutter continues", "Stream health")):
+        return None
+    return "warning" if line.startswith("Stutter:") else "info"
+
+
+class SrtWatch:
+    """The SRT viewers' link quality since the last look: packets resent, lost and too late."""
+
+    def __init__(self):
+        self.before: dict[str, dict] | None = None      # None: the first look only takes a baseline
+
+    def update(self, conns: list[dict]) -> dict | None:
+        readers = [c for c in conns if c.get("state") == "read"]
+        totals = {"viewers": len(readers), "resent": 0, "lost": 0, "dropped": 0, "rtt_ms": 0}
+        now = {}
+        for c in readers:
+            old = c if self.before is None else self.before.get(c["id"], {})
+            for key, field in (("resent", "packetsRetrans"), ("lost", "packetsSendLoss"), ("dropped", "packetsSendDrop")):
+                totals[key] += max(0, int(c.get(field) or 0) - int(old.get(field) or 0))
+            totals["rtt_ms"] = max(totals["rtt_ms"], round(float(c.get("msRTT") or 0)))
+            now[c["id"]] = c
+        self.before = now
+        return totals if readers else None
+
+
+def srt_drop_line(srt: dict | None, latency_ms: int) -> str | None:
+    if not srt or not srt["dropped"]:
+        return None
+    return (f"An SRT viewer lost {srt['dropped']} packets that could not be resent in time ({latency_ms} ms allowed, "
+            f"{srt['rtt_ms']} ms round trip). Raise the SRT delay under Settings, Video, or improve the WiFi")
+
+
+def fetch_srt_conns(api: str = MEDIAMTX_API, timeout: float = 2) -> list[dict]:
+    try:
+        with urllib.request.urlopen(f"{api}/v3/srtconns/list", timeout=timeout) as r:
+            return json.load(r).get("items") or []
+    except (OSError, ValueError):
+        return []
+
+
 class ViewerDropWatch:
     """Sums the stream server's "reader is too slow" drops: a viewer whose network fell behind.
 
@@ -280,7 +327,12 @@ def health_line(snapshot: dict) -> str:
         box.append(f"memory {snapshot['mem_used_mb']} of {snapshot['mem_total_mb']} MB")
     if snapshot.get("wifi_dbm") is not None:
         box.append(f"WiFi {snapshot['wifi_dbm']} dBm")
-    return f"Health: {stream}; " + ", ".join(box) if box else f"Health: {stream}"
+    line = f"Health: {stream}; " + ", ".join(box) if box else f"Health: {stream}"
+    srt = snapshot.get("srt")
+    if srt:
+        line += (f"; SRT: {srt['viewers']} viewer{'s' if srt['viewers'] != 1 else ''}, {srt['resent']} packets resent, "
+                 f"{srt['dropped']} too late, {srt['rtt_ms']} ms round trip")
+    return line
 
 
 def write_snapshot(snapshot: dict, path=HEALTH_STATE) -> None:
@@ -306,6 +358,8 @@ def main() -> int:
     devices = DeviceWatch()
     guard = FpsGuard()
     drops = ViewerDropWatch()
+    srt_watch = SrtWatch()
+    srt_last = None
     threading.Thread(target=drops.follow, daemon=True).start()
     restarts = RestartWatch()
     restarts_checked = 0.0
@@ -329,10 +383,11 @@ def main() -> int:
         else:
             got = listener.wait(INTERVAL_S)          # this is also the pause between checks
             for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
-                if line.startswith("Stutter continues"):
-                    log.info(line)                   # once a minute while it lasts: detail, not timeline
+                level = timeline_level(line)
+                if level is None:
+                    log.info(line)
                 else:
-                    event(line, "warning" if line.startswith("Stutter:") else "info")
+                    event(line, level)
         snapshot = reporter.snapshot(time.time())
         now = time.monotonic()
         if now - restarts_checked >= RESTART_CHECK_S:
@@ -345,6 +400,7 @@ def main() -> int:
         dropped = drops.flush(now)
         if dropped:
             event(dropped, "warning")
+        snapshot["srt"] = srt_last                   # updated once a minute below
         write_snapshot(snapshot)
         auto = load_saved(SAVED_CONFIG).config.framerate is None and not FPS_LIMIT.exists()
         step = guard.feed(now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
@@ -356,7 +412,12 @@ def main() -> int:
             subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
         if time.monotonic() - health_logged >= HEALTH_LOG_S:
             health_logged = time.monotonic()
+            srt_last = srt_watch.update(fetch_srt_conns())          # once a minute, like the Health line
+            snapshot["srt"] = srt_last
             log.info(health_line(snapshot))
+            late = srt_drop_line(srt_last, load_saved(SAVED_CONFIG).config.srt_latency_ms)
+            if late:
+                event(late, "warning")
 
 
 if __name__ == "__main__":

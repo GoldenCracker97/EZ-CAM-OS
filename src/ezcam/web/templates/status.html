@@ -39,12 +39,23 @@
 
     <section class="card">
       <h2>Stream address</h2>
+      <div id="rtsp_block"{% if not stream_url %} hidden{% endif %}>
       <div class="copyrow">
-        <code id="stream_url">{{ stream_url }}</code>
+        <code id="stream_url">{{ stream_url or "" }}</code>
         <button id="copy" type="button">Copy</button>
       </div>
       <p class="hint">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.
         {% if stream_protected %}Replace <b>PASSWORD</b> with your stream password.{% endif %}</p>
+      </div>
+      <h2 class="sub">SRT address</h2>
+      <div class="copyrow" id="srt_row"{% if not srt_url %} hidden{% endif %}>
+        <code id="srt_url">{{ srt_url or "" }}</code>
+        <button id="copy_srt" type="button">Copy</button>
+      </div>
+      <p class="hint" id="srt_hint"{% if not srt_url %} hidden{% endif %}>SRT copes better with WiFi dips. In OBS: a
+        <b>Media Source</b> with this address and <b>Input Format</b> set to <code>mpegts</code>.
+        {% if stream_protected %}Replace each <b>PASSWORD</b> with your stream password.{% endif %}</p>
+      <p class="hint" id="srt_note"{% if not srt_note %} hidden{% endif %}>{{ srt_note or "" }}</p>
     </section>
     </div>
 
@@ -73,6 +84,7 @@
         <dt>CPU</dt><dd id="health_cpu">–</dd>
         <dt>Temperature</dt><dd id="health_temp">–</dd>
         <dt>Memory</dt><dd id="health_mem">–</dd>
+        <dt id="health_srt_label" hidden>SRT link</dt><dd id="health_srt" hidden>–</dd>
       </dl>
       <p class="hint">Camera frames is what the camera really delivers, measured every few seconds.
         When it falls short, the picture stutters.</p>
@@ -113,6 +125,14 @@
         </fieldset>
         <fieldset>
           <legend>Video</legend>
+          <label>Video codec
+            <select name="video_codec">
+              <option value="h264">H.264 (works everywhere)</option>
+              <option value="hevc">HEVC / H.265 (better picture, same bitrate)</option>
+            </select>
+          </label>
+          <p class="hint">With HEVC, Streamlabs or OBS must be able to play it,
+            and the preview on this page may not show HEVC in every browser.</p>
           <label>Video bitrate (Mbps, 1–50) <input name="video_bitrate_mbps" type="number" min="1" max="50" placeholder="unchanged"></label>
           <label>Frame rate
             <select name="framerate">
@@ -120,6 +140,14 @@
               <option>24</option><option>25</option><option>30</option><option>50</option><option>60</option>
             </select>
           </label>
+          <label>Protocol
+            <select name="protocol">
+              <option value="both">RTSP and SRT</option>
+              <option value="rtsp">RTSP only</option>
+              <option value="srt">SRT only (copes better with WiFi)</option>
+            </select>
+          </label>
+          <label>SRT delay (ms, 120–2000) <input name="srt_latency_ms" type="number" min="120" max="2000" step="10" placeholder="unchanged"></label>
           <label>Sound delay (ms, 0–2000) <input name="audio_delay_ms" type="number" min="0" max="2000" step="10" placeholder="unchanged"></label>
           <p class="hint">If the sound comes before the picture in Streamlabs or OBS, hold it back by this much.
             Start around 100 and adjust.</p>
@@ -176,6 +204,15 @@
       <p id="reboot_result" class="hint">Stops the stream for about a minute.</p>
     </section>
     </div>
+
+    <section class="card">
+      <h2>Stability</h2>
+      <table id="report" class="report">
+        <thead><tr><th></th><th>Last 24 hours</th><th>Last 7 days</th></tr></thead>
+        <tbody><tr><td colspan="3">Loading…</td></tr></tbody>
+      </table>
+      <p class="hint">From the kept logs: how the stream did while the box ran. Details are on the timeline below.</p>
+    </section>
 
     <section class="card">
       <h2>Logs</h2>

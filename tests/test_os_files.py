@@ -115,14 +115,15 @@ def test_boot_partition_writers_are_masked():
 
 def test_ci_checks_out_the_event_ref():
     t = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert t.count('git fetch --quiet origin "$GITHUB_REF"') == 2 and t.count("checkout --quiet FETCH_HEAD") == 2
+    assert t.count('git fetch --quiet origin "$REF"') == 2 and t.count("checkout --quiet FETCH_HEAD") == 2
+    assert t.count("REF: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}") == 2
     assert "github.sha" not in t
 
 
 def test_release_attaches_sample_settings_file():
     t = (ROOT / ".github/workflows/ci.yml").read_text()
     assert 'cp src/ezcam/ezcam.conf.example "$RUNNER_TEMP/ezcam.conf"' in t
-    assert 'gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf"' in t
+    assert 'gh release upload "$TAG" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf"' in t
 
 
 def test_stopping_the_stream_on_purpose_is_not_a_failure():
@@ -284,3 +285,68 @@ def test_long_run_streaming_test_in_the_vm():
     assert "test_camera = true" in (ROOT / "tests/vm/ezcam-test.conf").read_text()
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     assert re.search(r"apt-get install -y .*\bffmpeg\b", ci)
+
+
+# ---------- v0.1.8: monthly security refresh, SRT in the VM test ----------
+
+def test_monthly_refresh_rebuilds_and_publishes_a_patch_release():
+    t = (ROOT / ".github/workflows/refresh.yml").read_text()
+    assert "schedule:" in t and re.search(r"cron: \"\d+ \d+ \d+ \* \*\"", t) and "workflow_dispatch:" in t
+    assert "contents: write" in t and "uses: ./.github/workflows/ci.yml" in t
+    assert "gh release delete" in t                       # a failed build leaves no empty release behind
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "workflow_call:" in ci and "inputs.tag" in ci
+
+
+def test_next_version():
+    import subprocess
+    script = ROOT / "scripts/next_version.py"
+    for latest, nxt in (("v0.1.7", "v0.1.8"), ("v1.2.9", "v1.2.10"), ("v0.1.7-3-gabc", "v0.1.8")):
+        assert subprocess.run(["python3", str(script), latest], capture_output=True, text=True).stdout.strip() == nxt
+    assert subprocess.run(["python3", str(script), "nonsense"], capture_output=True).returncode != 0
+
+
+def test_vm_test_also_watches_over_srt():
+    smoke = (ROOT / "tests/vm/smoke.sh").read_text()
+    assert "hostfwd=udp:127.0.0.1:18890-:8890" in smoke
+    assert "srt://127.0.0.1:18890?streamid=read:camera:ezcam:Smoke-Test_1.pw&passphrase=Smoke-Test_1.pw" in smoke
+
+
+# ---------- found on real hardware with v0.1.7 ----------
+
+def test_kept_logs_are_let_go_before_their_folder_is_unmounted():
+    # Seen at shutdown: "umount: /var/log/journal: target is busy" because systemd unmounted the
+    # bind mount before ezcam-logstore had made the journal let go of it. Ordering after the mount
+    # makes ezcam-logstore stop (and unmount it cleanly) first.
+    t = (UNITS / "ezcam-logstore.service").read_text()
+    after = re.search(r"^After=(.*)$", t, re.M).group(1).split()
+    assert "var-log-journal.mount" in after
+    smoke = (ROOT / "tests/vm/smoke.sh").read_text()
+    assert "Failed unmounting var-log-journal.mount" in smoke
+
+
+def test_unused_tpm_policy_service_is_masked():
+    # "TPM device not usable as it does not support the required functionality": a failed unit at
+    # every start on the NUC. The box does not use TPM policies.
+    assert "systemctl mask systemd-pcrlock-make-policy.service" in (SYS / "mkosi.postinst.chroot").read_text()
+
+
+def test_update_service_restarting_the_box_is_not_a_failure():
+    t = (UNITS / "ezcam-update.service").read_text()
+    assert re.search(r"^SuccessExitStatus=.*\bSIGTERM\b", t, re.M)
+
+
+def test_monthly_refresh_can_be_tried_safely_and_skips_when_a_release_is_recent():
+    t = (ROOT / ".github/workflows/refresh.yml").read_text()
+    assert "dry_run:" in t and "type: boolean" in t                  # build and test only, publish nothing
+    assert "RECENT_DAYS: 14" in t                                    # a release this fresh already has the fixes
+    assert "scripts/release_notes.py" in t                           # the notes list what was merged
+
+
+def test_release_notes_list_pull_request_titles():
+    import subprocess
+    log = ("Merge pull request #9 from GoldenCracker97/claude/x\x1fv0.1.8: SRT, stability report\n\x1e\n"
+           "Fix a typo in the README\x1f\x1e\n")
+    out = subprocess.run(["python3", str(ROOT / "scripts/release_notes.py")], input=log, capture_output=True,
+                         text=True).stdout
+    assert out == "- v0.1.8: SRT, stability report\n- Fix a typo in the README\n"

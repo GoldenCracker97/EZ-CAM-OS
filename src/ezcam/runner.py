@@ -59,6 +59,8 @@ def plan_pipeline(
         # Hardware encoding is required; without it the processor encodes, capped at 30 fps.
         "emergency": enc.kind != "vaapi",
         "decode_cap": None,
+        "codec": "hevc" if cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc else "h264",
+        "codec_fallback": cfg.video_codec == "hevc" and enc.kind == "vaapi" and not enc.hevc,
         "decoder": None,
         "status": "no_camera",
         "updated_at": time.time(),
@@ -90,7 +92,7 @@ def plan_pipeline(
     if mode.pixfmt == "MJPG":
         state["decoder"] = "hardware" if enc.kind == "vaapi" and enc.mjpeg_hw_decode else "processor"
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
-                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms)
+                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"])
     return PipelinePlan(cmd, state)
 
 
@@ -117,7 +119,11 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
         sleep(1)
     choice = probe()
     write_json_atomic(ENCODER_CACHE, to_dict(choice))
-    log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)
+    if choice.kind == "vaapi":
+        log.info("Encoder: vaapi (driver %s), JPEG decoding: %s, HEVC: %s", choice.driver,
+                 "yes" if choice.mjpeg_hw_decode else "no", "yes" if choice.hevc else "no")
+    else:
+        log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)
     if choice.kind != "vaapi":
         event("No hardware video encoder found: EZ-RTSP-OS needs an Intel or AMD graphics chip. Streaming in "
               "emergency mode on the processor, at 30 fps at most", "warning")

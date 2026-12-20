@@ -9,6 +9,8 @@ wifi_password =
 wifi_country = US
 hostname = ezcam
 video_bitrate_mbps = 12
+# h264, or hevc (H.265): a better picture at the same bitrate; Streamlabs or OBS must be able to play it
+video_codec = h264
 # auto = Cam Link if present, else first webcam;
 # or a camera name as shown on the status page
 camera = auto
@@ -26,6 +28,10 @@ web_password =
 # 8+ letters, numbers or . _ -  (the viewer user name is ezcam)
 stream_password =
 # true = encrypt the stream on your network (the address changes to rtsps://...:8322)
+# what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)
+protocol = both
+# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets
+srt_latency_ms = 300
 stream_encryption = false
 # look of the status page: default, christmas, purple-green or orange-black
 theme = default

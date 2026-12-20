@@ -40,7 +40,12 @@ async function refresh() {
     const live = $("live");
     live.textContent = s.camera_label;
     live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
-    $("stream_url").textContent = s.stream_url;
+    $("stream_url").textContent = s.stream_url || "";
+    $("rtsp_block").hidden = !s.stream_url;
+    $("srt_url").textContent = s.srt_url || "";
+    $("srt_row").hidden = $("srt_hint").hidden = !s.srt_url;
+    $("srt_note").textContent = s.srt_note || "";
+    $("srt_note").hidden = !s.srt_note;
     $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
     $("resolution").textContent = s.resolution || "–";
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
@@ -66,6 +71,13 @@ async function refresh() {
     $("health_temp").textContent = h.temp_c == null ? "–" : `${h.temp_c} °C`;
     $("health_mem").textContent = h.mem_used_mb == null ? "–"
       : `${(h.mem_used_mb / 1024).toFixed(1)} of ${(h.mem_total_mb / 1024).toFixed(1)} GB`;
+    const srt = h.srt;
+    $("health_srt").hidden = $("health_srt_label").hidden = !srt;
+    if (srt) {
+      $("health_srt").textContent = `${srt.viewers} viewer${srt.viewers === 1 ? "" : "s"}: ${srt.resent} packets resent `
+        + `in the last minute, ${srt.dropped} too late, ${srt.rtt_ms} ms round trip`;
+      $("health_srt").classList.toggle("warn", srt.dropped > 0);
+    }
     const notes = s.security_notes || [];
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
@@ -77,6 +89,9 @@ async function refresh() {
       form.wifi_ssid.value = s.settings.wifi_ssid;
       form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
       form.audio_delay_ms.value = s.settings.audio_delay_ms;
+      form.video_codec.value = s.settings.video_codec;
+      form.srt_latency_ms.value = s.settings.srt_latency_ms;
+      form.protocol.value = s.settings.protocol;
       form.wifi_country.value = s.settings.wifi_country;
       if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
@@ -140,15 +155,34 @@ async function post(values) {
   return data;
 }
 
-$("copy").addEventListener("click", async () => {
-  const text = $("stream_url").textContent;
-  try { await navigator.clipboard.writeText(text); } catch (e) {
-    const r = document.createRange(); r.selectNode($("stream_url"));
-    getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+function copyButton(button, source) {
+  $(button).addEventListener("click", async () => {
+    const text = $(source).textContent;
+    try { await navigator.clipboard.writeText(text); } catch (e) {
+      const r = document.createRange(); r.selectNode($(source));
+      getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+    }
+    $(button).textContent = "Copied";
+    setTimeout(() => ($(button).textContent = "Copy"), 1500);
+  });
+}
+copyButton("copy", "stream_url");
+copyButton("copy_srt", "srt_url");
+
+async function loadReport() {
+  try {
+    const r = await (await fetch("/api/report")).json();
+    $("report").tBodies[0].replaceChildren(...r.rows.map((cells) => {
+      const tr = document.createElement("tr");
+      cells.forEach((text, i) => tr.appendChild(Object.assign(document.createElement(i ? "td" : "th"), {textContent: text})));
+      return tr;
+    }));
+  } catch (e) {
+    $("report").tBodies[0].replaceChildren(Object.assign(document.createElement("tr"), {textContent: "Could not be loaded."}));
   }
-  $("copy").textContent = "Copied";
-  setTimeout(() => ($("copy").textContent = "Copy"), 1500);
-});
+}
+loadReport();
+setInterval(loadReport, 60000);
 
 $("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
 $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
@@ -161,7 +195,8 @@ $("settings").addEventListener("submit", (e) => {
     return;
   }
   // Only what was changed on this page is sent, so nothing else is touched.
-  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "framerate",
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
+                      "srt_latency_ms", "protocol", "framerate",
                       "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }

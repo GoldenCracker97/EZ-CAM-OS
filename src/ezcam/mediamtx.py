@@ -20,7 +20,39 @@ from .paths import MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
 log = logging.getLogger("ezcam.mediamtx")
 
 STREAM_USER = "ezcam"
-PLAIN_PORT, TLS_PORT = 8554, 8322
+PLAIN_PORT, TLS_PORT, SRT_PORT = 8554, 8322, 8890
+
+
+def _srt_possible(cfg: Config) -> bool:
+    """With encryption on, SRT is encrypted too, and its passphrase is the stream password,
+    which SRT needs to be 10 to 79 characters long."""
+    return not cfg.stream_encryption or 10 <= len(cfg.stream_password) <= 79
+
+
+def stream_protocols(cfg: Config) -> set[str]:
+    """What viewers can use: the `protocol` setting, except that SRT only falls back to RTSP when
+    SRT can't be encrypted (the stream must stay reachable)."""
+    wanted = {"both": {"rtsp", "srt"}, "rtsp": {"rtsp"}, "srt": {"srt"}}.get(cfg.protocol, {"rtsp", "srt"})
+    if not _srt_possible(cfg):
+        return {"rtsp"}
+    return wanted
+
+
+def srt_off_reason(cfg: Config) -> str | None:
+    """Why SRT is off when it was wanted, or None (also when RTSP only was chosen: nothing to explain)."""
+    if cfg.protocol != "rtsp" and not _srt_possible(cfg):
+        return ("SRT is off: with encryption on, SRT needs a stream password of 10 or more characters "
+                "(it is also the SRT passphrase)." + (" RTSP stays on until then." if cfg.protocol == "srt" else ""))
+    return None
+
+
+def srt_address(cfg: Config) -> str | None:
+    """The SRT address to show the user (PASSWORD stands for the stream password), or None when off."""
+    if "srt" not in stream_protocols(cfg):
+        return None
+    stream_id = "read:camera" + (f":{STREAM_USER}:PASSWORD" if cfg.stream_password else "")
+    passphrase = "&passphrase=PASSWORD" if cfg.stream_encryption else ""
+    return f"srt://{cfg.hostname}.local:{SRT_PORT}?streamid={stream_id}{passphrase}"
 
 
 def publish_url(cfg: Config) -> str:
@@ -30,8 +62,11 @@ def publish_url(cfg: Config) -> str:
     return f"rtsp://127.0.0.1:{PLAIN_PORT}/camera"
 
 
-def stream_address(cfg: Config) -> str:
-    """The address to show the user. Uses the word PASSWORD, never the real one."""
+def stream_address(cfg: Config) -> str | None:
+    """The RTSP address to show the user, or None when only SRT is offered. Uses the word
+    PASSWORD, never the real one."""
+    if "rtsp" not in stream_protocols(cfg):
+        return None
     scheme, port = ("rtsps", TLS_PORT) if cfg.stream_encryption else ("rtsp", PLAIN_PORT)
     login = f"{STREAM_USER}:PASSWORD@" if cfg.stream_password else ""
     return f"{scheme}://{login}{cfg.hostname}.local:{port}/camera"
@@ -42,6 +77,8 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
         viewers = f"  - user: {STREAM_USER}\n    pass: {json.dumps(cfg.stream_password)}\n"
     else:
         viewers = "  - user: any\n    pass:\n"
+    protocols = stream_protocols(cfg)
+    rtsp_host = "" if "rtsp" in protocols else "127.0.0.1"
     encrypted = cfg.stream_encryption
     return (
         "# Written by EZ-RTSP-OS at each start of the stream server. Do not edit.\n"
@@ -69,16 +106,22 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
         "apiAddress: 127.0.0.1:9997\n"
         "\n"
         "rtsp: true\n"
-        "rtspTransports: [tcp, udp]\n"
+        # UDP ports only serve outside RTSP viewers; the box's own FFmpeg publishes over TCP.
+        f"rtspTransports: {'[tcp, udp]' if 'rtsp' in protocols else '[tcp]'}\n"
         f'rtspEncryption: "{"strict" if encrypted else "no"}"\n'
-        f"rtspAddress: :{PLAIN_PORT}\n"
-        f"rtspsAddress: :{TLS_PORT}\n"
+        # SRT only: RTSP stays for the box's own FFmpeg, which publishes over it, on the box only.
+        f"rtspAddress: {rtsp_host}:{PLAIN_PORT}\n"
+        f"rtspsAddress: {rtsp_host}:{TLS_PORT}\n"
         f"rtspServerKey: {key_path}\n"
         f"rtspServerCert: {cert_path}\n"
         "\n"
         "rtmp: false\n"
         "hls: false\n"
-        "srt: false\n"
+        "\n"
+        f"srt: {'true' if 'srt' in protocols else 'false'}\n"
+        f"srtAddress: :{SRT_PORT}\n"
+        f"srtMinLatency: {cfg.srt_latency_ms}ms\n"
+        "\n"
         "moq: false\n"
         "\n"
         "webrtc: true\n"
@@ -90,6 +133,8 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
         "paths:\n"
         "  camera:\n"
         "    source: publisher\n"
+        + (f"    srtReadPassphrase: {json.dumps(cfg.stream_password)}\n"
+           if cfg.stream_encryption and "srt" in protocols else "")
     )
 
 

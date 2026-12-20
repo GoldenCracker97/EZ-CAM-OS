@@ -13,7 +13,8 @@ KEY, CERT = "/data/tls/server.key", "/data/tls/server.crt"
 def test_default_config_is_open_plain_rtsp():
     y = render_config(Config(), KEY, CERT)
     assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: false" in y
-    assert "rtmp: false" in y and "hls: false" in y and "srt: false" in y and "moq: false" in y
+    assert "rtmp: false" in y and "hls: false" in y and "moq: false" in y
+    assert "\nsrt: true\n" in y                        # SRT for viewers (v0.1.8)
     assert "apiAddress: 127.0.0.1:9997" in y and "webrtcAddress: :8889" in y
     assert "paths:\n  camera:\n    source: publisher" in y
     # anyone may read, but only the box itself may publish or use the API
@@ -120,3 +121,76 @@ def test_viewers_on_weak_wifi_get_a_bigger_queue():
     from ezcam.mediamtx import render_config
 
     assert "\nwriteQueueSize: 8192\n" in render_config(Config(), "k", "c")
+
+
+# ---------- SRT for viewers (v0.1.8) ----------
+
+from ezcam.mediamtx import srt_address, srt_off_reason  # noqa: E402
+
+
+def test_srt_is_on_for_viewers_by_default():
+    t = mediamtx.render_config(Config(), "k", "c")
+    assert "\nsrt: true\nsrtAddress: :8890\nsrtMinLatency: 300ms\n" in t
+    assert srt_address(Config(hostname="cam")) == "srt://cam.local:8890?streamid=read:camera"
+
+
+def test_srt_with_a_password_asks_for_it_in_the_stream_id():
+    assert srt_address(Config(stream_password="Stream-Pass_1")) == \
+        "srt://ezcam.local:8890?streamid=read:camera:ezcam:PASSWORD"
+
+
+def test_srt_with_encryption_uses_the_stream_password_as_passphrase():
+    cfg = Config(stream_password="Smoke-Test_1.pw", stream_encryption=True)
+    t = mediamtx.render_config(cfg, "k", "c")
+    assert '    srtReadPassphrase: "Smoke-Test_1.pw"\n' in t
+    assert srt_address(cfg) == "srt://ezcam.local:8890?streamid=read:camera:ezcam:PASSWORD&passphrase=PASSWORD"
+    assert srt_off_reason(cfg) is None
+
+
+def test_srt_is_off_when_it_could_not_be_encrypted():
+    # Encryption on: SRT needs a passphrase of 10-79 characters, the stream password.
+    for cfg in (Config(stream_encryption=True), Config(stream_password="Short-1a", stream_encryption=True)):
+        assert "\nsrt: false\n" in mediamtx.render_config(cfg, "k", "c")
+        assert srt_address(cfg) is None
+        assert "10 or more characters" in srt_off_reason(cfg)
+
+
+def test_srt_delay_comes_from_the_setting():
+    assert "\nsrtMinLatency: 800ms\n" in mediamtx.render_config(Config(srt_latency_ms=800), "k", "c")
+
+
+# ---------- protocol choice (v0.1.8) ----------
+
+from ezcam.mediamtx import stream_protocols  # noqa: E402
+
+
+def test_both_protocols_by_default():
+    cfg = Config()
+    assert stream_protocols(cfg) == {"rtsp", "srt"}
+    t = mediamtx.render_config(cfg, "k", "c")
+    assert "\nrtspAddress: :8554\n" in t and "\nsrt: true\n" in t
+
+
+def test_rtsp_only_turns_srt_off():
+    cfg = Config(protocol="rtsp")
+    assert stream_protocols(cfg) == {"rtsp"}
+    assert "\nsrt: false\n" in mediamtx.render_config(cfg, "k", "c")
+    assert srt_address(cfg) is None and srt_off_reason(cfg) is None        # chosen: nothing to explain
+    assert stream_address(cfg).startswith("rtsp://")
+
+
+def test_srt_only_keeps_rtsp_for_the_box_itself():
+    # The box's own FFmpeg publishes over RTSP, so the RTSP server stays, listening only on the box.
+    cfg = Config(protocol="srt")
+    assert stream_protocols(cfg) == {"srt"}
+    t = mediamtx.render_config(cfg, "k", "c")
+    assert "\nrtspAddress: 127.0.0.1:8554\n" in t and "\nrtspsAddress: 127.0.0.1:8322\n" in t and "\nsrt: true\n" in t
+    assert "\nrtspTransports: [tcp]\n" in t                       # no UDP ports open either
+    assert stream_address(cfg) is None and srt_address(cfg).startswith("srt://")
+
+
+def test_srt_only_that_cannot_be_encrypted_keeps_rtsp_open():
+    cfg = Config(protocol="srt", stream_encryption=True, stream_password="Short-1a")
+    assert stream_protocols(cfg) == {"rtsp"}
+    assert "\nrtspsAddress: :8322\n" in mediamtx.render_config(cfg, "k", "c")
+    assert "RTSP stays on" in srt_off_reason(cfg)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..events import IDENTIFIER
 from ..hwreport import devices_report, format_timeline, journal_args
+from ..report import build_report
 from ..apply import run_actions
 from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
@@ -25,6 +26,8 @@ def _out(args: list[str], timeout: float = 10) -> str:
 
 
 class System:
+    _report: tuple[float, dict] | None = None
+
     def saved_config_path(self) -> Path:
         return SAVED_CONFIG
 
@@ -90,6 +93,17 @@ class System:
         finally:
             proc.kill()
             proc.wait()
+
+    def report(self) -> dict:
+        """The stability report over the kept logs (last day and week), worked out once a minute at most."""
+        now = time.time()
+        if self._report and now - self._report[0] < 60:
+            return self._report[1]
+        fields = ["--no-pager", "-o", "json", "--output-fields=MESSAGE"]     # just the text and the time
+        timeline = _out(["journalctl", "--merge", "-t", IDENTIFIER, "--since", "-7d", *fields], timeout=30)
+        health = _out(["journalctl", "--merge", "-u", "ezcam-watchdog", "--since", "-7d", *fields], timeout=60)
+        self._report = (now, build_report(timeline, health, now))
+        return self._report[1]
 
     def devices_report(self) -> str:
         return devices_report(cameras=[(c.name, c.dev) for c in list_cameras()])

@@ -19,7 +19,10 @@ class Config:
     wifi_country: str = "US"
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
-    audio_delay_ms: int = 0  # holds the sound back to line it up with the picture
+    audio_delay_ms: int = 0
+    protocol: str = "both"  # what viewers can use: both, rtsp or srt
+    srt_latency_ms: int = 300  # time SRT has to resend lost packets; more rides out longer WiFi dips
+    video_codec: str = "h264"  # h264, or hevc (H.265): a better picture at the same bitrate  # holds the sound back to line it up with the picture
     camera: str = "auto"
     mic: str = "auto"  # auto, none, or a microphone name
     framerate: int | None = None  # None means auto
@@ -155,6 +158,29 @@ def parse(text: str) -> ParseResult:
         else:
             bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
 
+    if "protocol" in raw:
+        v = raw["protocol"].strip().lower()
+        v = {"both": "both", "rtsp and srt": "both", "srt and rtsp": "both", "rtsp": "rtsp", "srt": "srt"}.get(v)
+        if v:
+            values["protocol"] = v
+        else:
+            bad("protocol", "must be both, rtsp or srt")
+
+    if "srt_latency_ms" in raw:
+        v = raw["srt_latency_ms"]
+        if v.isascii() and v.isdigit() and 120 <= int(v) <= 2000:
+            values["srt_latency_ms"] = int(v)
+        else:
+            bad("srt_latency_ms", "must be a whole number of milliseconds from 120 to 2000")
+
+    if "video_codec" in raw:
+        v = raw["video_codec"].strip().lower().replace(".", "")
+        v = {"h264": "h264", "avc": "h264", "hevc": "hevc", "h265": "hevc"}.get(v)
+        if v:
+            values["video_codec"] = v
+        else:
+            bad("video_codec", "must be h264 or hevc")
+
     if "camera" in raw:
         v = raw["camera"]
         if not v:
@@ -286,6 +312,8 @@ def to_text(cfg: Config) -> str:
         f"{line('wifi_country')}\n"
         f"{line('hostname')}\n"
         f"{line('video_bitrate_mbps')}\n"
+        "# h264, or hevc (H.265): a better picture at the same bitrate; Streamlabs or OBS must be able to play it\n"
+        f"{line('video_codec')}\n"
         "# auto = Cam Link if present, else first webcam;\n"
         "# or a camera name as shown on the status page\n"
         f"{line('camera')}\n"
@@ -303,6 +331,10 @@ def to_text(cfg: Config) -> str:
         "# 8+ letters, numbers or . _ -  (the viewer user name is ezcam)\n"
         f"{line('stream_password')}\n"
         "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
+        "# what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)\n"
+        f"{line('protocol')}\n"
+        "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"
+        f"{line('srt_latency_ms')}\n"
         f"{line('stream_encryption')}\n"
         "# look of the status page: " + ", ".join(list(THEMES)[:-1]) + " or " + list(THEMES)[-1] + "\n"
         f"{line('theme')}\n"

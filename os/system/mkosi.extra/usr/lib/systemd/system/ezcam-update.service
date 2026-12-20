@@ -7,3 +7,5 @@ Type=oneshot
 # Started only from the status page. Downloads and writes for several minutes.
 ExecStart=/usr/bin/python3 -m ezcam.update install
 TimeoutStartSec=infinity
+# It ends by restarting the box, which stops it with SIGTERM: that is success, not a failure.
+SuccessExitStatus=SIGTERM
