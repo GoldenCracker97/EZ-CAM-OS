@@ -174,3 +174,9 @@ def test_boot_partition_is_not_mounted_while_running():
     t = (SYS / "mkosi.conf").read_text()
     line = next(l for l in t.splitlines() if l.startswith("KernelCommandLine="))
     assert "systemd.gpt_auto=0" in line.split()
+
+
+def test_readme_pictures_exist():
+    readme = (ROOT / "README.md").read_text()
+    pictures = re.findall(r'<img src="([^"]+)"', readme)
+    assert pictures and all((ROOT / p).is_file() for p in pictures)

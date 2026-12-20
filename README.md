@@ -13,7 +13,11 @@ You never need a screen or keyboard on the box after the one-time install.
 
 - **Stream address:** `rtsp://ezcam.local:8554/camera`
 - **Status page:** `http://ezcam.local`
-- **Settings:** one file, `ezcam.conf`, on any USB stick or SD card
+- **Settings:** one file, `ezcam.conf`, on any USB stick or SD card, or the status page
+
+<img src="docs/images/status-page.png" alt="The EZCam status page: live preview, stream address, status, security notes, camera and microphone choosers" width="420">
+
+*The status page (shown with sample data). Below this it has the settings, updates, restart and logs.*
 
 ---
 
