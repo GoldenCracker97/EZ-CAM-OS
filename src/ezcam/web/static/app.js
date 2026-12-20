@@ -44,12 +44,13 @@ async function refresh() {
     $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
     $("resolution").textContent = s.resolution || "–";
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
+    if (s.version) $("header_version").textContent = s.version;   // stays right if the page is open across an update
     $("encoder").textContent = s.encoder_label;
     $("decoding").textContent = s.decode_label || "";
     $("decoding").hidden = $("decoding_label").hidden = !s.decode_label;
     $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
     $("streamlabs").textContent = s.streamlabs_connected ? "Connected" : "Not connected";
-    $("wifi").textContent = s.wifi ? `${s.wifi.ssid} (${s.wifi.signal}%)` : "Not on WiFi";
+    $("wifi").textContent = s.network_label;
     const src = s.config_source || {};
     $("source").textContent = src.source === "usb" ? `USB stick / SD card${src.stick_label ? " (" + src.stick_label + ")" : ""}`
       : src.source === "saved" ? "Saved on the box" : "Not set up yet";

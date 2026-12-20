@@ -236,3 +236,13 @@ def test_link_event_only_on_a_change():
     assert link_event(True, True) is None and link_event(False, False) is None
     assert link_event(True, False) == ("Network connection lost", "warning")
     assert link_event(False, True) == ("Network connected", "info")
+
+
+def test_wired_connection_is_found():
+    from ezcam.network import parse_wired
+
+    text = ("wlp1s0:wifi:connected:ezcam-wifi\n"
+            "enp2s0:ethernet:connected:Wired connection 1\n"
+            "lo:loopback:connected (externally):lo\n")
+    assert parse_wired(text) == {"name": "Wired connection 1"}
+    assert parse_wired("enp2s0:ethernet:unavailable:\nwlp1s0:wifi:connected:ezcam-wifi\n") is None

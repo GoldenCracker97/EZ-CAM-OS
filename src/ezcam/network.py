@@ -142,6 +142,14 @@ def parse_connected(nmcli_device_text: str) -> bool:
     return False
 
 
+def parse_wired(nmcli_device_text: str) -> dict | None:
+    """The connected Ethernet connection, if any (from nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device)."""
+    for f in _devices(nmcli_device_text):
+        if len(f) >= 4 and f[1] == "ethernet" and f[2] == "connected":
+            return {"name": f[3]}
+    return None
+
+
 def parse_hotspot_active(nmcli_device_text: str) -> bool:
     return any(len(f) >= 4 and f[2] == "connected" and f[3] == HOTSPOT_ID for f in _devices(nmcli_device_text))
 

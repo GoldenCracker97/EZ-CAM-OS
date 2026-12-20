@@ -105,3 +105,22 @@ def test_stop_without_the_data_partition_does_nothing(tmp_path):
     box = Box(tmp_path, data_mounted=False)
     assert logstore.stop(**box.kw()) == 0
     assert box.ran == []
+
+
+def test_data_partition_errors_and_low_space_go_on_the_timeline(tmp_path, caplog):
+    box = Box(tmp_path)
+    ext4 = tmp_path / "sys-fs-ext4" / "sda4"
+    ext4.mkdir(parents=True)
+    (ext4 / "errors_count").write_text("3\n")
+    with caplog.at_level(logging.INFO):
+        logstore.disk_health(ext4_dir=tmp_path / "sys-fs-ext4",
+                             mounts="/dev/sda4 /data ext4 rw,relatime 0 0\n", usage=lambda p: (100, 95, 5))
+    assert messages(caplog) == ["The data partition has recorded 3 errors since it was made; settings and logs "
+                                "are kept there",
+                                "The data partition is nearly full (5% free)"]
+    caplog.clear()
+    (ext4 / "errors_count").write_text("0\n")
+    with caplog.at_level(logging.INFO):
+        logstore.disk_health(ext4_dir=tmp_path / "sys-fs-ext4",
+                             mounts="/dev/sda4 /data ext4 rw 0 0\n", usage=lambda p: (100, 40, 60))
+    assert messages(caplog) == []

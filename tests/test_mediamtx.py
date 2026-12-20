@@ -113,3 +113,10 @@ def test_main_fails_closed_when_certificate_cannot_be_made(monkeypatch, tmp_path
     monkeypatch.setattr(mediamtx, "ensure_certificate", boom)
     assert mediamtx.main() == 1
     assert not out.exists()      # never fall back to an unencrypted config
+
+
+def test_viewers_on_weak_wifi_get_a_bigger_queue():
+    # "reader is too slow, discarding 1256 frames": the default 512 packets is half a second at 12 Mbps.
+    from ezcam.mediamtx import render_config
+
+    assert "\nwriteQueueSize: 8192\n" in render_config(Config(), "k", "c")

@@ -105,7 +105,8 @@ def create_app(system) -> Flask:
                                preview_url=f"{scheme}://{bare_host()}:8889/camera",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
-                               stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES)
+                               stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
+                               version=system.version())
 
     @app.get("/api/status")
     def api_status():
@@ -118,7 +119,7 @@ def create_app(system) -> Flask:
         cfg = config()
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate,
-                        health=health_summary(system.health_state(), time.time()))
+                        health=health_summary(system.health_state(), time.time()), wired=system.wired_status())
         out["version"] = system.version()
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
@@ -253,7 +254,7 @@ def create_app(system) -> Flask:
         cfg = config()
         status = summarize(cfg, system.pipeline_state(), system.config_state(), system.path_info(),
                            system.wifi_status(), system.uptime_s(), None,
-                           health=health_summary(system.health_state(), time.time()))
+                           health=health_summary(system.health_state(), time.time()), wired=system.wired_status())
         stamp = time.strftime("%Y%m%d-%H%M%S")
         span = span_of(request.args.get("span"))
         head = (

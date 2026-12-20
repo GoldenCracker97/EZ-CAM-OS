@@ -166,3 +166,42 @@ def test_choose_missing_mic_falls_back_to_automatic(tmp_path):
     all_cams, found = full_setup(tmp_path)
     src, fallback = choose_audio(found, all_cams[0], all_cams, "Yeti")
     assert (src.kind, src.mic.name, fallback) == ("usb-mic", "AT2020USB+", True)
+
+
+# ---------- HDMI capture sticks and the virtual test camera ----------
+
+def setup_capture_stick(tmp_path, vid, pid, product, video_name, usb="1-4", n=4, card=None):
+    dev = add_usb_device(tmp_path, usb, vid, pid)
+    (dev / "product").write_text(product + "\n")
+    add_video(tmp_path, n, usb, video_name)
+    return dev
+
+
+def test_cheap_hdmi_capture_sticks_count_as_capture_devices(tmp_path):
+    setup_webcam(tmp_path)
+    setup_capture_stick(tmp_path, "534d", "2109", "USB Video", "USB Video: USB Video")
+    found = {c.name: c.kind for c in cams(tmp_path)}
+    assert found == {"HD Pro Webcam C920": "webcam", "USB Video: USB Video": "camlink"}
+    assert select_camera(cams(tmp_path), "auto")[0].name == "USB Video: USB Video"     # like the Cam Link
+
+
+def test_capture_device_recognised_by_its_name(tmp_path):
+    setup_capture_stick(tmp_path, "1234", "5678", "USB3. 0 capture", "USB3. 0 capture: USB3. 0 capture")
+    assert cams(tmp_path)[0].kind == "camlink"
+
+
+def test_capture_stick_sound_is_camera_audio(tmp_path):
+    from ezcam.devices import mic_kind
+
+    setup_capture_stick(tmp_path, "534d", "2109", "USB Video", "USB Video: USB Video")
+    add_sound(tmp_path, 3, "1-4", "MS2109")
+    m = mics(tmp_path)[0]
+    assert mic_kind(m, cams(tmp_path)) == "camera-audio"
+
+
+def test_virtual_test_camera_is_listed(tmp_path):
+    from fakesys import add_platform_video
+
+    add_platform_video(tmp_path, 0, "vivid-000-vid-cap")
+    c = cams(tmp_path)
+    assert [(x.name, x.kind, x.dev) for x in c] == [("vivid-000-vid-cap", "webcam", str(tmp_path / "dev/video0"))]

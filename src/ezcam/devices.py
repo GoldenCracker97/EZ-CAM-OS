@@ -5,7 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-CAMLINK_IDS = {("0fd9", "0066")}
+# HDMI capture devices: the camera's picture comes in over HDMI. Chosen before webcams, and
+# their sound is the camera's own (never picked automatically). "camlink" is the kind's name.
+CAMLINK_IDS = {
+    ("0fd9", "0066"),   # Elgato Cam Link 4K
+    ("534d", "2109"),   # MacroSilicon MS2109: most cheap USB 2 HDMI capture sticks
+    ("345f", "2130"),   # MacroSilicon MS2130: cheap USB 3 HDMI capture sticks
+}
+CAPTURE_WORDS = ("capture", "hdmi")      # in the name of capture devices with other chips
 
 
 @dataclass(frozen=True)
@@ -67,9 +74,14 @@ def list_cameras(sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev")) -
             continue
         usb = _usb_device(node)
         if usb is None:
+            if _read(node / "name").startswith("vivid-"):      # the kernel's virtual test camera
+                result.append(Camera(f"vivid@{node.name}", _read(node / "name"), str(Path(dev_root) / node.name),
+                                     "webcam", f"virtual-{node.name}", "0000", "0000"))
             continue
         vid, pid = _read(usb / "idVendor"), _read(usb / "idProduct")
-        kind = "camlink" if (vid, pid) in CAMLINK_IDS else "webcam"
+        name = (_read(node / "name") + " " + _read(usb / "product")).lower()
+        capture = (vid, pid) in CAMLINK_IDS or any(w in name for w in CAPTURE_WORDS)
+        kind = "camlink" if capture else "webcam"
         result.append(
             Camera(
                 id=f"{vid}:{pid}@{usb.name}",
@@ -129,7 +141,7 @@ def select_camera(cameras: list[Camera], setting: str) -> tuple[Camera | None, b
 
 
 def mic_kind(mic: Mic, cameras: list[Camera]) -> Literal["usb-mic", "webcam-mic", "camera-audio"]:
-    if (mic.vid, mic.pid) in CAMLINK_IDS:
+    if (mic.vid, mic.pid) in CAMLINK_IDS or mic.usb_path in {c.usb_path for c in cameras if c.kind == "camlink"}:
         return "camera-audio"  # the camera's own sound, carried over HDMI
     if mic.usb_path in {c.usb_path for c in cameras}:
         return "webcam-mic"

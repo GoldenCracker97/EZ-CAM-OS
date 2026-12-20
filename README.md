@@ -1,19 +1,13 @@
 # EZ-RTSP-OS
 
-Turn a small Intel mini PC into a plug-and-play **HDMI-to-network camera** for streaming.
-
-Your DSLR's HDMI output goes into an Elgato Cam Link 4K, which plugs into the mini PC. A USB mic plugs in too. The box joins your WiFi and serves one stream with video and mic audio. Streamlabs (or OBS) on your streaming computer picks up that stream and sends it to Twitch.
+Turn a small mini PC into a plug-and-play **camera-to-network box** for live streaming. Plug in a camera and a mic, power it on, and Streamlabs or OBS on your streaming computer picks up the picture and sound over your WiFi.
 
 ```
-Canon T7 ──HDMI──▶ Cam Link 4K ──USB──▶ Beelink box ──WiFi──▶ Streamlabs ──▶ Twitch
-                                USB mic ──▶ ┘
+Canon T7 ──HDMI──▶ Cam Link 4K ──USB──▶ mini PC ──WiFi──▶ Streamlabs / OBS ──▶ Twitch
+          (or a USB webcam)  USB mic ──▶ ┘
 ```
 
-You never need a screen or keyboard on the box after the one-time install.
-
-- **Stream address:** `rtsp://ezcam.local:8554/camera`
-- **Status page:** `http://ezcam.local`
-- **Settings:** one file, `ezcam.conf`, on any USB stick or SD card, or the status page
+No screen or keyboard on the box after the one-time install. Settings come from one file on a USB stick, or from the box's web page.
 
 <p>
   <img src="docs/images/status-page.png" alt="The Live tab of the EZCam status page: live preview and stream address on the left, status and box health on the right" width="760">
@@ -23,25 +17,85 @@ You never need a screen or keyboard on the box after the one-time install.
   <img src="docs/images/status-page-system.png" alt="The System tab: update, restart and logs" width="376" align="top">
 </p>
 
-*The status page's three tabs: Live, Settings and System (shown with sample data).*
+*The status page's three tabs: Live, Settings and System (sample data).*
+
+## Contents
+
+- [Features](#features)
+- [Quick start](#quick-start)
+- [Hardware](#hardware)
+- [Install](#install): [flash](#1-flash-the-installer) · [install](#2-install-one-time-with-a-screen) · [settings](#3-make-your-settings-stick) · [plug in](#4-plug-in-and-go) · [Streamlabs and OBS](#5-add-it-to-streamlabs-or-obs)
+- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [the status page](#the-status-page)
+- [Built for stable streaming](#built-for-stable-streaming)
+- [Security](#security)
+- [If the box can't join your WiFi](#if-the-box-cant-join-your-wifi)
+- [Updating](#updating)
+- [Camera tips](#camera-tips)
+- [Troubleshooting](#troubleshooting)
+- [Settings reference](#settings-reference)
+- [For developers](#for-developers)
 
 ---
 
-## What you need
+## Features
 
-- An Intel mini PC with a drive inside. Built and tested for the **Beelink BOXNUC7CJYH1** (Intel NUC7CJYH: Celeron J4005, Intel WiFi 9462, SD card slot, 2.5" SATA drive bay).
-- A camera:
-  - a camera with HDMI out plus an **Elgato Cam Link 4K** (or a similar USB capture device), or
-  - any standard **USB webcam**.
-- Optional: a **USB microphone**. Without one, the box uses a webcam's built-in mic if it has one, or sends silent audio. The NUC's own headphone/mic jack is never used.
-- **Two USB sticks** (or one used twice): one for the installer (4 GB or bigger), one for the settings file (any size). An SD card works for the settings file too.
+- **Plug and play.** Power on and it streams; it starts by itself after a power cut.
+- **Any common camera.** A DSLR or camcorder through an HDMI capture device (Elgato Cam Link 4K or a cheap capture stick), or a USB webcam. Picks the best one by itself.
+- **Picture and sound in one stream.** A USB mic, the webcam's mic, or the camera's own sound over HDMI.
+- **Hardware video encoding** on the PC's Intel or AMD graphics chip, up to 1080p at 60 fps.
+- **Settings from a USB stick, an SD card or the web page.** The box remembers them until you change them.
+- **A status page** at `http://ezcam.local` with a live preview, box health, settings, updates and logs.
+- **Optional passwords and encryption** for the stream and the page.
+- **Updates itself** from this project's releases, and falls back by itself if an update doesn't start.
+- **Logs that survive restarts**, with a plain-language timeline of what happened.
+
+## Quick start
+
+1. Flash `ezcam-installer-<version>.iso` from [Releases](../../releases) to a USB stick and boot the mini PC from it once (it erases the PC's drive).
+2. Put `ezcam.conf` (also on Releases) on a second stick, with your WiFi name and password filled in.
+3. Plug the camera, the mic and that stick into the box, and power it on.
+4. In Streamlabs or OBS, add a **Media Source** with the address shown on `http://ezcam.local`.
+
+The full steps, with the BIOS settings to change, are under [Install](#install).
+
+---
+
+## Hardware
+
+**You need:**
+
+- A **mini PC with an Intel or AMD graphics chip** and a drive inside, that boots in **UEFI** mode. The graphics chip encodes the video; without one the box only runs in a slow, flagged emergency mode.
+- A **camera**: a camera with HDMI out plus a USB HDMI capture device, or a USB webcam.
+- Optional: a **USB microphone**. The PC's own headphone/mic jack is never used.
+- **Two USB sticks** (or one used twice): one for the installer (4 GB or more), one for the settings file. An SD card works for the settings file too.
 - A screen and keyboard **for the one-time install only**.
 
-> ⚠️ **Installing erases the box's internal drive completely.** Anything on it, including Windows, will be gone.
+> ⚠️ **Installing erases the PC's internal drive completely**, including Windows.
+
+**What has been used with it:**
+
+| Part | Status |
+|---|---|
+| Beelink BOXNUC7CJYH1 (Intel NUC7CJYH: Celeron J4005, UHD 600, WiFi 9462, SD slot) | ✅ Tested on real hardware: the reference box |
+| Other Intel mini PCs with built-in graphics (about 2015 or newer) | Should work |
+| AMD mini PCs (Ryzen with Radeon graphics) | Should work; not yet tested |
+| PCs with only an NVIDIA graphics card, or no graphics chip | ⚠️ Emergency mode only (processor encoding, 30 fps at most) |
+| PCs that only boot in legacy BIOS mode | ❌ Not supported: the system needs UEFI |
+| Elgato Cam Link 4K | Supported: the reference capture device |
+| Cheap USB HDMI capture sticks (MacroSilicon MS2109 / MS2130) | Should work; chosen like the Cam Link |
+| Logitech C920 webcam | ✅ Tested |
+| Logitech BRIO webcam | ✅ Tested. 1080p at 30 fps is light on the processor; 60 fps uses the graphics chip's JPEG decoding. Its built-in mic was not offered to the box in testing |
+| Audio-Technica AT2020USB+ microphone | ✅ Tested |
+| Other USB microphones that work without drivers on a PC or Mac | Should work |
+| Canon EOS Rebel T7 | The camera this was made for; see [Camera tips](#camera-tips) |
+
+If you try other hardware, the **Download logs** file on the status page lists every connected device and the driver it got: please attach it to an issue.
 
 ---
 
-## 1. Flash the installer
+## Install
+
+### 1. Flash the installer
 
 1. Download `ezcam-installer-<version>.iso` from the [Releases](../../releases) page.
 2. Write it to a USB stick (4 GB or bigger). Everything on the stick will be erased.
@@ -53,7 +107,7 @@ You never need a screen or keyboard on the box after the one-time install.
      sudo dd if=ezcam-installer-<version>.iso of=/dev/sdX bs=4M status=progress conv=fsync
      ```
 
-## 2. Install (one time, with a screen)
+### 2. Install (one time, with a screen)
 
 1. Connect a screen and keyboard to the Beelink and turn it on. Press **F2** (or **Del**) to open the BIOS settings.
 2. Change these three settings, then save and exit:
@@ -64,7 +118,7 @@ You never need a screen or keyboard on the box after the one-time install.
 4. The installer starts on its own and shows its progress. It asks no questions. After a few minutes it says **"Done. Remove the USB stick, then power the box back on."** and switches off.
 5. Remove the installer stick. You can unplug the screen and keyboard now. You won't need them again.
 
-## 3. Make your settings stick
+### 3. Make your settings stick
 
 1. Download **`ezcam.conf`** from the [Releases](../../releases) page, next to the installer. (It's also on the status page later, and in the source as [`ezcam.conf.example`](src/ezcam/ezcam.conf.example).)
 2. Save it on any USB stick or SD card as **`ezcam.conf`**. FAT32, exFAT and NTFS all work. Put it in the top folder, not inside a folder.
@@ -79,38 +133,47 @@ You never need a screen or keyboard on the box after the one-time install.
 
 > Windows tip: if Notepad saves it as `ezcam.conf.txt`, that's fine; the box reads that too.
 
-## 4. Plug in and go
+### 4. Plug in and go
 
-1. Plug the camera (via the Cam Link), the mic and your settings stick into the box.
+1. Plug the camera (or capture device), the mic and your settings stick into the box.
 2. Turn the camera on and plug in the box's power.
-3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi to see the status page with a live preview. The preview shows the picture only; the microphone audio is in the stream itself, so check it on the source's audio meter in Streamlabs or OBS.
+3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi: the status page shows a live preview and the exact stream address to use. The preview has no sound; the microphone is in the stream itself.
 
-The box remembers its settings, so you can take the settings stick out once it's running. It keeps using those settings, through restarts, until you plug in a stick with a new `ezcam.conf`.
+The box remembers its settings, so you can take the settings stick out once it's running. It keeps them through restarts until you plug in a stick with a new `ezcam.conf`.
 
-## 5. Add it to Streamlabs
+### 5. Add it to Streamlabs or OBS
 
-1. In Streamlabs, add a source: **Media Source**.
+1. Add a source: **Media Source**.
 2. Untick **Local File**.
-3. **Input:** `rtsp://ezcam.local:8554/camera`
-4. **FFmpeg Options** (if shown): `rtsp_transport=tcp`. This makes WiFi streaming more reliable.
-5. Tick **Restart playback when source becomes active**, and set a **reconnect delay** (2–5 s) if offered.
+3. **Input:** the stream address from the status page's **Live** tab. It depends on your security settings:
 
-OBS works the same way (Media Source, untick Local File).
+   | Security settings | Address |
+   |---|---|
+   | none (default) | `rtsp://ezcam.local:8554/camera` |
+   | `stream_password` | `rtsp://ezcam:PASSWORD@ezcam.local:8554/camera` |
+   | `stream_encryption` | `rtsps://ezcam.local:8322/camera` |
+   | both | `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` |
 
-> If `ezcam.local` doesn't work on your computer, use the box's IP address instead (shown in your router's device list), e.g. `rtsp://192.168.1.50:8554/camera`.
+   Replace `PASSWORD` with your stream password, and `ezcam` after the `@` with your box name if you changed it.
+4. **FFmpeg Options** (if shown): `rtsp_transport=tcp`. This makes streaming over WiFi more reliable.
+5. Tick **Restart playback when source becomes active**, and set a **reconnect delay** of 2–5 s if offered.
+
+> If `ezcam.local` doesn't work on your computer, use the box's IP address instead (from your router's device list), e.g. `rtsp://192.168.1.50:8554/camera`.
 
 ---
 
-## Changing settings later
+## Everyday use
+
+### Changing settings
 
 Either:
 
 - **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. A new file **replaces** all the old settings, and anything you leave out goes back to its default.
 - **Use the status page:** `http://ezcam.local` → **Settings** tab. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
 
-## Choosing the camera
+### Choosing the camera
 
-With both a Cam Link and a webcam plugged in, the box uses the **Cam Link**. To use the webcam instead, pick it from the camera dropdown on the status page's **Settings** tab, or put its name in `ezcam.conf`:
+With an HDMI capture device (Cam Link or capture stick) and a webcam plugged in, the box uses the **capture device**. To use the webcam instead, pick it from the camera dropdown on the status page's **Settings** tab, or put its name in `ezcam.conf`:
 
 ```
 camera = HD Pro Webcam C920
@@ -118,7 +181,7 @@ camera = HD Pro Webcam C920
 
 If the chosen camera is unplugged, the box switches back to the automatic choice and says so on the status page.
 
-## Choosing the microphone
+### Choosing the microphone
 
 By default the box picks the microphone itself: a dedicated **USB mic** if one is plugged in, otherwise the **webcam's built-in mic**, otherwise silent audio. To override that, use the microphone dropdown on the status page's **Settings** tab, or set it in `ezcam.conf`:
 
@@ -131,6 +194,37 @@ mic = HD Pro Webcam C920
 - With a Cam Link, the camera's own sound (carried over HDMI) appears in the list as **Cam Link 4K**. Automatic never picks it.
 
 If the chosen microphone is unplugged, the box switches back to the automatic choice and says so on the status page. Changing the microphone restarts the stream for a few seconds.
+
+### Sound and picture in sync
+
+A webcam needs a moment to capture and compress each picture, while a USB mic delivers sound almost at once, so the sound can come slightly **before** the picture. The box times every picture from the moment the camera took it, which keeps the gap small. If you still see it, set **Sound delay** under **Settings → Video** (or `audio_delay_ms` in `ezcam.conf`): start around 100 ms and adjust until lips match.
+
+### The status page
+
+The installed version is shown next to the name at the top of every tab.
+
+- **Live:** the preview, the stream address, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**: the frames the camera really delivers, CPU, temperature and memory, refreshed every few seconds.
+- **Settings:** security notes, the camera and microphone choosers, and every setting in `ezcam.conf` except remote login. Pick a **Page theme** here too.
+- **System:** **Update**, **Restart the box**, and **Logs**.
+
+**Logs** are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the status, the connected devices and their drivers, the timeline and the logs. It contains no passwords.
+
+---
+
+## Built for stable streaming
+
+The box looks after the stream by itself and says on the timeline when it steps in:
+
+- **Steady webcam frame rate.** In dim light a webcam normally slows down to let in more light (a C920 drops from 30 to 24 or 15 fps), which looks like stutter. The box turns that off; the picture may be a little darker instead.
+- **Hardware decoding with a fallback.** Webcams send compressed (JPEG) video at full HD. The graphics chip decodes it when it can (**Decoding** on the Status card); if that keeps failing, the processor takes over until the next restart. A small PC's processor can't decode full-HD JPEG at 60 fps smoothly, so without the graphics chip's decoder an automatic frame rate stops at 30 fps, and the Status card says why.
+- **Frame rate steps down when the box can't keep up.** On automatic frame rate, a minute of stutter with the processor above 90% lowers 60 fps to 30 fps until the next restart or settings change. A frame rate you chose is left alone.
+- **No power saving where it hurts.** WiFi and USB power saving are off: both cause sudden lag and dropouts.
+- **Room for weak WiFi.** The stream server holds several seconds of video for each viewer, so a short WiFi dip on the streaming computer's side doesn't throw frames away.
+- **Restarts instead of freezes.** The stream restarts by itself if video stops. The PC's hardware watchdog restarts the whole box if the system ever stops answering. If the stream keeps restarting (4 times in an hour), the Status card and the timeline say so.
+- **Safe updates.** A new version runs on trial; if it isn't healthy, the box goes back to the previous one.
+- **Tested before every release:** each change is installed in a virtual machine, updated, rolled back, and made to stream for 15 minutes without a single restart.
+
+---
 
 ## Security
 
@@ -167,6 +261,8 @@ The **Security** card on the **Settings** tab lists which of these are still ope
 
 What this does not cover: the status page itself is not encrypted, and `ezcam.conf` (with your WiFi password) is stored as plain text on the stick and on the box.
 
+---
+
 ## If the box can't join your WiFi
 
 About 90 seconds after starting without a network, the box creates its own WiFi network:
@@ -192,12 +288,21 @@ The box needs to reach `github.com` to find and download updates. It trusts what
 
 ---
 
-## Canon T7 tips
+## Camera tips
+
+**Canon T7**
 
 - **Auto power off:** set it to **Disable** in the camera menu, or the camera switches off mid-stream.
 - **Power:** use a dummy battery (AC adapter), not the battery.
 - **Overlays:** the T7 doesn't have a fully clean HDMI output, so some on-screen info may show on the stream. Switch the lens to **manual focus (MF)** to hide the focus box, and press **INFO** until the least information is shown. Check the result in the status page preview.
 - The T7 may stop HDMI output after about 30 minutes; see [docs/hardware-test.md](docs/hardware-test.md).
+
+**Webcams**
+
+- Light your face well: webcams look much better, and need no slow-down in dim light.
+- The **Logitech BRIO** sends uncompressed video at 1080p 30 fps (light work for the box) but only compressed video at 60 fps. Choose 30 under **Settings → Video → Frame rate** if 60 fps stutters.
+
+---
 
 ## Troubleshooting
 
@@ -205,21 +310,32 @@ Open **http://ezcam.local**:
 
 | Status page says | What to do |
 |---|---|
-| No camera connected | Check the Cam Link/webcam USB cable. |
+| No camera connected | Check the camera's or capture device's USB cable. |
 | No camera signal | The camera is off, asleep, or its HDMI cable is loose. |
 | Settings from: Not set up yet | Plug in a USB stick or SD card with `ezcam.conf` on it. |
+| The picture is stuttering | See the line under it: the camera, the box or uneven frames. Check **Box health** and the timeline. |
+| No hardware video encoder was found | The PC has no usable Intel or AMD graphics chip; see [Hardware](#hardware). |
+| Frame rate lowered to 30 fps | The box couldn't keep up at 60 fps. Choose a frame rate under **Settings → Video** to change it. |
+| The stream restarted N times in the last hour | The timeline shows the reason before each restart. |
+| Streamlabs: Not connected | Check the address in your Media Source (see [step 5](#5-add-it-to-streamlabs-or-obs)). |
 | Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |
-| Streamlabs: Not connected | Check the address in your Media Source (see step 5). |
 
-**Logs** on the status page's **System** tab show what the box is doing. They are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones being plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the box's status, the connected devices and the drivers each one got, the timeline and the logs. It has no passwords in it: handy for attaching to a bug report. **Restart the box**, on the same tab, reboots it without pulling the power.
+**Timeline lines and what they mean:**
 
-**Webcams keep a steady frame rate.** In dim light a webcam normally slows itself down to let in more light (a C920 drops from 30 to 24 or 15 fps), which looks like stutter. The box turns that off before streaming, so the picture may be a little darker instead; more light on your face fixes both.
+| Timeline says | Meaning |
+|---|---|
+| `Stutter: … (camera delivered X of Y fps)` | The camera itself is sending fewer frames: often dim light, a slow USB port or a long cable. |
+| `Stutter: … (the box encoded X of Y fps)` | The box can't keep up: lower the frame rate or the bitrate. |
+| `Stutter: … (frames arrived unevenly …)` | The camera sends its full rate but in bursts; usually a busy USB bus. |
+| `No video for over …; restarting the stream` | The camera stopped sending; the box restarted the stream. |
+| `The last shutdown was not clean` | The power was cut or the box crashed; the last few seconds of logs may be missing. |
+| `Hardware JPEG decoding kept failing` | The processor now decodes the webcam's video, which is heavier. |
+| `Network connection lost` | WiFi dropped; the box reconnects by itself. |
+| `A viewer's network fell behind: …` | The streaming computer's connection couldn't keep up, so that viewer lost frames; the stream itself was fine. Move the streaming computer or the box closer to the router, use a cable, or lower the bitrate. |
 
-**Hardware decoding.** Most webcams send compressed (JPEG) video at full HD. The box decodes it on its graphics chip when it can, shown as **Decoding** on the Status card. If that keeps failing, it switches to the processor by itself until the next restart, and says so on the timeline.
+When asking for help, attach the file from **System → Logs → Download logs**.
 
-**Box health** on the **Live** tab shows the frames the camera really delivers each second, CPU load, temperature and memory, refreshed every few seconds. When the camera falls short of its frame rate, that row turns red and the Status card says the picture is stuttering.
-
-**If the picture stutters**, the logs say when and what the box was doing. A line starting with `Stutter:` appears when frames had to be repeated or dropped, with the camera's real frame rate, CPU load, temperature and WiFi signal at that moment; `Stream is smooth again` marks the end. Every five minutes a `Stream health` line sums up the same numbers. Every minute a `Health:` line records the camera's frame rate, CPU, temperature, memory and WiFi signal, stream or not, so a problem can be traced back in time. Stutter on the viewer's side of the network shows up as the stream server's own `reader is too slow` lines.
+---
 
 ## Settings reference
 
@@ -247,12 +363,13 @@ The box also reads `ezcam.conf.txt`, uppercase `EZCAM.CONF`, Windows (CRLF) line
 
 ## For developers
 
-- `src/ezcam/`: the Python control software (settings, camera and mic detection, FFmpeg command, WiFi/hotspot, watchdog, web page, installer).
-- `os/system/`: the system image ([mkosi](https://github.com/systemd/mkosi), Debian 13). The root is read-only, settings live on a small data partition, and [MediaMTX](https://github.com/bluenviron/mediamtx) serves RTSP and the WebRTC preview.
+- `src/ezcam/`: the Python control software: settings, camera and mic detection, the FFmpeg command, WiFi and hotspot, the watchdog, timeline and kept logs, the status page, self-update and the installer.
+- `os/system/`: the system image ([mkosi](https://github.com/systemd/mkosi), Debian 13). The root is read-only with a throw-away layer on top; settings and logs live on a small data partition; [MediaMTX](https://github.com/bluenviron/mediamtx) serves RTSP and the WebRTC preview.
 - `os/installer/`: the installer ISO ([live-build](https://live-team.pages.debian.net/live-manual/)).
-- Design: [docs/superpowers/specs/2026-12-19-ez-rtsp-os-design.md](docs/superpowers/specs/2026-12-19-ez-rtsp-os-design.md)
+- `tests/`: unit tests, and `tests/vm/smoke.sh`, the end-to-end test in a virtual machine.
+- Design notes: [docs/superpowers/specs/](docs/superpowers/specs/).
 
-Run the tests:
+Run the unit tests:
 
 ```bash
 pip install pytest flask && python -m pytest
@@ -264,12 +381,12 @@ Build the installer ISO (needs Docker; output goes to `out/`):
 scripts/build.sh
 ```
 
-Test it in a virtual machine (needs QEMU and OVMF):
+Test it in a virtual machine (needs QEMU, OVMF and FFmpeg; KVM makes it much faster). It installs, checks the box, streams from the kernel's virtual test camera for 15 minutes, updates, self-updates and rolls back. `SOAK_S` shortens the streaming run:
 
 ```bash
-tests/vm/smoke.sh out/ezcam-installer-*.iso
+SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
 ```
 
-CI builds the ISO on every push. For `v*` tags it attaches the ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`) to the GitHub release.
+**CI** runs the unit tests on every pull request, push to `main` and release tag, then builds the image and runs the VM test. A newer push cancels an older pull request run, and pull requests that change only documentation skip the image build.
 
-How self-update works: [docs/superpowers/specs/2026-12-20-self-update-design.md](docs/superpowers/specs/2026-12-20-self-update-design.md).
+**Releases:** publish a GitHub release with a new `vX.Y.Z` tag on `main`. CI then attaches the installer ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`), about 20 minutes later.

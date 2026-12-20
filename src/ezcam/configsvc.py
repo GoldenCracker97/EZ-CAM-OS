@@ -69,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     write_json_atomic(CONFIG_STATE, state)
     for w in warnings:
         log.warning("%s", w)
+    if mode == "boot" and cfg.test_camera:
+        # Only for the VM test: the kernel's virtual camera, video capture only.
+        subprocess.run(["modprobe", "vivid", "n_devs=1", "node_types=0x1"], capture_output=True)
     actions = ALL_ACTIONS if mode == "boot" else actions_for(changed)
     if actions:
         run_actions(actions, cfg)

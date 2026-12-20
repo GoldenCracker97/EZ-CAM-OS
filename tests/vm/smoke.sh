@@ -3,11 +3,13 @@
 #   1. boot the installer ISO next to a blank disk and let it install (it powers off when done)
 #   2. boot the installed disk with a USB stick holding ezcam.conf
 #   3. check the status page shows the settings from the stick and no service failed
+#      then stream from the kernel's virtual test camera for $SOAK_S seconds (default 900) to a
+#      reader on this machine: the stream must never restart and frames must keep coming
 #   4. run the installer again (an update) and boot without the stick: saved settings must survive
 #   5. self-update to a good newer version from a pretend release server: the box must run it and accept it
 #   6. self-update to a version whose status page is off: the box must fall back to the previous one
 # Steps 5 and 6 need the test-updates folder that scripts/build.sh makes.
-# Needs: qemu-system-x86_64, OVMF, mtools, dosfstools, curl, jq, openssl, python3. Uses KVM when available.
+# Needs: qemu-system-x86_64, OVMF, mtools, dosfstools, curl, jq, openssl, python3, ffmpeg. Uses KVM when available.
 set -euo pipefail
 iso=$(realpath "${1:?usage: smoke.sh <installer.iso> [test-updates dir]}")
 updates=${2:+$(realpath "$2")}
@@ -101,6 +103,33 @@ if curl -s -m 30 http://127.0.0.1:18080/api/logs/download | grep -q "serial-gett
   echo "FAIL: a login prompt was started on the serial console"; fail=1
 fi
 [[ $fail == 0 ]] || exit 1
+
+soak=${SOAK_S:-900}
+echo "==> 3b/6 Streaming from the test camera for ${soak}s"
+for _ in $(seq 1 $((24 * slow))); do
+  status=$(curl -s -m 5 http://127.0.0.1:18080/api/status || true)
+  [[ "$(jq -r .camera_status <<<"$status")" == streaming ]] && break
+  sleep 5
+done
+[[ "$(jq -r .camera_status <<<"$status")" == streaming ]] || { echo "FAIL: the test camera never streamed"; echo "$status" | jq .; curl -s -m 10 http://127.0.0.1:18080/api/logs | tail -40; exit 1; }
+fps=$(jq -r .resolution <<<"$status" | sed -E 's/.*@ ([0-9.]+) fps.*/\1/')
+echo "    $(jq -r '.camera_name + ", " + .resolution + ", encoder " + .encoder_label' <<<"$status")"
+timeline() { curl -s -m 30 "http://127.0.0.1:18080/api/logs?view=timeline" || true; }
+starts_before=$(timeline | grep -c "Stream starting" || true)
+# A real viewer on this machine, over the encrypted port with the stream password.
+timeout $((soak + 120)) ffmpeg -nostdin -loglevel error -rtsp_transport tcp \
+  -i "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/camera" -t "$soak" -map 0:v -f null - \
+  -progress "$work/soak.progress" || true
+frames=$(grep -E '^frame=' "$work/soak.progress" | tail -1 | cut -d= -f2)
+frames=${frames:-0}
+need=$(python3 -c "print(int(0.8 * $fps * $soak))")
+echo "    the viewer got $frames frames (needs at least $need)"
+starts_after=$(timeline | grep -c "Stream starting" || true)
+(( frames >= need )) || { echo "FAIL: frames stopped coming during the long run"; timeline | tail -20; exit 1; }
+(( starts_after == starts_before )) || { echo "FAIL: the stream restarted during the long run"; timeline | tail -20; exit 1; }
+if timeline | grep -E "No video for over|restarted .* times|Stream stopped with a problem"; then
+  echo "FAIL: the stream had problems during the long run"; exit 1
+fi
 
 echo "==> 4/6 Updating over the existing install, then booting without the stick"
 pkill -f "ezcam-smoke-$$" || true
