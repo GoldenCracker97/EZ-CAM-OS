@@ -37,6 +37,17 @@ async function refresh() {
       form.hostname.value = s.settings.hostname;
       form.wifi_ssid.value = s.settings.wifi_ssid;
       form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
+      form.wifi_country.value = s.settings.wifi_country;
+      if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
+        form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
+      }
+      form.framerate.value = s.settings.framerate;
+      form.stream_encryption.checked = form.stream_encryption.defaultChecked = s.settings.stream_encryption;
+      $("web_password_state").textContent = s.settings.web_password_set ? "(set)" : "(none: anyone on your network can open this page)";
+      $("stream_password_state").textContent = s.settings.stream_password_set ? "(set)" : "(none: anyone on your network can watch)";
+      $("hotspot_password_state").textContent = s.settings.hotspot_password_default ? "(still the default, ezcamsetup)" : "(changed)";
+      form.remove_web_password.disabled = !s.settings.web_password_set;
+      form.remove_stream_password.disabled = !s.settings.stream_password_set;
       if (![...sel.options].some((o) => o.value === s.settings.camera)) {
         sel.add(new Option(`${s.settings.camera} (not connected)`, s.settings.camera));
       }
@@ -85,6 +96,7 @@ async function post(values) {
   if (data.stick_message) msgs.push(data.stick_message);
   if (data.warnings && data.warnings.length) msgs.push(...data.warnings);
   $("save_result").textContent = msgs.join(" ");
+  return data;
 }
 
 $("copy").addEventListener("click", async () => {
@@ -107,8 +119,24 @@ $("settings").addEventListener("submit", (e) => {
   if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
   if (f.video_bitrate_mbps.value) values.video_bitrate_mbps = f.video_bitrate_mbps.value;
   if (f.hostname.value) values.hostname = f.hostname.value;
-  post(values);
-  f.wifi_password.value = "";
+  if (f.wifi_country.value) values.wifi_country = f.wifi_country.value;
+  values.framerate = f.framerate.value;
+  values.stream_encryption = f.stream_encryption.checked;
+  // Password boxes: empty means "leave as it is"; the tick boxes remove a password.
+  if (f.setup_hotspot_password.value) values.setup_hotspot_password = f.setup_hotspot_password.value;
+  if (f.remove_web_password.checked) values.web_password = "";
+  else if (f.web_password.value) values.web_password = f.web_password.value;
+  if (f.remove_stream_password.checked) values.stream_password = "";
+  else if (f.stream_password.value) values.stream_password = f.stream_password.value;
+  const protection = "web_password" in values || "stream_password" in values
+    || values.stream_encryption !== f.stream_encryption.defaultChecked;
+  post(values).then((data) => {
+    if (!data.ok) return;
+    for (const name of ["wifi_password", "web_password", "stream_password", "setup_hotspot_password"]) f[name].value = "";
+    // The stream address, the preview and the login all follow these: load the page afresh.
+    if (protection) setTimeout(() => location.reload(), 1500);
+    else { settingsLoaded = false; refresh(); }
+  }).catch(() => { $("save_result").textContent = "Could not reach the box."; });
 });
 
 $("reboot").addEventListener("click", async () => {

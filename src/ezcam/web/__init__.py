@@ -12,13 +12,17 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
 
 from ..apply import actions_for
-from ..config import load_saved, to_text
+from ..config import Config, load_saved, parse, to_text
 from ..configsource import apply_text
 from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, summarize
 
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "video_bitrate_mbps", "hostname", "camera", "mic"}
+# Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
+# without a password those would let anyone on the network give themselves a login to the box.
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "framerate",
+                 "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
+                 "stream_encryption"}
 CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt",
                  "/library/test/success.html"]
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
@@ -85,9 +89,15 @@ def create_app(system) -> Flask:
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate)
         out["version"] = system.version()
-        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "hostname": cfg.hostname,
-                           "video_bitrate_mbps": cfg.video_bitrate_mbps, "camera": cfg.camera,
-                           "mic": cfg.mic}
+        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
+                           "video_bitrate_mbps": cfg.video_bitrate_mbps,
+                           "framerate": "auto" if cfg.framerate is None else str(cfg.framerate),
+                           "camera": cfg.camera, "mic": cfg.mic,
+                           "stream_encryption": cfg.stream_encryption,
+                           # passwords are never sent to the page, only whether they are set
+                           "web_password_set": bool(cfg.web_password),
+                           "stream_password_set": bool(cfg.stream_password),
+                           "hotspot_password_default": cfg.setup_hotspot_password == Config().setup_hotspot_password}
         return jsonify(out)
 
     @app.get("/api/cameras")
@@ -103,12 +113,21 @@ def create_app(system) -> Flask:
 
     def clean(values: dict) -> bool:
         """Only plain single-line text or numbers: a line break would add lines to ezcam.conf."""
-        return all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
-                   and not any(ord(c) < 32 or ord(c) == 127 for c in str(v)) for v in values.values())
+        return all(isinstance(v, bool) if k == "stream_encryption" else
+                   isinstance(v, (str, int, float)) and not isinstance(v, bool)
+                   and not any(ord(c) < 32 or ord(c) == 127 for c in str(v)) for k, v in values.items())
+
+    def problems(current: Config, merged: Config) -> list[str]:
+        """What the settings file reader would complain about in the new values (and not in the old)."""
+        before = parse(to_text(current)).warnings
+        return [w.split(";")[0].strip() for w in parse(to_text(merged)).warnings if w not in before]
 
     def save(values: dict, apply: bool = True) -> dict:
         current = config()
-        merged = dataclasses.replace(current, **{k: str(v) for k, v in values.items()})
+        merged = dataclasses.replace(current, **{k: v if isinstance(v, bool) else str(v) for k, v in values.items()})
+        wrong = problems(current, merged)
+        if wrong:
+            return {"ok": False, "error": "Not saved. " + " ".join(wrong)}
         result = apply_text(to_text(merged), system.saved_config_path())
         actions = actions_for(result.changed) if apply else []
         if actions:
@@ -123,7 +142,8 @@ def create_app(system) -> Flask:
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not data or set(data) - SETTINGS_KEYS or not clean(data):
             return jsonify({"ok": False, "error": "Unknown or missing settings"}), 400
-        return jsonify(save(data))
+        result = save(data)
+        return jsonify(result), 200 if result["ok"] else 400
 
     @app.post("/api/setup-wifi")
     def api_setup_wifi():
@@ -135,6 +155,8 @@ def create_app(system) -> Flask:
         # Only save here: switching the radio now would cut the hotspot before this reply
         # arrives. The restart applies the new settings.
         out = save(values, apply=False)
+        if not out["ok"]:
+            return jsonify(out), 400
         system.reboot_soon()
         return jsonify(out)
 

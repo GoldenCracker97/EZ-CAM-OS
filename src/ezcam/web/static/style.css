@@ -33,3 +33,8 @@ a { color: var(--accent); }
 pre { white-space: pre-wrap; font-size: .75rem; max-height: 24rem; overflow: auto; }
 #update_latest { margin: .25rem 0 .7rem; }
 #update_install { margin-right: .4rem; }
+
+fieldset { border: 1px solid var(--line, #d0d7de); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px 12px; }
+legend { font-weight: 600; padding: 0 6px; }
+label.check { display: flex; align-items: center; gap: 8px; }
+label.check input { width: auto; margin: 0; }

@@ -96,7 +96,7 @@ OBS works the same way (Media Source, untick Local File).
 Either:
 
 - **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. A new file **replaces** all the old settings, and anything you leave out goes back to its default.
-- **Use the status page:** `http://ezcam.local` → Settings. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
+- **Use the status page:** `http://ezcam.local` → Settings. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
 
 ## Choosing the camera
 
@@ -124,7 +124,7 @@ If the chosen microphone is unplugged, the box switches back to the automatic ch
 
 ## Security
 
-Out of the box, anyone on your home network can watch the stream and open the status page. The box can't be reached from the internet unless you forward a port to it on your router (don't). To lock it down, add these to `ezcam.conf`:
+Out of the box, anyone on your home network can watch the stream and open the status page. The box can't be reached from the internet unless you forward a port to it on your router (don't). To lock it down, set these under **Settings → Protection** on the status page, or add them to `ezcam.conf`:
 
 ```
 stream_password = MyStreamPass1
