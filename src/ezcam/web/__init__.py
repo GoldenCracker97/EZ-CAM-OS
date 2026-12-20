@@ -58,6 +58,7 @@ def quiet_request_log() -> None:
 
 def create_app(system) -> Flask:
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
     sample: dict = {"prev": None}
 
     def config():
@@ -354,7 +355,9 @@ def create_app(system) -> Flask:
     def api_overlay_upload(kind: str):
         if kind not in ("logo", "brb"):
             return Response("Not found", status=404)
-        data = request.get_data(cache=False)
+        if (request.content_length or 0) > OVERLAY_MAX_BYTES:       # refused before reading any of it
+            return jsonify({"ok": False, "error": "The picture is over 5 MB."}), 413
+        data = request.stream.read(OVERLAY_MAX_BYTES + 1)            # never more than the limit in memory
         if len(data) > OVERLAY_MAX_BYTES:
             return jsonify({"ok": False, "error": "The picture is over 5 MB."}), 413
         is_png, is_jpeg = data.startswith(b"\x89PNG\r\n\x1a\n"), data.startswith(b"\xff\xd8\xff")

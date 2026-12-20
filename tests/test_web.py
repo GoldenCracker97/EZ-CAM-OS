@@ -1096,3 +1096,22 @@ def test_recordings_api_estimates_the_recording_time(client, fake):
     assert e["available_bytes"] == 90_000_000_000 and e["hours"] == 16.4 and e["fits"] is True
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert 'id="storage_available"' in page and 'id="recording_estimate"' in page
+
+
+def test_overlay_upload_refuses_a_huge_body_without_reading_it(client, fake):
+    import io
+
+    from ezcam.web import OVERLAY_MAX_BYTES
+
+    body = io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\0" * (OVERLAY_MAX_BYTES + 100))
+    r = client.post("/api/overlay/logo", input_stream=body, content_type="image/png",
+                    environ_overrides={"CONTENT_LENGTH": str(10**10)})
+    assert r.status_code == 413
+    assert body.tell() <= OVERLAY_MAX_BYTES + 1           # never read past the limit
+
+
+def test_every_request_body_is_capped(client, fake):
+    from ezcam.web import OVERLAY_MAX_BYTES
+    r = client.post("/api/settings", data=b"{" + b" " * (OVERLAY_MAX_BYTES + 10) + b"}",
+                    content_type="application/json")
+    assert r.status_code == 413
