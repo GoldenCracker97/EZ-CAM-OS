@@ -11,6 +11,7 @@ HWDECODE_STATE = RUN_DIR / "hwdecode.json"
 FPS_LIMIT = RUN_DIR / "fps_limit.json"
 HEALTH_STATE = RUN_DIR / "health.json"
 AUDIO_STATE = RUN_DIR / "audio.json"
+TWITCH_CONTROL = RUN_DIR / "twitch.json"   # the page's Go live / Stop buttons
 USB_MOUNT_DIR = RUN_DIR / "usb"
 MEDIAMTX_CONFIG = RUN_DIR / "mediamtx.yml"
 MEDIAMTX_API = "http://127.0.0.1:9997"

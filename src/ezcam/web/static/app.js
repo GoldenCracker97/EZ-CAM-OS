@@ -51,6 +51,12 @@ async function refresh() {
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
     if (s.version) $("header_version").textContent = s.version;   // stays right if the page is open across an update
     $("encoder").textContent = s.encoder_label;
+    if (s.settings) {
+      $("twitch_card").hidden = s.settings.twitch_mode === "off";
+      $("twitch_state").textContent = s.twitch_label;
+      $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
+      $("twitch_stop").hidden = !s.twitch_live;
+    }
     $("decoding").textContent = s.decode_label || "";
     $("decoding").hidden = $("decoding_label").hidden = !s.decode_label;
     $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
@@ -92,6 +98,10 @@ async function refresh() {
       form.video_codec.value = s.settings.video_codec;
       form.srt_latency_ms.value = s.settings.srt_latency_ms;
       form.protocol.value = s.settings.protocol;
+      form.twitch_mode.value = s.settings.twitch_mode;
+      form.twitch_server.value = s.settings.twitch_server;
+      form.twitch_bitrate_mbps.value = s.settings.twitch_bitrate_mbps;
+      form.twitch_backup_minutes.value = s.settings.twitch_backup_minutes;
       if (!micLoaded) { showMic(s.settings.mic_muted, s.settings.mic_gain_db); micLoaded = true; }
       form.recording.checked = s.settings.recording;
       form.recording_mode.value = s.settings.recording_mode;
@@ -235,7 +245,8 @@ $("settings").addEventListener("submit", (e) => {
   // Only what was changed on this page is sent, so nothing else is touched.
   for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                       "srt_latency_ms", "protocol", "recording_mode", "recording_keep_hours",
-                      "recording_file_minutes", "recording_max_gb", "framerate",
+                      "recording_file_minutes", "recording_max_gb", "twitch_mode", "twitch_server",
+                      "twitch_bitrate_mbps", "twitch_backup_minutes", "framerate",
                       "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }
@@ -246,6 +257,8 @@ $("settings").addEventListener("submit", (e) => {
   if (f.setup_hotspot_password.value) values.setup_hotspot_password = f.setup_hotspot_password.value;
   if (f.remove_web_password.checked) values.web_password = "";
   else if (f.web_password.value) values.web_password = f.web_password.value;
+  if (f.remove_twitch_key.checked) values.twitch_stream_key = "";
+  else if (f.twitch_stream_key.value) values.twitch_stream_key = f.twitch_stream_key.value;
   if (f.remove_stream_password.checked) values.stream_password = "";
   else if (f.stream_password.value) values.stream_password = f.stream_password.value;
   if (!Object.keys(values).length) {
@@ -255,7 +268,7 @@ $("settings").addEventListener("submit", (e) => {
   const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
   post(values).then((data) => {
     if (!data.ok) return;
-    for (const name of ["wifi_password", "web_password", "stream_password", "setup_hotspot_password"]) f[name].value = "";
+    for (const name of ["wifi_password", "web_password", "stream_password", "setup_hotspot_password", "twitch_stream_key"]) f[name].value = "";
     f.remove_web_password.checked = f.remove_stream_password.checked = false;
     // The stream address, the preview and the login all follow these: load the page afresh.
     if (protection) setTimeout(() => location.reload(), 1500);
@@ -454,3 +467,15 @@ $("camera_reset").addEventListener("click", async () => {
 });
 $("tab-settings").addEventListener("click", loadCameraControls);
 loadCameraControls();
+
+
+// ---------- Twitch from the box ----------
+for (const [id, action] of [["twitch_go", "start"], ["twitch_stop", "stop"]]) {
+  $(id).addEventListener("click", async () => {
+    if (action === "start" && !confirm("Go live on Twitch straight from the box?")) return;
+    const r = await fetch("/api/twitch", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({action})});
+    const d = await r.json();
+    $("twitch_result").textContent = d.ok ? (action === "start" ? "Starting…" : "Stopping…") : d.error;
+  });
+}

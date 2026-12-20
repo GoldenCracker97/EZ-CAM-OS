@@ -39,6 +39,13 @@ recording_mode = streaming
 recording_keep_hours = 8
 recording_file_minutes = 10
 recording_max_gb = 0
+# straight to Twitch from the box: off, manual (button on the page), backup (when Streamlabs or OBS
+# drops out after streaming a while, for twitch_backup_minutes at most) or always
+twitch_mode = off
+twitch_stream_key =
+twitch_server = rtmps://live.twitch.tv/app
+twitch_bitrate_mbps = 6
+twitch_backup_minutes = 10
 # what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)
 protocol = both
 # SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets

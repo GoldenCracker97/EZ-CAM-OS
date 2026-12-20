@@ -1,0 +1,102 @@
+"""Straight to Twitch from the box (RTMP), as a backup or instead of Streamlabs.
+
+A second FFmpeg (ezcam-twitch.service) reads the box's own stream and re-encodes it at
+Twitch's bitrate on the graphics chip. The watchdog decides when it runs (TwitchControl).
+The stream key is never shown on the page and is masked in everything this logs.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+
+from .config import Config, load_saved
+from .encoder import EncoderChoice, from_dict, vaapi_encoder_args
+from .mediamtx import PLAIN_PORT, STREAM_USER, TLS_PORT
+from .paths import ENCODER_CACHE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
+from .state import read_json
+
+
+def source_url(cfg: Config) -> str:
+    login = f"{STREAM_USER}:{cfg.stream_password}@" if cfg.stream_password else ""
+    if cfg.stream_encryption:
+        return f"rtsps://{login}127.0.0.1:{TLS_PORT}/camera"
+    return f"rtsp://{login}127.0.0.1:{PLAIN_PORT}/camera"
+
+
+def build_twitch_command(cfg: Config, enc: EncoderChoice, fps: float) -> list[str]:
+    rate, gop = f"{cfg.twitch_bitrate_mbps}M", str(max(1, round(fps * 2)))    # Twitch wants a keyframe every 2 s
+    url = f"{cfg.twitch_server.rstrip('/')}/{cfg.twitch_stream_key}"
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin"]
+    if enc.kind == "vaapi":
+        cmd += ["-init_hw_device", f"vaapi=va:{RENDER_NODE}", "-hwaccel", "vaapi", "-hwaccel_device", "va",
+                "-hwaccel_output_format", "vaapi"]
+    cmd += ["-rtsp_transport", "tcp", "-i", source_url(cfg), "-map", "0:v:0", "-map", "0:a:0?"]
+    if enc.kind == "vaapi":
+        cmd += ["-vf", "scale_vaapi=format=nv12", *vaapi_encoder_args(rate, gop)]
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", rate, "-maxrate", rate,
+                "-bufsize", rate, "-g", gop, "-bf", "0", "-pix_fmt", "yuv420p"]
+    return cmd + ["-c:a", "copy", "-f", "flv", url]
+
+
+def mask(text: str, key: str) -> str:
+    return text.replace(key, "****") if key else text
+
+
+class TwitchControl:
+    """Decides whether the box streams to Twitch right now.
+
+    Backup is careful: it only takes over when Streamlabs or OBS had been watching for a while
+    (a real session) and then disappeared, because closing Streamlabs at the end of a stream
+    looks the same as a crash. It hands back as soon as Streamlabs returns, and stops after
+    twitch_backup_minutes either way.
+    """
+
+    def __init__(self, armed_after_s: float = 300):
+        self.armed_after_s = armed_after_s
+        self.manual = False
+        self.connected_since = None
+        self.last_viewer = None
+        self.backup_until = None
+        self.cancelled = False
+
+    def stop_backup(self) -> None:
+        self.cancelled = True
+
+    def backing_up(self, now: float) -> bool:
+        return self.backup_until is not None and now <= self.backup_until and not self.cancelled
+
+    def decide(self, now: float, cfg: Config, viewer: bool, streaming: bool) -> bool:
+        if viewer:
+            if self.connected_since is None:
+                self.connected_since, self.backup_until, self.cancelled = now, None, False
+            self.last_viewer = now
+        elif self.connected_since is not None:
+            if self.last_viewer - self.connected_since >= self.armed_after_s:
+                self.backup_until = now + cfg.twitch_backup_minutes * 60
+            self.connected_since = None
+        if cfg.twitch_mode == "off" or not cfg.twitch_stream_key or not streaming:
+            return False
+        if cfg.twitch_mode == "always":
+            return True
+        if cfg.twitch_mode == "manual":
+            return self.manual
+        return not viewer and self.backing_up(now)
+
+
+def main() -> int:
+    cfg = load_saved(SAVED_CONFIG).config
+    if not cfg.twitch_stream_key:
+        return 0
+    enc = from_dict(read_json(ENCODER_CACHE, {"kind": "software"}))
+    fps = float(((read_json(PIPELINE_STATE, {}).get("camera") or {}).get("fps")) or 30)
+    proc = subprocess.Popen(build_twitch_command(cfg, enc, fps), stderr=subprocess.PIPE, text=True,
+                            errors="replace")
+    for line in proc.stderr:                     # FFmpeg names the URL, key included, in its errors
+        sys.stderr.write(mask(line, cfg.twitch_stream_key))
+        sys.stderr.flush()
+    return proc.wait()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

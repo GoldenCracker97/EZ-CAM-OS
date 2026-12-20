@@ -27,6 +27,11 @@ class Config:
     recording_keep_hours: int = 8  # oldest recordings are deleted after this
     recording_file_minutes: int = 10  # each recording file covers this long
     recording_max_gb: int = 0  # 0: no cap other than keeping a tenth of the partition free
+    twitch_mode: str = "off"  # straight to Twitch: off, manual, backup or always
+    twitch_stream_key: str = ""  # never shown on the page
+    twitch_server: str = "rtmps://live.twitch.tv/app"
+    twitch_bitrate_mbps: int = 6
+    twitch_backup_minutes: int = 10  # backup stops after this long
     protocol: str = "both"  # what viewers can use: both, rtsp or srt
     srt_latency_ms: int = 300  # time SRT has to resend lost packets; more rides out longer WiFi dips
     video_codec: str = "h264"  # h264, or hevc (H.265): a better picture at the same bitrate  # holds the sound back to line it up with the picture
@@ -192,6 +197,32 @@ def parse(text: str) -> ParseResult:
             bad("recording_mode", "must be streaming or always")
     for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 60, "minutes"),
                                  ("recording_max_gb", 0, 2000, "GB")):
+        if key in raw:
+            v = raw[key]
+            if v.isascii() and v.isdigit() and low <= int(v) <= high:
+                values[key] = int(v)
+            else:
+                bad(key, f"must be a whole number of {unit} from {low} to {high}")
+
+    if "twitch_mode" in raw:
+        v = raw["twitch_mode"].strip().lower()
+        if v in ("off", "manual", "backup", "always"):
+            values["twitch_mode"] = v
+        else:
+            bad("twitch_mode", "must be off, manual, backup or always")
+    if "twitch_stream_key" in raw:
+        v = raw["twitch_stream_key"]
+        if re.fullmatch(r"[A-Za-z0-9_.?=&-]{0,200}", v):
+            values["twitch_stream_key"] = v
+        else:
+            bad("twitch_stream_key", "has characters a Twitch stream key never has")
+    if raw.get("twitch_server"):
+        v = raw["twitch_server"].strip()
+        if re.fullmatch(r"rtmps?://[A-Za-z0-9.:/_-]+", v):
+            values["twitch_server"] = v
+        else:
+            bad("twitch_server", "must start with rtmp:// or rtmps://")
+    for key, low, high, unit in (("twitch_bitrate_mbps", 1, 10, "Mbps"), ("twitch_backup_minutes", 1, 120, "minutes")):
         if key in raw:
             v = raw[key]
             if v.isascii() and v.isdigit() and low <= int(v) <= high:
@@ -383,6 +414,13 @@ def to_text(cfg: Config) -> str:
         f"{line('recording_keep_hours')}\n"
         f"{line('recording_file_minutes')}\n"
         f"{line('recording_max_gb')}\n"
+        "# straight to Twitch from the box: off, manual (button on the page), backup (when Streamlabs or OBS\n"
+        "# drops out after streaming a while, for twitch_backup_minutes at most) or always\n"
+        f"{line('twitch_mode')}\n"
+        f"{line('twitch_stream_key')}\n"
+        f"{line('twitch_server')}\n"
+        f"{line('twitch_bitrate_mbps')}\n"
+        f"{line('twitch_backup_minutes')}\n"
         "# what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)\n"
         f"{line('protocol')}\n"
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"

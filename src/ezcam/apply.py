@@ -12,6 +12,7 @@ STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protoc
                "recording_keep_hours", "recording_file_minutes"}
 SSH_KEYS = {"ssh_enabled", "ssh_password"}
 MIC_KEYS = {"mic_gain_db", "mic_muted"}       # sent to the running stream, no restart
+TWITCH_KEYS = {"twitch_mode", "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes"}
 ALL_ACTIONS = ["network", "pipeline", "ssh"]
 
 
@@ -27,6 +28,8 @@ def actions_for(changed: set[str]) -> list[str]:
         actions.append("ssh")
     if changed & MIC_KEYS and "pipeline" not in actions:
         actions.append("mic")
+    if changed & TWITCH_KEYS:
+        actions.append("twitch")
     return actions
 
 
@@ -40,6 +43,9 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
     if "pipeline" in actions:
         FPS_LIMIT.unlink(missing_ok=True)            # a settings change undoes a lowered frame rate
         run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if "twitch" in actions:
+        # A running Twitch output picks up the new key or bitrate; the watchdog starts or stops it.
+        run(["systemctl", "--no-block", "try-restart", "ezcam-twitch.service"])
     if "mic" in actions:
         from .control import set_mic
 

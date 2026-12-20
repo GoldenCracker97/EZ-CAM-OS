@@ -24,8 +24,9 @@ from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .config import load_saved
+from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
-from .paths import AUDIO_STATE, FPS_LIMIT, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
+from .paths import AUDIO_STATE, FPS_LIMIT, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import STREAMLABS_READER_TYPES, fetch_path_info
 
@@ -245,6 +246,42 @@ def listen_for_levels(levels, port: int = LEVELS_PORT) -> None:
         write_audio_state(levels, time.monotonic(), time.time())
 
 
+class TwitchRunner:
+    """Starts and stops ezcam-twitch.service as TwitchControl decides, and says so on the timeline."""
+
+    REASONS = {"always": "always on", "manual": "started on the page",
+               "backup": "backup: Streamlabs or OBS dropped out"}
+
+    def __init__(self, run=subprocess.run):
+        self.run = run
+        self.control = TwitchControl()
+        self.live = False
+        self.reason = None
+        self.stops_seen = 0
+
+    def update(self, now: float, cfg, viewer: bool, streaming: bool, control: dict) -> None:
+        self.control.manual = bool(control.get("manual"))
+        if int(control.get("stop_backup") or 0) > self.stops_seen:
+            self.stops_seen = int(control.get("stop_backup") or 0)
+            self.control.stop_backup()
+        want = self.control.decide(now, cfg, viewer, streaming)
+        if want == self.live:
+            return
+        self.live = want
+        if want:
+            self.reason = cfg.twitch_mode
+            self.run(["systemctl", "--no-block", "start", "ezcam-twitch.service"])
+            event(f"Live on Twitch from the box ({self.REASONS.get(cfg.twitch_mode, cfg.twitch_mode)})",
+                  "warning" if cfg.twitch_mode == "backup" else "info")
+        else:
+            self.reason = None
+            self.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])
+            event("Stopped streaming to Twitch from the box")
+
+    def state(self) -> dict:
+        return {"live": self.live, "reason": self.reason}
+
+
 class RecordingControl:
     """Switches backup recording on while Streamlabs or OBS is connected (recording_mode
     "streaming"), through the stream server's API. Looks again every `check_s`, because a
@@ -450,6 +487,8 @@ def main() -> int:
     drops = ViewerDropWatch()
     srt_watch = SrtWatch()
     recorder = RecordingControl(_api_get_camera_config, _api_set_record)
+    twitch = TwitchRunner()
+    subprocess.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])   # start from a known state
     levels = AudioLevels()
     threading.Thread(target=listen_for_levels, args=(levels,), daemon=True).start()
     mic_was_silent = False
@@ -498,6 +537,8 @@ def main() -> int:
         cfg = load_saved(SAVED_CONFIG).config
         data_ok = os.path.ismount(SAVED_CONFIG.parent)
         recorder.update(now, cfg, viewers.connected, data_ok)
+        twitch.update(now, cfg, viewers.connected, bool(info and info.get("ready")), read_json(TWITCH_CONTROL, {}))
+        snapshot["twitch"] = twitch.state()
         if data_ok and now - cleaned >= 60:
             cleaned = now
             n = cleanup(RECORDINGS_DIR, cfg.recording_max_gb)

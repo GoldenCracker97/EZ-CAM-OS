@@ -85,6 +85,12 @@ class FakeSystem:
     def reset_camera_controls(self):
         return False
 
+    def twitch_control(self):
+        return getattr(self, "_twitch", {"manual": False, "stop_backup": 0})
+
+    def set_twitch_control(self, data):
+        self._twitch = data
+
     def audio_state(self):
         return getattr(self, "audio", {})
 
@@ -256,13 +262,20 @@ def test_setup_wifi_does_not_switch_network_before_replying(client, fake):
 
 def test_status_includes_saved_settings(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", camera="HD Pro Webcam C920",
-                                           video_bitrate_mbps=20)))
+                                           video_bitrate_mbps=20, twitch_stream_key="live_secret_1")))
     s = client.get("/api/status").json["settings"]
-    assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both", "recording": True, "recording_mode": "streaming",
-                 "recording_keep_hours": 8, "recording_file_minutes": 10, "recording_max_gb": 0, "mic_gain_db": 0,
-                 "mic_muted": False, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
-                 "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
+    expected = {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
+                "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both",
+                "recording": True, "recording_mode": "streaming", "recording_keep_hours": 8,
+                "recording_file_minutes": 10, "recording_max_gb": 0, "mic_gain_db": 0, "mic_muted": False,
+                "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                "theme": "default", "web_password_set": False, "stream_password_set": False,
+                "hotspot_password_default": True, "twitch_mode": "off", "twitch_key_set": True}
+    assert {k: s.get(k) for k in expected} == expected
+    # Passwords and keys are never sent to the page, only whether they are set.
+    assert not {"wifi_password", "web_password", "stream_password", "setup_hotspot_password", "ssh_password",
+                "twitch_stream_key"} & set(s)
+    assert "hunter22" not in str(s) and "live_secret_1" not in str(s)
 
 
 def test_control_characters_rejected(client, fake):
@@ -941,3 +954,42 @@ def test_camera_card_on_the_settings_tab(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     settings = page[page.index('id="panel-settings"'):page.index('id="panel-system"')]
     assert 'id="camera_controls"' in settings and 'data-preset="dim"' in settings and 'id="camera_reset"' in settings
+
+
+# ---------- straight to Twitch (v0.1.9) ----------
+
+def test_twitch_key_is_never_shown(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", twitch_mode="manual", twitch_stream_key="live_secret_1")))
+    s = client.get("/api/status").json
+    assert s["settings"]["twitch_key_set"] is True and s["settings"]["twitch_mode"] == "manual"
+    assert "live_secret_1" not in client.get("/api/status").get_data(as_text=True)
+    assert "live_secret_1" not in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert "live_secret_1" not in client.get("/api/logs/download").get_data(as_text=True)
+
+
+def test_go_live_and_stop_buttons(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", twitch_mode="manual", twitch_stream_key="live_1")))
+    assert client.post("/api/twitch", json={"action": "start"}).json["ok"]
+    assert fake.twitch_control() == {"manual": True, "stop_backup": 0}
+    assert client.post("/api/twitch", json={"action": "stop"}).json["ok"]
+    assert fake.twitch_control() == {"manual": False, "stop_backup": 1}
+    assert client.post("/api/twitch", json={"action": "dance"}).status_code == 400
+
+
+def test_twitch_needs_a_key_before_going_live(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", twitch_mode="manual")))
+    r = client.post("/api/twitch", json={"action": "start"})
+    assert r.status_code == 409 and "stream key" in r.json["error"]
+
+
+def test_twitch_status_label(client, fake):
+    from ezcam.status import twitch_label
+
+    assert twitch_label(Config(), None) == "Off"
+    assert twitch_label(Config(twitch_mode="backup", twitch_stream_key="k"), {"live": False}) == \
+        "Ready as backup (if Streamlabs or OBS drops out)"
+    assert twitch_label(Config(twitch_mode="backup", twitch_stream_key="k"), {"live": True, "reason": "backup"}) == \
+        "Live from the box (backup)"
+    assert twitch_label(Config(twitch_mode="manual"), {"live": False}) == "Needs a stream key"
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="twitch_card"' in page and 'name="twitch_stream_key"' in page and 'name="twitch_mode"' in page

@@ -48,7 +48,20 @@ def health_summary(health: dict, now: float, max_age_s: float = 15) -> dict | No
             "dropped": stream.get("dropped"), "seconds": stream.get("seconds"),
             "stutter": bool(stream.get("stutter")), "restarts_last_hour": health.get("restarts_last_hour") or 0,
             "srt": health.get("srt") if isinstance(health.get("srt"), dict) else None,
-            "mic_silent_s": health.get("mic_silent_s") or 0}
+            "mic_silent_s": health.get("mic_silent_s") or 0,
+            "twitch": health.get("twitch") if isinstance(health.get("twitch"), dict) else None}
+
+
+def twitch_label(cfg: Config, state: dict | None) -> str:
+    if cfg.twitch_mode == "off":
+        return "Off"
+    if not cfg.twitch_stream_key:
+        return "Needs a stream key"
+    if state and state.get("live"):
+        return {"backup": "Live from the box (backup)", "manual": "Live from the box",
+                "always": "Live from the box"}.get(state.get("reason"), "Live from the box")
+    return {"backup": "Ready as backup (if Streamlabs or OBS drops out)", "manual": "Ready: press Go live",
+            "always": "Waiting for the camera"}[cfg.twitch_mode]
 
 
 def stutter_warning(health: dict | None) -> str | None:
@@ -158,6 +171,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
             "Software (emergency mode)" if pipeline.get("emergency") else "Software"),
         "decode_label": {"hardware": f"Hardware ({chip})", "processor": "Processor"}.get(
             pipeline.get("decoder")) if pipeline.get("camera") else None,
+        "twitch_label": twitch_label(cfg, (health or {}).get("twitch")),
+        "twitch_live": bool(((health or {}).get("twitch") or {}).get("live")),
         "network_label": "Wired (Ethernet)" if wired else (f"WiFi: {wifi['ssid']} ({wifi['signal']}%)" if wifi
                                                           else "Not connected"),
         "bitrate_mbps": round(bitrate, 1) if bitrate is not None else None,

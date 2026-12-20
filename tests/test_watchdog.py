@@ -425,3 +425,25 @@ def test_mic_silence_line():
     assert mic_silence_line(was_silent=True, silent_s=70) is None
     assert mic_silence_line(was_silent=True, silent_s=0) == ("The microphone has sound again", "info")
     assert mic_silence_line(was_silent=False, silent_s=10) is None
+
+
+# ---------- straight to Twitch (v0.1.9) ----------
+
+def test_twitch_runner_starts_and_stops_the_service(caplog):
+    import logging
+
+    from ezcam.config import Config
+    from ezcam.watchdog import TwitchRunner
+
+    ran = []
+    t = TwitchRunner(run=lambda args, **kw: ran.append(args))
+    cfg = Config(twitch_mode="manual", twitch_stream_key="live_1")
+    with caplog.at_level(logging.INFO):
+        t.update(0.0, cfg, viewer=False, streaming=True, control={"manual": True, "stop_backup": 0})
+        t.update(2.0, cfg, viewer=False, streaming=True, control={"manual": True, "stop_backup": 0})
+        t.update(4.0, cfg, viewer=False, streaming=True, control={"manual": False, "stop_backup": 0})
+    assert ran == [["systemctl", "--no-block", "start", "ezcam-twitch.service"],
+                   ["systemctl", "--no-block", "stop", "ezcam-twitch.service"]]
+    assert [r.message for r in caplog.records] == ["Live on Twitch from the box (started on the page)",
+                                                   "Stopped streaming to Twitch from the box"]
+    assert t.state() == {"live": False, "reason": None}

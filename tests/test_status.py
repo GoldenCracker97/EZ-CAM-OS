@@ -125,7 +125,7 @@ def test_health_summary_rounds_for_the_page():
     assert health_summary(SNAP, now=1004.0) == {
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
-        "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0}
+        "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None}
 
 
 def test_health_summary_ignores_old_or_missing_numbers():

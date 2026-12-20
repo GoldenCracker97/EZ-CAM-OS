@@ -31,7 +31,8 @@ RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
-                 "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted",
+                 "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
+                 "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
                  "recording_keep_hours", "recording_file_minutes", "recording_max_gb",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
@@ -134,6 +135,9 @@ def create_app(system) -> Flask:
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
                            "protocol": cfg.protocol, "recording": cfg.recording,
                            "mic_gain_db": cfg.mic_gain_db, "mic_muted": cfg.mic_muted,
+                           "twitch_mode": cfg.twitch_mode, "twitch_key_set": bool(cfg.twitch_stream_key),
+                           "twitch_server": cfg.twitch_server, "twitch_bitrate_mbps": cfg.twitch_bitrate_mbps,
+                           "twitch_backup_minutes": cfg.twitch_backup_minutes,
                            "recording_mode": cfg.recording_mode, "recording_keep_hours": cfg.recording_keep_hours,
                            "recording_file_minutes": cfg.recording_file_minutes,
                            "recording_max_gb": cfg.recording_max_gb,
@@ -291,6 +295,26 @@ def create_app(system) -> Flask:
         # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60.
         save({"framerate": "auto" if preset == "bright" else "30"})
         event(f"Lighting preset: {PRESET_NAMES[preset]}")
+        return jsonify({"ok": True})
+
+    @app.post("/api/twitch")
+    def api_twitch():
+        data = request.get_json(silent=True)
+        action = data.get("action") if isinstance(data, dict) else None
+        if action not in ("start", "stop"):
+            return jsonify({"ok": False, "error": "Unknown action"}), 400
+        cfg = config()
+        if action == "start" and not cfg.twitch_stream_key:
+            return jsonify({"ok": False, "error": "Add your Twitch stream key under Settings first."}), 409
+        control = dict(system.twitch_control())
+        if action == "start":
+            control["manual"] = True
+        else:
+            control["manual"] = False
+            control["stop_backup"] = int(control.get("stop_backup") or 0) + 1     # also ends a running backup
+        system.set_twitch_control(control)
+        event("Go live on Twitch pressed on the status page" if action == "start"
+              else "Stop streaming to Twitch pressed on the status page")
         return jsonify({"ok": True})
 
     @app.get("/api/audio")

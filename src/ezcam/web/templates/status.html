@@ -77,6 +77,16 @@
       <ul id="warnings" class="warnings"></ul>
     </section>
 
+    <section class="card" id="twitch_card" hidden>
+      <h2>Twitch from the box</h2>
+      <p id="twitch_state">–</p>
+      <p><button id="twitch_go" type="button">Go live on Twitch</button>
+        <button id="twitch_stop" type="button" class="quiet">Stop</button>
+        <span id="twitch_result" class="hint"></span></p>
+      <p class="hint">Streams this camera and microphone straight to your channel, without Streamlabs or OBS:
+        no overlays or scenes. Don't use it while Streamlabs or OBS is live on the same channel.</p>
+    </section>
+
     <section class="card">
       <h2>Microphone</h2>
       <div id="mic_meter" class="meter level" role="meter" aria-label="Microphone level" aria-valuemin="-60" aria-valuemax="0">
@@ -179,6 +189,25 @@
           <label>Sound delay (ms, 0–2000) <input name="audio_delay_ms" type="number" min="0" max="2000" step="10" placeholder="unchanged"></label>
           <p class="hint">If the sound comes before the picture in Streamlabs or OBS, hold it back by this much.
             Start around 100 and adjust.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Straight to Twitch</legend>
+          <label>Mode
+            <select name="twitch_mode">
+              <option value="off">Off</option>
+              <option value="manual">Manual: Go live button on the Live tab</option>
+              <option value="backup">Backup: take over if Streamlabs or OBS drops out mid-stream</option>
+              <option value="always">Always: the box is the streamer</option>
+            </select>
+          </label>
+          <label>Stream key <input name="twitch_stream_key" type="password" placeholder="unchanged" autocomplete="off"></label>
+          <label class="check"><input type="checkbox" name="remove_twitch_key"> Remove the stream key</label>
+          <label>Bitrate (Mbps, 1–10) <input name="twitch_bitrate_mbps" type="number" min="1" max="10" placeholder="unchanged"></label>
+          <label>Backup lasts at most (minutes, 1–120) <input name="twitch_backup_minutes" type="number" min="1" max="120" placeholder="unchanged"></label>
+          <label>Server <input name="twitch_server" autocomplete="off" placeholder="rtmps://live.twitch.tv/app"></label>
+          <p class="hint">The key is on Twitch under Creator Dashboard, Settings, Stream. It is never shown here.
+            Backup only takes over after Streamlabs or OBS had been connected for 5 minutes, so closing it at the
+            end of a stream starts the box for at most the time above. Use Stop on the Live tab to end it.</p>
         </fieldset>
         <fieldset>
           <legend>Backup recording</legend>
