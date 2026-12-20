@@ -1,7 +1,8 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let settingsLoaded = false;
-let loadedSettings = null;   // what the box had saved when the form was filled in
+let loadedSettings = null;
+let lastDevices = null;      // the device names from the last status, to notice plugging   // what the box had saved when the form was filled in
 
 // ---------- tabs ----------
 const TABS = ["live", "settings", "system"];
@@ -37,6 +38,12 @@ function fmtUptime(s) {
 async function refresh() {
   try {
     const s = await (await fetch("/api/status")).json();
+    const devices = JSON.stringify(s.devices || {});
+    if (lastDevices !== null && devices !== lastDevices) {      // a camera or mic was plugged in or out
+      loadCameras().catch(() => {});
+      loadMics().catch(() => {});
+    }
+    lastDevices = devices;
     const live = $("live");
     live.textContent = s.camera_label;
     live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
@@ -158,19 +165,27 @@ async function loadCameras() {
   const pip = document.querySelector("select[name=pip_camera]"), keep = pip.value;
   pip.replaceChildren(new Option("None", ""), ...cams.filter((c) => c.kind !== "auto").map((c) => new Option(c.name, c.name)));
   pip.value = keep;
-  const sel = $("camera_select");
+  const sel = $("camera_select"), was = sel.value;
   sel.replaceChildren(...cams.map((c) => {
     const o = document.createElement("option");
     o.value = c.name;
     o.textContent = c.kind === "auto" ? "Automatic (Cam Link first)" : `${c.name} (${c.kind === "camlink" ? "Cam Link" : "webcam"})`;
     return o;
   }));
+  keepChoice(sel, was);
+}
+
+// After the list is rebuilt, keep what was chosen; a chosen device that is unplugged stays listed.
+function keepChoice(sel, value) {
+  if (!value) return;
+  if (![...sel.options].some((o) => o.value === value)) sel.add(new Option(`${value} (not connected)`, value));
+  sel.value = value;
 }
 
 const MIC_LABELS = {"webcam-mic": " (webcam)", "camera-audio": " (camera's HDMI audio)", "usb-mic": ""};
 
 async function loadMics() {
-  const mics = await (await fetch("/api/mics")).json();
+  const mics = await (await fetch("/api/mics")).json(), was = $("mic_select").value;
   $("mic_select").replaceChildren(...mics.map((m) => {
     const o = document.createElement("option");
     o.value = m.name;
@@ -178,6 +193,7 @@ async function loadMics() {
       : m.kind === "none" ? "No microphone (silent)" : m.name + (MIC_LABELS[m.kind] || "");
     return o;
   }));
+  keepChoice($("mic_select"), was);
 }
 
 async function post(values) {

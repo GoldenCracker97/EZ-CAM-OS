@@ -1115,3 +1115,10 @@ def test_every_request_body_is_capped(client, fake):
     r = client.post("/api/settings", data=b"{" + b" " * (OVERLAY_MAX_BYTES + 10) + b"}",
                     content_type="application/json")
     assert r.status_code == 413
+
+
+# ---------- device lists for the page (v0.2.0) ----------
+
+def test_status_lists_devices_so_the_page_can_follow_plugging(client):
+    d = client.get("/api/status").get_json()["devices"]
+    assert d == {"cameras": [WEBCAM.name], "mics": ["AT2020USB+", "Cam Link 4K"]}
