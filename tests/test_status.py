@@ -125,7 +125,7 @@ def test_health_summary_rounds_for_the_page():
     assert health_summary(SNAP, now=1004.0) == {
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
-        "stutter": True}
+        "stutter": True, "restarts_last_hour": 0}
 
 
 def test_health_summary_ignores_old_or_missing_numbers():
@@ -165,3 +165,41 @@ def test_decode_label():
     assert summary(dict(mjpg, decoder="hardware"))["decode_label"] == "Hardware (Intel)"
     assert summary(dict(mjpg, decoder="processor"))["decode_label"] == "Processor"
     assert summary({"status": "no_camera", "camera": None})["decode_label"] is None
+
+
+# ---------- which graphics chip, and the network ----------
+
+def test_encoder_label_names_the_graphics_chip():
+    assert summary(dict(PIPE_CAMLINK, encoder_driver="iHD"))["encoder_label"] == "Hardware (Intel)"
+    assert summary(dict(PIPE_CAMLINK, encoder_driver="radeonsi"))["encoder_label"] == "Hardware (AMD)"
+    assert summary(dict(PIPE_CAMLINK, encoder="software"))["encoder_label"] == "Software"
+    mjpg = dict(PIPE_CAMLINK, camera=dict(PIPE_CAMLINK["camera"], pixfmt="MJPG"), decoder="hardware",
+                encoder_driver="radeonsi")
+    assert summary(mjpg)["decode_label"] == "Hardware (AMD)"
+
+
+def test_network_label():
+    assert summary(wifi={"ssid": "Home", "signal": 70})["network_label"] == "WiFi: Home (70%)"
+    assert summary(wifi=None)["network_label"] == "Not connected"
+    s = summarize(Config(), PIPE_CAMLINK, CFG_STATE, None, {"ssid": "Home", "signal": 70}, 1.0, None,
+                  wired={"name": "Wired connection 1"})
+    assert s["network_label"] == "Wired (Ethernet)"
+
+
+def test_lowered_frame_rate_and_restarts_are_warned_about():
+    s = summary(dict(PIPE_CAMLINK, fps_limit={"limit": 30, "from": 60}))
+    assert "Frame rate lowered to 30 fps because the box could not keep up at 60 fps." in " ".join(s["warnings"])
+    s = summary(health={"camera_fps": 30.0, "encode_fps": 30.0, "repeated": 0, "dropped": 0, "seconds": 5,
+                        "stutter": False, "expected_fps": 30.0, "restarts_last_hour": 5})
+    assert any("restarted 5 times in the last hour" in w for w in s["warnings"])
+
+
+def test_software_encoding_is_flagged_as_emergency_mode():
+    s = summary(dict(PIPE_CAMLINK, encoder="software", emergency=True))
+    assert s["encoder_label"] == "Software (emergency mode)"
+    assert any(w.startswith("No hardware video encoder") for w in s["warnings"])
+
+
+def test_decode_cap_is_explained():
+    s = summary(dict(PIPE_CAMLINK, decode_cap={"limit": 30, "from": 60.0}))
+    assert any(w.startswith("Using 30 fps: 60 fps from this camera needs the graphics chip to decode") for w in s["warnings"])

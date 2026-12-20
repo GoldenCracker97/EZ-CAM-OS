@@ -9,6 +9,7 @@
 <body>
   <header>
     <h1>EZCam</h1>
+    <span class="version" id="header_version" title="Installed version">{{ version }}</span>
     <span id="live" class="pill pill-off">Starting…</span>
     <nav class="tabs" role="tablist" aria-label="Sections">
       <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Live</button>
@@ -58,7 +59,7 @@
         <dt id="decoding_label" hidden>Decoding</dt><dd id="decoding" hidden>–</dd>
         <dt>Bitrate</dt><dd id="bitrate">–</dd>
         <dt>Streamlabs</dt><dd id="streamlabs">–</dd>
-        <dt>WiFi</dt><dd id="wifi">–</dd>
+        <dt>Network</dt><dd id="wifi">–</dd>
         <dt>Settings from</dt><dd id="source">–</dd>
         <dt>Up for</dt><dd id="uptime">–</dd>
       </dl>

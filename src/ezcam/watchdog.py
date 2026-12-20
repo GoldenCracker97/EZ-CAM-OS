@@ -12,18 +12,21 @@ import logging
 import os
 import subprocess
 import time
+from pathlib import Path
 
 from .devices import list_cameras, list_mics
 from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
-from .paths import HEALTH_STATE, PIPELINE_STATE
-from .state import read_json
+from .config import load_saved
+from .paths import FPS_LIMIT, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG
+from .state import read_json, write_json_atomic
 from .status import STREAMLABS_READER_TYPES, fetch_path_info
 
 log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
 HEALTH_LOG_S = 60
+RESTART_CHECK_S = 60
 
 
 class StallDetector:
@@ -112,6 +115,80 @@ class HealthReporter:
                 "stream": dict(stream, expected_fps=self.expected_fps) if stream else None}
 
 
+def hang_protection_line(sys_root: Path = Path("/sys")) -> tuple[str, str]:
+    identity = _read_text(sys_root / "class" / "watchdog" / "watchdog0" / "identity")
+    if identity:
+        return f"Hang protection: on ({identity})", "info"
+    return "Hang protection: this hardware has no watchdog the box can use", "info"
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+class FpsGuard:
+    """Steps an automatic frame rate down to 30 when the box itself cannot keep up.
+
+    Only when the picture stutters while the processor is nearly full, for a whole
+    minute: then it is the box, not the camera or the network.
+    """
+
+    def __init__(self, hold_s: float = 60, cpu_limit: float = 90, step_to: int = 30):
+        self.hold_s, self.cpu_limit, self.step_to = hold_s, cpu_limit, step_to
+        self.since = None
+        self.fired = False
+
+    def feed(self, now: float, stream: dict | None, cpu, expected_fps, auto: bool) -> int | None:
+        bad = (auto and not self.fired and stream is not None and stream.get("stutter")
+               and isinstance(cpu, (int, float)) and cpu >= self.cpu_limit
+               and isinstance(expected_fps, (int, float)) and expected_fps > self.step_to)
+        if not bad:
+            self.since = None
+            return None
+        if self.since is None:
+            self.since = now
+        if now - self.since < self.hold_s:
+            return None
+        self.fired = True
+        return self.step_to
+
+
+class RestartWatch:
+    """Counts the stream service's automatic restarts (after a failure) over the last hour."""
+
+    def __init__(self, warn_at: int = 4, window_s: float = 3600):
+        self.warn_at, self.window_s = warn_at, window_s
+        self.last = None
+        self.times: list[float] = []
+        self.warned_at = None
+
+    def count(self, now: float) -> int:
+        self.times = [t for t in self.times if now - t <= self.window_s]
+        return len(self.times)
+
+    def update(self, now: float, n_restarts: int) -> str | None:
+        if self.last is not None and n_restarts > self.last:
+            self.times += [now] * (n_restarts - self.last)
+        self.last = n_restarts                       # a lower number: the counter was reset
+        n = self.count(now)
+        if n >= self.warn_at and (self.warned_at is None or now - self.warned_at >= self.window_s):
+            self.warned_at = now
+            return f"The stream has restarted {n} times in the last hour; the timeline shows why"
+        return None
+
+
+def _n_restarts() -> int | None:
+    try:
+        out = subprocess.run(["systemctl", "show", "-p", "NRestarts", "--value", "ezcam-pipeline.service"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        return int(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 class DeviceWatch:
     """Says when a camera or microphone is plugged in or out (names, as the page shows them)."""
 
@@ -184,6 +261,10 @@ def main() -> int:
         listener = None
     viewers = ViewerWatch()
     devices = DeviceWatch()
+    guard = FpsGuard()
+    restarts = RestartWatch()
+    restarts_checked = 0.0
+    event(*hang_protection_line())
     health_logged = time.monotonic()
     while True:
         state = read_json(PIPELINE_STATE, {})
@@ -208,7 +289,23 @@ def main() -> int:
                 else:
                     event(line, "warning" if line.startswith("Stutter:") else "info")
         snapshot = reporter.snapshot(time.time())
+        now = time.monotonic()
+        if now - restarts_checked >= RESTART_CHECK_S:
+            restarts_checked = now
+            n = _n_restarts()
+            warning = restarts.update(now, n) if n is not None else None
+            if warning:
+                event(warning, "warning")
+        snapshot["restarts_last_hour"] = restarts.count(now)
         write_snapshot(snapshot)
+        auto = load_saved(SAVED_CONFIG).config.framerate is None and not FPS_LIMIT.exists()
+        step = guard.feed(now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
+        if step:
+            fps = (camera or {}).get("fps")
+            write_json_atomic(FPS_LIMIT, {"limit": step, "from": fps})
+            event(f"The box could not keep up at {fps:g} fps (CPU {snapshot.get('cpu_percent')}%); lowering the "
+                  f"frame rate to {step} fps until the next restart or settings change", "warning")
+            subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
         if time.monotonic() - health_logged >= HEALTH_LOG_S:
             health_logged = time.monotonic()
             log.info(health_line(snapshot))

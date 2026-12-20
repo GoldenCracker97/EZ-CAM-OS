@@ -46,6 +46,9 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
     return (
         "# Written by EZ-RTSP-OS at each start of the stream server. Do not edit.\n"
         "logLevel: info\n"
+        "# Packets held for each viewer. The default (512) is half a second at 12 Mbps: a viewer\n"
+        "# whose WiFi dips for longer loses video (\"reader is too slow\").\n"
+        "writeQueueSize: 8192\n"
         "\n"
         "authMethod: internal\n"
         "authInternalUsers:\n"

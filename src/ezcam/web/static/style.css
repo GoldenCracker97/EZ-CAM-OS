@@ -37,6 +37,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 header { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; padding: .6rem 1.25rem 0; border-bottom: 1px solid var(--line); }
 h1 { font-size: 1.25rem; margin: 0 0 .5rem; letter-spacing: .02em; }
 header .pill { margin-bottom: .5rem; }
+header .version { margin: 0 0 .5rem -.5rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
 h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--heading); margin: 0 0 .75rem; }
 main { max-width: 1180px; margin: 0 auto; padding: 1rem; }
 .panel, .col { display: grid; gap: 1rem; align-content: start; min-width: 0; }

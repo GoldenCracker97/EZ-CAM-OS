@@ -20,7 +20,7 @@ from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_di
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import ENCODER_CACHE, HWDECODE_STATE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
+from .paths import ENCODER_CACHE, FPS_LIMIT, HWDECODE_STATE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
 
@@ -41,7 +41,9 @@ def plan_pipeline(
     mics: list[Mic],
     query_modes: Callable[[str], tuple[list[Mode], bool]],
     enc: EncoderChoice,
+    fps_limit: dict | None = None,
 ) -> PipelinePlan:
+    """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
     camera, fallback = select_camera(cameras, cfg.camera)
     audio, audio_fallback = choose_audio(mics, camera, cameras, cfg.mic)
     state = {
@@ -52,6 +54,11 @@ def plan_pipeline(
         "audio_fallback": audio_fallback,
         "audio_setting": cfg.mic,
         "encoder": enc.kind,
+        "encoder_driver": enc.driver,
+        "fps_limit": fps_limit if cfg.framerate is None and fps_limit else None,
+        # Hardware encoding is required; without it the processor encodes, capped at 30 fps.
+        "emergency": enc.kind != "vaapi",
+        "decode_cap": None,
         "decoder": None,
         "status": "no_camera",
         "updated_at": time.time(),
@@ -59,7 +66,19 @@ def plan_pipeline(
     if camera is None:
         return PipelinePlan(None, state)
     modes, interlaced = query_modes(camera.dev)
-    mode = choose_mode(modes, cfg.framerate)
+    framerate = cfg.framerate
+    if framerate is None and state["fps_limit"]:
+        framerate = state["fps_limit"]["limit"]
+    if framerate is None and state["emergency"]:
+        framerate = EMERGENCY_FPS
+    mode = choose_mode(modes, framerate)
+    hw_jpeg = enc.kind == "vaapi" and enc.mjpeg_hw_decode
+    if (mode is not None and framerate is None and mode.pixfmt == "MJPG" and mode.fps > CPU_DECODE_MAX_FPS
+            and not hw_jpeg):
+        # The processor alone cannot decode full-HD JPEG at 60 fps smoothly: without the
+        # graphics chip's decoder, an automatic frame rate stops at 30.
+        state["decode_cap"] = {"limit": CPU_DECODE_MAX_FPS, "from": mode.fps}
+        mode = choose_mode(modes, CPU_DECODE_MAX_FPS)
     state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind, "dev": camera.dev}
     if mode is None:
         state["status"] = "no_mode"
@@ -99,6 +118,9 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
     choice = probe()
     write_json_atomic(ENCODER_CACHE, to_dict(choice))
     log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)
+    if choice.kind != "vaapi":
+        event("No hardware video encoder found: EZ-RTSP-OS needs an Intel or AMD graphics chip. Streaming in "
+              "emergency mode on the processor, at 30 fps at most", "warning")
     if choice.kind == "vaapi" and not choice.mjpeg_hw_decode:
         # Webcam video is then decoded by the processor, which is heavy. Say why, once per start.
         for line in mjpeg_decode_report(choice.driver):
@@ -106,6 +128,8 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
     return choice
 
 
+CPU_DECODE_MAX_FPS = 30  # JPEG video decoded by the processor
+EMERGENCY_FPS = 30      # without a hardware encoder: the most a processor can be trusted with
 QUICK_FAIL_S = 30        # a stream that stops sooner than this counts as a failed start
 QUICK_FAILS_ALLOWED = 3
 
@@ -168,7 +192,7 @@ def main() -> int:
     while True:
         cfg = load_saved(SAVED_CONFIG).config
         enc = guard_hw_decode(_encoder())
-        plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc)
+        plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None))
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:

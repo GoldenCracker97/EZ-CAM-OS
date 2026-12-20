@@ -31,6 +31,7 @@ class Config:
     ssh_enabled: bool = False
     ssh_password: str = ""
     update_url: str = ""  # for testing: another server speaking the GitHub releases API
+    test_camera: bool = False  # for testing: load the kernel's virtual test camera
 
 
 # The looks the status page can have (style.css has the colours), with the name shown in its settings.
@@ -223,6 +224,13 @@ def parse(text: str) -> ParseResult:
         else:
             bad("ssh_enabled", "must be true or false")
 
+    if "test_camera" in raw:
+        v = raw["test_camera"].lower()
+        if v in _TRUE | _FALSE:
+            values["test_camera"] = v in _TRUE
+        else:
+            bad("test_camera", "must be true or false")
+
     if raw.get("update_url"):
         v = raw["update_url"]
         if re.match(r"^https?://[^\s]+$", v):
@@ -301,7 +309,8 @@ def to_text(cfg: Config) -> str:
         f"{line('ssh_enabled')}\n"
         "# needed (8+ characters) when ssh_enabled = true; user name is ezcam\n"
         f"{line('ssh_password')}\n"
-    ) + (f"# for testing: another server to get updates from\n{line('update_url')}\n" if cfg.update_url else "")
+    ) + (f"# for testing: another server to get updates from\n{line('update_url')}\n" if cfg.update_url else "") + (
+        f"# for testing: the kernel's virtual test camera\n{line('test_camera')}\n" if cfg.test_camera else "")
 
 
 def changed_keys(old: Config, new: Config) -> set[str]:

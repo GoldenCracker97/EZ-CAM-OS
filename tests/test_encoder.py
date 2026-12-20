@@ -134,3 +134,13 @@ def test_probe_decodes_a_422_picture_through_the_streams_own_steps():
     assert decode[decode.index("-hwaccel_output_format") + 1] == "vaapi"
     assert decode[decode.index("-vf") + 1] == "scale_vaapi=format=nv12"       # as pipeline.py converts
     assert "h264_vaapi" in decode and decode[-3:] == ["-f", "null", "-"]
+
+
+# ---------- AMD graphics ----------
+
+def test_amd_graphics_is_tried_after_intel():
+    from ezcam.encoder import DRIVERS
+
+    assert DRIVERS == ("iHD", "i965", "radeonsi")
+    c = probe(run=fake({"radeonsi"}), exists=yes)
+    assert (c.kind, c.driver) == ("vaapi", "radeonsi")
