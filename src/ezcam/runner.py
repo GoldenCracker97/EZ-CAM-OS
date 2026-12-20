@@ -10,7 +10,7 @@ import logging
 import os
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from .config import Config, load_saved
@@ -19,7 +19,7 @@ from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_di
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import ENCODER_CACHE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
+from .paths import ENCODER_CACHE, HWDECODE_STATE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
 
@@ -102,6 +102,41 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
     return choice
 
 
+QUICK_FAIL_S = 30        # a stream that stops sooner than this counts as a failed start
+QUICK_FAILS_ALLOWED = 3
+
+
+def note_stream_start(hw_decode: bool, now: float | None = None, path=HWDECODE_STATE) -> None:
+    """Remember when a stream with hardware JPEG decoding started (see guard_hw_decode)."""
+    state = read_json(path, {})
+    state["last_start"] = (time.time() if now is None else now) if hw_decode else None
+    write_json_atomic(path, state)
+
+
+def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=HWDECODE_STATE,
+                    cache=ENCODER_CACHE) -> EncoderChoice:
+    """Fall back to the processor when hardware JPEG decoding keeps failing.
+
+    It passes its start-up check, but a camera's real video could still upset it. When
+    streams with it stop within seconds of starting, three times in a row, it is turned
+    off until the box restarts.
+    """
+    if not enc.mjpeg_hw_decode:
+        return enc
+    now = time.time() if now is None else now
+    state = read_json(path, {})
+    last = state.get("last_start")
+    fails = state.get("quick_fails", 0) + 1 if last is not None and now - last < QUICK_FAIL_S else 0
+    write_json_atomic(path, {"quick_fails": fails, "last_start": None})
+    if fails < QUICK_FAILS_ALLOWED:
+        return enc
+    enc = replace(enc, mjpeg_hw_decode=False)
+    write_json_atomic(cache, to_dict(enc))
+    event("Hardware JPEG decoding kept failing; the processor decodes the camera's video until the box "
+          "restarts", "warning")
+    return enc
+
+
 _SOUND = {"usb-mic": "USB mic", "webcam-mic": "webcam mic", "camera-audio": "camera audio"}
 
 
@@ -110,7 +145,9 @@ def start_line(state: dict, enc: EncoderChoice) -> str:
     cam, audio = state["camera"], state.get("audio") or {}
     sound = f"{_SOUND[audio['kind']]} {audio.get('name')}" if audio.get("kind") in _SOUND else "none"
     return (f"Stream starting: {cam['name']}, {cam['width']}x{cam['height']} at {cam['fps']:g} fps "
-            f"({cam['pixfmt']}); sound: {sound}; encoder: {'hardware' if enc.kind == 'vaapi' else 'software'}")
+            f"({cam['pixfmt']}); sound: {sound}; encoder: {'hardware' if enc.kind == 'vaapi' else 'software'}"
+            + (f"; JPEG decoding: {'hardware' if enc.kind == 'vaapi' and enc.mjpeg_hw_decode else 'processor'}"
+               if cam["pixfmt"] == "MJPG" else ""))
 
 
 def waiting_line(state: dict) -> str:
@@ -124,13 +161,14 @@ def main() -> int:
     last_status = None
     while True:
         cfg = load_saved(SAVED_CONFIG).config
-        enc = _encoder()
+        enc = guard_hw_decode(_encoder())
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc)
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:
                 os.environ["LIBVA_DRIVER_NAME"] = enc.driver
             event(start_line(plan.state, enc))
+            note_stream_start("-hwaccel" in plan.command)
             log.info("Starting stream: %s", " ".join(plan.command))
             os.execvp(plan.command[0], plan.command)
         if plan.state["status"] != last_status:

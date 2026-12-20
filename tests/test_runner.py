@@ -13,6 +13,7 @@ WEBCAM = Camera("046d:085e@1-2", "HD Pro Webcam C920", "/dev/video2", "webcam", 
 USBMIC = Mic("Mic", "Yeti", "plughw:CARD=Mic,DEV=0", "1-3", "17a0", "0310")
 SW = EncoderChoice("software", None, False)
 VAAPI = EncoderChoice("vaapi", "iHD", False)
+HWDEC = EncoderChoice("vaapi", "iHD", True)
 
 
 def qm_camlink(dev):
@@ -188,11 +189,15 @@ def test_start_line_names_camera_picture_sound_and_encoder():
              "audio": {"kind": "usb-mic", "name": "AT2020USB+"}}
     assert runner.start_line(state, VAAPI) == (
         "Stream starting: Logitech BRIO, 1920x1080 at 60 fps (MJPG); sound: USB mic AT2020USB+; "
-        "encoder: hardware")
+        "encoder: hardware; JPEG decoding: processor")
+    assert runner.start_line(state, HWDEC).endswith("encoder: hardware; JPEG decoding: hardware")
     state["camera"]["fps"] = 29.97
     state["audio"] = {"kind": "silent", "name": None}
     assert runner.start_line(state, SW) == (
-        "Stream starting: Logitech BRIO, 1920x1080 at 29.97 fps (MJPG); sound: none; encoder: software")
+        "Stream starting: Logitech BRIO, 1920x1080 at 29.97 fps (MJPG); sound: none; encoder: software; "
+        "JPEG decoding: processor")
+    state["camera"]["pixfmt"] = "NV12"                        # nothing to decode: not mentioned
+    assert runner.start_line(state, VAAPI).endswith("(NV12); sound: none; encoder: hardware")
 
 
 def test_waiting_line_says_what_is_missing():
@@ -224,3 +229,53 @@ def test_main_puts_the_stream_start_on_the_timeline(monkeypatch, tmp_path, caplo
     lines = [r.message for r in caplog.records]
     assert any(m.startswith("Stream starting: Cam Link 4K, ") for m in lines)
     assert any(m.startswith("Starting stream: ffmpeg ") for m in lines)      # the full command stays in the details
+
+
+# ---------- hardware JPEG decoding falls back to the processor if it keeps failing ----------
+
+
+def test_hw_decode_stays_on_after_a_normal_run(tmp_path):
+    state, cache = tmp_path / "hwdecode.json", tmp_path / "encoder.json"
+    runner.note_stream_start(True, now=100.0, path=state)
+    assert runner.guard_hw_decode(HWDEC, now=500.0, path=state, cache=cache) == HWDEC     # ran for minutes
+
+
+def test_hw_decode_is_turned_off_after_three_quick_failures(tmp_path, caplog):
+    import logging
+
+    state, cache = tmp_path / "hwdecode.json", tmp_path / "encoder.json"
+    t = 100.0
+    enc = HWDEC
+    with caplog.at_level(logging.INFO):
+        for _ in range(3):
+            enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
+            assert enc.mjpeg_hw_decode is True
+            runner.note_stream_start(enc.mjpeg_hw_decode, now=t, path=state)
+            t += 8                                   # FFmpeg stopped a few seconds after starting
+        enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
+    assert enc == EncoderChoice("vaapi", "iHD", False)
+    assert read_json(cache, {})["mjpeg_hw_decode"] is False          # for the rest of this start
+    assert any("Hardware JPEG decoding kept failing" in r.message for r in caplog.records)
+
+
+def test_a_good_run_resets_the_count(tmp_path):
+    state, cache = tmp_path / "hwdecode.json", tmp_path / "encoder.json"
+    enc = HWDEC
+    for t in (100.0, 108.0):
+        enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
+        runner.note_stream_start(True, now=t, path=state)
+    enc = runner.guard_hw_decode(enc, now=900.0, path=state, cache=cache)      # a long, good run
+    runner.note_stream_start(True, now=900.0, path=state)
+    for t in (908.0, 916.0):
+        enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
+        runner.note_stream_start(True, now=t, path=state)
+    assert enc.mjpeg_hw_decode is True
+
+
+def test_quick_restarts_without_hw_decode_do_not_count(tmp_path):
+    state, cache = tmp_path / "hwdecode.json", tmp_path / "encoder.json"
+    enc = HWDEC
+    for t in (100.0, 105.0, 110.0, 115.0):
+        enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
+        runner.note_stream_start(False, now=t, path=state)                # e.g. the Cam Link: no JPEG
+    assert runner.guard_hw_decode(enc, now=120.0, path=state, cache=cache).mjpeg_hw_decode is True
