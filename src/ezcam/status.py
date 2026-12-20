@@ -113,6 +113,10 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     if pipeline.get("emergency"):
         warnings.append("No hardware video encoder was found. EZ-RTSP-OS needs an Intel or AMD graphics chip; "
                         "until then the processor encodes the stream at 30 fps at most, and it may stutter.")
+    cap = pipeline.get("decode_cap")
+    if cap:
+        warnings.append(f"Using {cap['limit']} fps: {cap['from']:g} fps from this camera needs the graphics chip to "
+                        "decode its video, and that is not available.")
     limit = pipeline.get("fps_limit")
     if limit:
         warnings.append(f"Frame rate lowered to {limit['limit']} fps because the box could not keep up at "

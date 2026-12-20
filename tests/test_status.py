@@ -198,3 +198,8 @@ def test_software_encoding_is_flagged_as_emergency_mode():
     s = summary(dict(PIPE_CAMLINK, encoder="software", emergency=True))
     assert s["encoder_label"] == "Software (emergency mode)"
     assert any(w.startswith("No hardware video encoder") for w in s["warnings"])
+
+
+def test_decode_cap_is_explained():
+    s = summary(dict(PIPE_CAMLINK, decode_cap={"limit": 30, "from": 60.0}))
+    assert any(w.startswith("Using 30 fps: 60 fps from this camera needs the graphics chip to decode") for w in s["warnings"])

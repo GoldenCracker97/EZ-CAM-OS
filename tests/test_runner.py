@@ -365,3 +365,22 @@ def test_missing_hardware_encoder_is_put_on_the_timeline(monkeypatch, tmp_path, 
     with caplog.at_level(logging.INFO):
         runner._encoder(exists=lambda p: True)
     assert any(r.levelname == "WARNING" and "No hardware video encoder" in r.message for r in caplog.records)
+
+
+# ---------- 60 fps JPEG video needs the graphics chip ----------
+
+def test_jpeg_video_above_30_fps_needs_hardware_decoding():
+    from ezcam.devices import Camera
+
+    brio = Camera("046d:085e@2-1", "Logitech BRIO", "/dev/video0", "webcam", "2-1", "046d", "085e")
+
+    def qm(dev):   # like the BRIO: 60 fps only as JPEG, 30 fps also uncompressed
+        return [Mode("MJPG", 1920, 1080, 60.0), Mode("MJPG", 1920, 1080, 30.0), Mode("NV12", 1920, 1080, 30.0)], False
+
+    p = plan_pipeline(Config(), [brio], [], qm, VAAPI)            # graphics chip can't decode JPEG
+    assert (p.state["camera"]["fps"], p.state["camera"]["pixfmt"]) == (30.0, "NV12")
+    assert p.state["decode_cap"] == {"limit": 30, "from": 60.0}
+    p = plan_pipeline(Config(), [brio], [], qm, HWDEC)            # it can: 60 fps
+    assert (p.state["camera"]["fps"], p.state["camera"]["pixfmt"], p.state["decode_cap"]) == (60.0, "MJPG", None)
+    p = plan_pipeline(Config(framerate=60), [brio], [], qm, VAAPI)   # chosen by the user: kept, but noted
+    assert p.state["camera"]["fps"] == 60.0 and p.state["decode_cap"] is None

@@ -44,6 +44,7 @@ async function refresh() {
     $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
     $("resolution").textContent = s.resolution || "–";
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
+    if (s.version) $("header_version").textContent = s.version;   // stays right if the page is open across an update
     $("encoder").textContent = s.encoder_label;
     $("decoding").textContent = s.decode_label || "";
     $("decoding").hidden = $("decoding_label").hidden = !s.decode_label;

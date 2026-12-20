@@ -58,6 +58,7 @@ def plan_pipeline(
         "fps_limit": fps_limit if cfg.framerate is None and fps_limit else None,
         # Hardware encoding is required; without it the processor encodes, capped at 30 fps.
         "emergency": enc.kind != "vaapi",
+        "decode_cap": None,
         "decoder": None,
         "status": "no_camera",
         "updated_at": time.time(),
@@ -71,6 +72,13 @@ def plan_pipeline(
     if framerate is None and state["emergency"]:
         framerate = EMERGENCY_FPS
     mode = choose_mode(modes, framerate)
+    hw_jpeg = enc.kind == "vaapi" and enc.mjpeg_hw_decode
+    if (mode is not None and framerate is None and mode.pixfmt == "MJPG" and mode.fps > CPU_DECODE_MAX_FPS
+            and not hw_jpeg):
+        # The processor alone cannot decode full-HD JPEG at 60 fps smoothly: without the
+        # graphics chip's decoder, an automatic frame rate stops at 30.
+        state["decode_cap"] = {"limit": CPU_DECODE_MAX_FPS, "from": mode.fps}
+        mode = choose_mode(modes, CPU_DECODE_MAX_FPS)
     state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind, "dev": camera.dev}
     if mode is None:
         state["status"] = "no_mode"
@@ -120,6 +128,7 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
     return choice
 
 
+CPU_DECODE_MAX_FPS = 30  # JPEG video decoded by the processor
 EMERGENCY_FPS = 30      # without a hardware encoder: the most a processor can be trusted with
 QUICK_FAIL_S = 30        # a stream that stops sooner than this counts as a failed start
 QUICK_FAILS_ALLOWED = 3

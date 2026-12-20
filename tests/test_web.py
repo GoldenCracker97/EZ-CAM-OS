@@ -728,3 +728,11 @@ def test_status_says_when_the_box_is_on_a_cable(client, fake):
 def test_page_row_is_called_network(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert "<dt>Network</dt>" in page
+
+
+# ---------- version in the header ----------
+
+def test_version_is_shown_at_the_top_of_every_tab(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    header = page[page.index("<header>"):page.index("</header>")]
+    assert '<span class="version" id="header_version" title="Installed version">v0.1.3</span>' in header

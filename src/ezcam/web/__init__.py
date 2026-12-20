@@ -105,7 +105,8 @@ def create_app(system) -> Flask:
                                preview_url=f"{scheme}://{bare_host()}:8889/camera",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
-                               stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES)
+                               stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
+                               version=system.version())
 
     @app.get("/api/status")
     def api_status():
