@@ -170,7 +170,15 @@ You can also just fix `ezcam.conf` on the stick and plug it in. A network cable 
 
 ## Updating
 
-Flash the newer installer `.iso` to a stick and boot from it once, just like the first install. It sees the existing install, replaces the system, and **keeps your saved settings**.
+**From the status page.** The **Update** card shows the installed version and tells you when a newer release is available. Click **Install update** and confirm. The box downloads the new version (about 700 MB), checks it, installs it next to the running one, and restarts. The stream keeps running until the restart, which takes about a minute. Your settings are kept. The box never updates by itself.
+
+If the new version doesn't start properly, the box goes back to the previous version on its own after two attempts, and the Update card says so. If a new version ever hangs without restarting, switch the box off and on twice to trigger the same fallback.
+
+**First time only: one more stick install.** Self-updating needs a drive layout with two system slots, which arrived in v0.1.3. A box installed with an older version shows "This box needs one install from a USB stick before it can update itself." Flash the newest installer `.iso` and boot the box from it once, just like the first install. It rearranges the drive and **keeps your saved settings**. After that, updates come from the status page.
+
+**From a stick, any time.** Booting the newest installer stick always works too: it replaces the system and keeps your saved settings.
+
+The box needs to reach `github.com` to find and download updates. It trusts what is published on this project's GitHub releases, checked against the release's checksums.
 
 ---
 
@@ -242,4 +250,6 @@ Test it in a virtual machine (needs QEMU and OVMF):
 tests/vm/smoke.sh out/ezcam-installer-*.iso
 ```
 
-CI builds the ISO on every push and attaches it to a GitHub release for `v*` tags.
+CI builds the ISO on every push. For `v*` tags it attaches the ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`) to the GitHub release.
+
+How self-update works: [docs/superpowers/specs/2026-12-20-self-update-design.md](docs/superpowers/specs/2026-12-20-self-update-design.md).
