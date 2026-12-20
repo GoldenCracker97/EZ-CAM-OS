@@ -497,3 +497,23 @@ def test_setup_page_refuses_a_wifi_password_that_cannot_work_and_does_not_restar
     r = client.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "short"})
     assert r.status_code == 400 and "wifi_password" in r.json["error"]
     assert not getattr(fake, "rebooted", False) and load_saved(fake.saved).config.wifi_ssid == ""
+
+
+# ---------- changes are only accepted when the page was opened by a local name ----------
+# (stops another website from changing settings through the visitor's browser by pointing
+# its own domain name at the box, a "DNS rebinding" attack)
+
+@pytest.mark.parametrize("host", ["ezcam.local", "192.168.1.50", "192.168.1.50:80", "10.42.0.1", "localhost",
+                                  "ezcam", "ezcam.lan", "ezcam.home.arpa", "[fe80::1]", "[fe80::1]:80"])
+def test_changes_accepted_from_local_names(client, fake, host):
+    r = client.post("/api/settings", json={"video_bitrate_mbps": 10}, headers={"Host": host})
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("host", ["evil.example.com", "ezcam.local.evil.com", "192.168.1.50.evil.com", "a.box"])
+def test_changes_refused_from_other_names(client, fake, host):
+    for path, body in (("/api/settings", {"video_bitrate_mbps": 10}), ("/api/reboot", {"confirm": True}),
+                       ("/api/update/install", {"confirm": True}), ("/api/setup-wifi", {"wifi_ssid": "X"})):
+        r = client.post(path, json=body, headers={"Host": host})
+        assert r.status_code == 403 and "ezcam.local" in r.json["error"]
+    assert not fake.saved.exists() and not getattr(fake, "rebooted", False)

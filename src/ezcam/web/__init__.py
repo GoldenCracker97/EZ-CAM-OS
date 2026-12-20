@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import hmac
+import ipaddress
 import json
 import logging
 import time
@@ -23,6 +24,7 @@ from ..status import bitrate_mbps, summarize
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
                  "stream_encryption"}
+LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")
 CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt",
                  "/library/test/success.html"]
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
@@ -45,7 +47,30 @@ def create_app(system) -> Flask:
         return load_saved(system.saved_config_path()).config
 
     def bare_host() -> str:
-        return (request.host or "").rsplit(":", 1)[0] if not (request.host or "").startswith("[") else request.host
+        host = request.host or ""
+        if host.startswith("["):                     # an IPv6 address, maybe with a port after it
+            return host.split("]")[0] + "]"
+        return host.rsplit(":", 1)[0]
+
+    @app.before_request
+    def local_names_only():
+        """Refuse changes when the page was reached through a public domain name.
+
+        A website can point its own name at the box's address and then talk to it from the
+        visitor's browser. Such a name is never an IP address or a home-network name.
+        """
+        if request.method != "POST":
+            return None
+        host = bare_host().lower()
+        try:
+            ipaddress.ip_address(host.strip("[]").split("%")[0])
+            return None
+        except ValueError:
+            pass
+        if "." not in host or host.endswith(LOCAL_SUFFIXES):
+            return None
+        return jsonify({"ok": False, "error": f"Open this page as http://{config().hostname}.local "
+                                              "or by the box's IP address to change anything."}), 403
 
     @app.before_request
     def require_password():
