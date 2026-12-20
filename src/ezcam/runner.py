@@ -106,15 +106,15 @@ QUICK_FAIL_S = 30        # a stream that stops sooner than this counts as a fail
 QUICK_FAILS_ALLOWED = 3
 
 
-def note_stream_start(hw_decode: bool, now: float | None = None, path=HWDECODE_STATE) -> None:
+def note_stream_start(hw_decode: bool, now: float | None = None, path=None) -> None:
     """Remember when a stream with hardware JPEG decoding started (see guard_hw_decode)."""
+    path = HWDECODE_STATE if path is None else path
     state = read_json(path, {})
     state["last_start"] = (time.time() if now is None else now) if hw_decode else None
     write_json_atomic(path, state)
 
 
-def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=HWDECODE_STATE,
-                    cache=ENCODER_CACHE) -> EncoderChoice:
+def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cache=None) -> EncoderChoice:
     """Fall back to the processor when hardware JPEG decoding keeps failing.
 
     It passes its start-up check, but a camera's real video could still upset it. When
@@ -123,6 +123,8 @@ def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=HWDECODE_
     """
     if not enc.mjpeg_hw_decode:
         return enc
+    path = HWDECODE_STATE if path is None else path
+    cache = ENCODER_CACHE if cache is None else cache
     now = time.time() if now is None else now
     state = read_json(path, {})
     last = state.get("last_start")

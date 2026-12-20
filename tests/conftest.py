@@ -7,3 +7,11 @@ def no_system_journal(monkeypatch, tmp_path):
     from ezcam import events
 
     monkeypatch.setattr(events, "JOURNAL_SOCKET", str(tmp_path / "no-journal-here"))
+
+
+@pytest.fixture(autouse=True)
+def no_real_run_dir(monkeypatch, tmp_path):
+    """The stream runner's state files must never land in the real /run (CI is not root)."""
+    from ezcam import runner
+
+    monkeypatch.setattr(runner, "HWDECODE_STATE", tmp_path / "hwdecode.json")
