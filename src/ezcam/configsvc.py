@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+from .events import event
 from .apply import ALL_ACTIONS, actions_for, run_actions
 from .config import load_saved, parse
 from .configsource import SystemMounter, apply_text, list_config_volumes, scan_sticks, sd_card_disks
@@ -49,8 +50,8 @@ def main(argv: list[str] | None = None) -> int:
         result = apply_text(found.text, SAVED_CONFIG)
         cfg, warnings, changed = result.config, scan_warnings + result.warnings, result.changed
         state = {"source": "usb", "stick_device": found.device, "stick_label": found.label}
-        log.info("Settings read from %s (%s); changed: %s", found.label or found.device, found.device,
-                 ", ".join(sorted(changed)) or "nothing")
+        event(f"Settings read from {found.label or found.device} ({found.device}); changed: "
+              + (", ".join(sorted(changed)) or "nothing"))
     elif mode == "scan":
         log.info("No settings file on the plugged-in drive; nothing changed")
         return 0

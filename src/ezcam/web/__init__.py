@@ -15,6 +15,8 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from ..apply import actions_for
 from ..config import THEMES, Config, load_saved, parse, to_text
 from ..configsource import apply_text
+from ..events import event
+from ..hwreport import span_of, span_title
 from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, health_summary, summarize
@@ -157,6 +159,8 @@ def create_app(system) -> Flask:
         if wrong:
             return {"ok": False, "error": "Not saved. " + " ".join(wrong)}
         result = apply_text(to_text(merged), system.saved_config_path())
+        if result.changed:                          # names only: values can be passwords
+            event("Settings changed on the status page: " + ", ".join(sorted(result.changed)))
         actions = actions_for(result.changed) if apply else []
         if actions:
             system.run_actions(actions, result.config)
@@ -195,6 +199,7 @@ def create_app(system) -> Flask:
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        event("Restart requested on the status page")
         system.reboot_soon()
         return jsonify({"ok": True})
 
@@ -231,11 +236,14 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "An update is already being installed."}), 409
         if not state["can_install"]:
             return jsonify({"ok": False, "error": state["reason"] or "There is no update to install."}), 409
+        event("Update requested on the status page")
         system.start_update_install()
         return jsonify({"ok": True})
 
     @app.get("/api/logs")
     def api_logs():
+        if request.args.get("view") == "timeline":
+            return Response(system.timeline(300), mimetype="text/plain")
         return Response(system.logs(200), mimetype="text/plain")
 
     @app.get("/api/logs/download")
@@ -246,15 +254,23 @@ def create_app(system) -> Flask:
                            system.wifi_status(), system.uptime_s(), None,
                            health=health_summary(system.health_state(), time.time()))
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        text = (
+        span = span_of(request.args.get("span"))
+        head = (
             "EZ-RTSP-OS logs\n"
             f"Version: {system.version()}\n"
             f"Saved at: {time.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
             "\n== Status ==\n" + json.dumps(status, indent=2, sort_keys=True) + "\n"
             "\n== Update ==\n" + json.dumps(update_state(), indent=2, sort_keys=True) + "\n"
-            "\n== Logs since the box started ==\n" + system.full_logs()
+            "\n== Connected devices ==\n" + system.devices_report() +
+            "\n== Timeline ==\n" + system.timeline(1000) +
+            f"\n== Logs: {span_title(span)} ==\n"
         )
-        return Response(text, mimetype="text/plain", headers={
+
+        def body():
+            yield head.encode()
+            yield from system.log_chunks(span)
+
+        return Response(body(), mimetype="text/plain", headers={
             "Content-Disposition": f'attachment; filename="ezcam-logs-{cfg.hostname}-{stamp}.txt"'})
 
     @app.get("/ezcam.conf.example")

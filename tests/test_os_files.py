@@ -187,3 +187,34 @@ def test_no_login_prompt_on_the_serial_console():
     # without a serial port restarts it every 10 s and fills the logs.
     assert "systemctl mask serial-getty@ttyS0.service" in (SYS / "mkosi.postinst.chroot").read_text()
     assert 'grep -q "serial-getty@ttyS0"' in (ROOT / "tests/vm/smoke.sh").read_text()
+
+
+# ---------- kept logs ----------
+
+def test_logs_are_kept_on_the_data_partition_before_the_journal_is_flushed():
+    t = (UNITS / "ezcam-logstore.service").read_text()
+    assert "DefaultDependencies=no" in t
+    assert "ExecStart=/usr/bin/python3 -m ezcam.logstore start" in t
+    assert "ExecStop=/usr/bin/python3 -m ezcam.logstore stop" in t and "RemainAfterExit=yes" in t
+    after = re.search(r"^After=(.*)$", t, re.M).group(1).split()
+    before = re.search(r"^Before=(.*)$", t, re.M).group(1).split()
+    assert "data.mount" in after and "systemd-journald.service" in after
+    assert "systemd-journal-flush.service" in before and "sysinit.target" in before
+    assert "enable ezcam-logstore.service" in (EXTRA / "usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
+    assert (ROOT / "src/ezcam/logstore.py").exists()
+
+
+def test_journal_is_kept_small_and_written_often():
+    t = (EXTRA / "usr/lib/systemd/journald.conf.d/10-ezcam.conf").read_text()
+    assert "[Journal]" in t and "Storage=persistent" in t
+    assert re.search(r"^SystemMaxUse=\d+M$", t, re.M) and re.search(r"^SyncIntervalSec=\d+s$", t, re.M)
+
+
+def test_machine_id_comes_from_the_hardware_so_it_is_the_same_every_start():
+    # The root is read-only with a throw-away overlay: without this the ID is new on every start.
+    assert "systemd.machine_id=firmware" in (SYS / "mkosi.conf").read_text()
+
+
+def test_stream_stop_is_put_on_the_timeline():
+    t = (UNITS / "ezcam-pipeline.service").read_text()
+    assert "ExecStopPost=/usr/bin/python3 -m ezcam.events --stream-stopped" in t

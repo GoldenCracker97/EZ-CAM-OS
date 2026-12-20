@@ -148,7 +148,7 @@ def test_stutter_is_a_warning_that_names_the_cause():
         "The picture is stuttering: the box is encoding 21 of 30 frames per second.")
     other = dict(SNAP, stream={**SNAP["stream"], "camera_fps": 30.0, "dropped": 12, "repeated": 0})
     assert summary(health=health_summary(other, now=1000.0))["warnings"][-1] == (
-        "The picture is stuttering: 0 frames repeated, 12 dropped in the last 5 seconds.")
+        "The picture is stuttering: frames are arriving unevenly (0 repeated, 12 dropped in the last 5 seconds).")
 
 
 def test_no_stutter_warning_when_smooth_or_unknown():

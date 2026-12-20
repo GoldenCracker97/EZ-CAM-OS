@@ -239,3 +239,13 @@ def test_latest_ignores_a_report_that_follows_too_closely():
     before = dict(m.latest)
     m.feed(5.3, {"frame": 163, "dup": 2, "drop": 0}, 30)
     assert m.latest == before
+
+
+def test_equal_repeats_and_drops_at_full_rate_are_called_uneven_arrival():
+    # Seen on a NUC with a C920: the camera delivered 30 fps, but about 5 frames a second came late.
+    mon = HealthMonitor()
+    _, frame = run_steady(mon, 0, 60)
+    out = feed(mon, 65, {"frame": frame + 150, "dup": 24, "drop": 25})
+    assert len(out) == 1
+    assert out[0].startswith("Stutter: 24 frames repeated, 25 dropped in 5s "
+                             "(frames arrived unevenly; the camera delivered 30.2 of 30 fps)")

@@ -20,6 +20,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from .events import event
 from .config import Config, load_saved
 from .configsource import SystemMounter
 from .paths import RUN_DIR, SAVED_CONFIG
@@ -382,7 +383,7 @@ def check(env, cfg: Config, build: dict) -> int:
 
 
 def _fail(message: str) -> int:
-    log.error("Update stopped: %s", message)
+    event(f"Update stopped: {message}", "error")
     shutil.rmtree(UPDATE_DIR, ignore_errors=True)
     UPDATE_DIR.mkdir(parents=True, exist_ok=True)
     write_state(phase="error", message=message, percent=None)
@@ -423,6 +424,7 @@ def install(env, cfg: Config, build: dict) -> int:
     try:
         shutil.rmtree(UPDATE_DIR, ignore_errors=True)
         write_state(phase="downloading", percent=0, message=f"Downloading {version}")
+        event(f"Update to {version}: downloading")
         sums_file = UPDATE_DIR / names["sums"]
         env.download(release.assets[names["sums"]], sums_file)
         sums = parse_sha256sums(sums_file.read_text(errors="replace"))
@@ -440,11 +442,13 @@ def install(env, cfg: Config, build: dict) -> int:
         return _fail(f"The download failed ({e}). Nothing was changed.")
 
     write_state(phase="verifying", percent=None, message="Checking the download")
+    event(f"Update to {version}: checking the download")
     for path in (uki_file, root_file):
         if sums.get(path.name) != sha256_file(path):
             return _fail("The download did not match its checksum. Nothing was changed.")
 
     write_state(phase="writing", message=f"Installing {version} into the spare slot")
+    event(f"Update to {version}: writing it into the spare slot")
     opened = _open_esp(env, slots.esp, write=True)
     if opened is None:
         return _fail("The boot partition could not be opened. Nothing was changed.")
@@ -471,7 +475,7 @@ def install(env, cfg: Config, build: dict) -> int:
 
     shutil.rmtree(UPDATE_DIR, ignore_errors=True)
     write_state(phase="restarting", message=f"Restarting into {version}", percent=None)
-    log.info("Update %s installed; restarting", version)
+    event(f"Update to {version} installed; restarting")
     env.run(["systemctl", "reboot"])
     return 0
 
@@ -497,18 +501,18 @@ def bless(env) -> int:
     if not trial:
         return 0
 
-    log.info("Version %s is on trial; waiting for the box to be healthy", booted)
+    event(f"Version {booted} is on trial; waiting for the box to be healthy")
     waited = 0
     while not env.healthy():
         if waited >= HEALTH_WAIT_S:
-            log.error("Version %s is not healthy after %ss; restarting to fall back", booted, HEALTH_WAIT_S)
+            event(f"Version {booted} is not healthy after {HEALTH_WAIT_S}s; restarting to fall back", "error")
             env.run(["systemctl", "reboot"])
             return 1
         env.sleep(5)
         waited += 5
     opened = _open_esp(env, esp, write=True)
     if opened is None:
-        log.error("Version %s is healthy but could not be marked as accepted", booted)
+        event(f"Version {booted} is healthy but could not be marked as accepted", "error")
         return 1
     esp_dir, close_esp = opened
     try:
@@ -517,7 +521,7 @@ def bless(env) -> int:
     finally:
         close_esp()
     write_json_atomic(BOOT_STATE, {**boot, "accepted": booted})
-    log.info("Version %s accepted", booted)
+    event(f"Version {booted} accepted")
     return 0
 
 

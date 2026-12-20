@@ -1,0 +1,19 @@
+[Unit]
+Description=EZCam: keep logs across restarts and updates
+# Runs early: the journal's folder must be on the data partition before the journal
+# is moved out of memory (systemd-journal-flush). It never fails the start.
+DefaultDependencies=no
+Wants=data.mount
+After=data.mount systemd-remount-fs.service systemd-journald.service
+Before=systemd-journal-flush.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -m ezcam.logstore start
+ExecStop=/usr/bin/python3 -m ezcam.logstore stop
+TimeoutSec=30
+
+[Install]
+WantedBy=sysinit.target

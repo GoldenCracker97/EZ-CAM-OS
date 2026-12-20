@@ -15,7 +15,8 @@ from typing import Callable
 
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
-from .encoder import EncoderChoice, from_dict, probe, to_dict
+from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
+from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
 from .paths import ENCODER_CACHE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
@@ -94,7 +95,28 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
     choice = probe()
     write_json_atomic(ENCODER_CACHE, to_dict(choice))
     log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)
+    if choice.kind == "vaapi" and not choice.mjpeg_hw_decode:
+        # Webcam video is then decoded by the processor, which is heavy. Say why, once per start.
+        for line in mjpeg_decode_report(choice.driver):
+            log.info(line)
     return choice
+
+
+_SOUND = {"usb-mic": "USB mic", "webcam-mic": "webcam mic", "camera-audio": "camera audio"}
+
+
+def start_line(state: dict, enc: EncoderChoice) -> str:
+    """The timeline line for a stream start: which camera, picture, sound and encoder."""
+    cam, audio = state["camera"], state.get("audio") or {}
+    sound = f"{_SOUND[audio['kind']]} {audio.get('name')}" if audio.get("kind") in _SOUND else "none"
+    return (f"Stream starting: {cam['name']}, {cam['width']}x{cam['height']} at {cam['fps']:g} fps "
+            f"({cam['pixfmt']}); sound: {sound}; encoder: {'hardware' if enc.kind == 'vaapi' else 'software'}")
+
+
+def waiting_line(state: dict) -> str:
+    if state.get("camera"):
+        return f"{state['camera']['name']} is connected but sends no picture the box can use; waiting"
+    return "No camera connected; waiting for one"
 
 
 def main() -> int:
@@ -108,10 +130,11 @@ def main() -> int:
         if plan.command is not None:
             if enc.driver:
                 os.environ["LIBVA_DRIVER_NAME"] = enc.driver
+            event(start_line(plan.state, enc))
             log.info("Starting stream: %s", " ".join(plan.command))
             os.execvp(plan.command[0], plan.command)
         if plan.state["status"] != last_status:
-            log.info("Waiting: %s", plan.state["status"])
+            event(waiting_line(plan.state))
             last_status = plan.state["status"]
         time.sleep(WAIT_S)
 

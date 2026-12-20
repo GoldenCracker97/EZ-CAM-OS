@@ -13,6 +13,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from .events import event
 from .config import Config, load_saved
 from .paths import MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
 
@@ -129,11 +130,11 @@ def main() -> int:
         os.chmod(tmp, 0o600)
         os.replace(tmp, MEDIAMTX_CONFIG)
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
-        log.error("Stream server settings could not be written (%s); the stream stays off", e)
+        event(f"Stream server settings could not be written ({e}); the stream stays off", "error")
         MEDIAMTX_CONFIG.unlink(missing_ok=True)
         return 1
-    log.info("Stream server: password %s, encryption %s",
-             "on" if cfg.stream_password else "off", "on" if cfg.stream_encryption else "off")
+    event(f"Stream server: password {'on' if cfg.stream_password else 'off'}, "
+          f"encryption {'on' if cfg.stream_encryption else 'off'}")
     return 0
 
 

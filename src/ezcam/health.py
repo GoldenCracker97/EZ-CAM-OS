@@ -216,8 +216,10 @@ class HealthMonitor:
         if expected_fps:
             if slow_encode:
                 why = f" (the box encoded {frames / dt:.1f} of {expected_fps:g} fps)"
-            else:
+            elif camera_frames / dt < 0.97 * expected_fps:
                 why = f" (camera delivered {camera_frames / dt:.1f} of {expected_fps:g} fps)"
+            else:       # the right number of frames, at the wrong moments
+                why = f" (frames arrived unevenly; the camera delivered {camera_frames / dt:.1f} of {expected_fps:g} fps)"
         if not self.in_stutter:
             self.in_stutter = True
             line = f"Stutter: {dup} frames repeated, {drop} dropped in {round(dt)}s" + why

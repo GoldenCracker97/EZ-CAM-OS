@@ -57,7 +57,8 @@ def stutter_warning(health: dict | None) -> str | None:
     elif expected and camera is not None and camera < 0.97 * expected:
         why = f"the camera is delivering {camera:.0f} of {expected:g} frames per second."
     else:
-        why = f"{health['repeated']} frames repeated, {health['dropped']} dropped in the last {health['seconds']} seconds."
+        why = (f"frames are arriving unevenly ({health['repeated']} repeated, {health['dropped']} dropped "
+               f"in the last {health['seconds']} seconds).")
     return "The picture is stuttering: " + why
 
 
