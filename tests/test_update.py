@@ -559,11 +559,13 @@ def test_older_releases_listed_newest_first(env):
 def test_going_back_to_the_previous_version_needs_no_download(env):
     older_box(env)
     assert update.go_back(env, Config(), BUILD, "v0.1.2") == 0
-    assert ["bootctl", "set-oneshot", "ezcam_v0.1.2.efi"] in env.commands and ["systemctl", "reboot"] in env.commands
+    assert ["systemctl", "reboot"] in env.commands
     assert not any(c[0] == "bash" for c in env.commands)                    # nothing written
     assert json.loads(update.GOING_BACK.read_text()) == {"target": "v0.1.2", "from": "v0.1.3"}
+    # Boot-file names every version since v0.1.3 understands: the older one on trial, the running
+    # one marked failed (started last), so the older one starts and a failure falls back here.
     names = {p.name for p in (env.esp_dir / "EFI" / "Linux").iterdir()}
-    assert names == {"ezcam_v0.1.3.efi", "ezcam_v0.1.2.efi"}                # the running version stays
+    assert names == {"ezcam_v0.1.3+0-1.efi", "ezcam_v0.1.2+2.efi"}
 
 
 def test_going_back_further_downloads_into_the_spare_slot(env):
@@ -574,8 +576,7 @@ def test_going_back_further_downloads_into_the_spare_slot(env):
     assert any(c[0] == "bash" and "/dev/sda3" in c[-1] for c in env.commands)
     assert ["sfdisk", "--no-reread", "--part-label", "/dev/sda", "3", "ezcam-root-v0.1.1"] in env.commands
     names = {p.name for p in (env.esp_dir / "EFI" / "Linux").iterdir()}
-    assert names == {"ezcam_v0.1.3.efi", "ezcam_v0.1.1+2.efi"}             # running one kept for the fall-back
-    assert ["bootctl", "set-oneshot", "ezcam_v0.1.1.efi"] in env.commands
+    assert names == {"ezcam_v0.1.3+0-1.efi", "ezcam_v0.1.1+2.efi"}         # running one kept for the fall-back
     assert json.loads(update.GOING_BACK.read_text()) == {"target": "v0.1.1", "from": "v0.1.3"}
 
 
@@ -591,15 +592,18 @@ def test_going_back_is_refused_when_it_cannot_be_safe(env):
     assert ["systemctl", "reboot"] not in env.commands and not update.GOING_BACK.exists()
 
 
-def test_going_back_stops_if_the_older_version_cannot_be_chosen(env):
+def test_going_back_stops_if_the_boot_partition_cannot_be_opened(env):
     older_box(env)
-    env.fail_command = "set-oneshot"
+    env.mounter.devices.clear()
     assert update.go_back(env, Config(), BUILD, "v0.1.2") == 1
     assert ["systemctl", "reboot"] not in env.commands and not update.GOING_BACK.exists()
 
 
 def test_bless_finishes_going_back_once_healthy(env):
     older_box(env)
+    linux = env.esp_dir / "EFI" / "Linux"
+    (linux / "ezcam_v0.1.2.efi").rename(linux / "ezcam_v0.1.2+1-1.efi")
+    (linux / "ezcam_v0.1.3.efi").rename(linux / "ezcam_v0.1.3+0-1.efi")
     env.cmdline_text = "root=PARTLABEL=ezcam-root-v0.1.2 ro quiet"
     update.write_json_atomic(update.GOING_BACK, {"target": "v0.1.2", "from": "v0.1.3"})
     assert update.bless(env) == 0
@@ -610,6 +614,8 @@ def test_bless_finishes_going_back_once_healthy(env):
 
 def test_bless_falls_back_when_the_older_version_is_not_healthy(env):
     older_box(env)
+    linux = env.esp_dir / "EFI" / "Linux"
+    (linux / "ezcam_v0.1.2.efi").rename(linux / "ezcam_v0.1.2+1-1.efi")
     env.cmdline_text = "root=PARTLABEL=ezcam-root-v0.1.2 ro quiet"
     env.healthy_after = 10_000
     update.write_json_atomic(update.GOING_BACK, {"target": "v0.1.2", "from": "v0.1.3"})
@@ -620,11 +626,16 @@ def test_bless_falls_back_when_the_older_version_is_not_healthy(env):
 def test_bless_reports_going_back_that_did_not_work(env, caplog):
     import logging
     older_box(env)
+    linux = env.esp_dir / "EFI" / "Linux"
+    (linux / "ezcam_v0.1.2.efi").rename(linux / "ezcam_v0.1.2+0-2.efi")      # used up its tries
+    (linux / "ezcam_v0.1.3.efi").rename(linux / "ezcam_v0.1.3+0-1.efi")      # so the box came back here
     update.write_json_atomic(update.GOING_BACK, {"target": "v0.1.2", "from": "v0.1.3"})
     with caplog.at_level(logging.INFO):
         update.bless(env)
     assert not update.GOING_BACK.exists()
     assert any("Going back to v0.1.2 did not work; still on v0.1.3" in r.message for r in caplog.records)
+    names = {p.name for p in linux.iterdir()}
+    assert "ezcam_v0.1.3.efi" in names                                       # this version is the one that starts again
 
 
 def test_check_lists_what_can_be_gone_back_to(env):
@@ -632,3 +643,11 @@ def test_check_lists_what_can_be_gone_back_to(env):
     env.release_list = [release_json("v0.1.4"), release_json("v0.1.2"), release_json("v0.1.1")]
     update.check(env, Config(), BUILD)
     assert state()["previous"] == "v0.1.2" and state()["older"] == ["v0.1.2", "v0.1.1"]
+
+
+
+def test_previous_version_on_trial_or_failed_is_still_found_when_not_used_up(env):
+    older_box(env)
+    linux = env.esp_dir / "EFI" / "Linux"
+    (linux / "ezcam_v0.1.2.efi").rename(linux / "ezcam_v0.1.2+0-2.efi")
+    assert update.previous_on_box(env, "v0.1.3") is None                    # it failed: not offered

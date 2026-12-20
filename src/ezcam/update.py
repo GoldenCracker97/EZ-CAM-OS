@@ -541,9 +541,36 @@ def older_releases(env, cfg: Config, build: dict, booted: str | None, limit: int
     return [v for _, v in sorted(found, reverse=True)[:limit]]
 
 
+def _start_older_next(env, esp: str, version: str, booted: str) -> bool:
+    """Boot-file names that every version since v0.1.3 understands (so no newer code is needed
+    on the older side): the older version on trial (+2 tries) and the running one marked failed
+    (+0-1), so the boot loader starts the older one first. If it uses up its tries, both are
+    failed and the newest, this one, starts again; its bless accepts it once more."""
+    opened = _open_esp(env, esp, write=True)
+    if opened is None:
+        return False
+    esp_dir, close_esp = opened
+    try:
+        ukis = list_ukis(esp_dir)
+        older = next((u for u in ukis if u.version == version), None)
+        current = next((u for u in ukis if u.version == booted), None)
+        if older is None or current is None:
+            return False
+        if older.tries_left is None:
+            os.replace(older.path, older.path.with_name(f"ezcam_{version}+{TRIES}.efi"))
+        os.replace(current.path, current.path.with_name(f"ezcam_{booted}+0-1.efi"))
+        os.sync()
+        return True
+    except OSError as e:
+        log.warning("The boot files could not be renamed: %s", e)
+        return False
+    finally:
+        close_esp()
+
+
 def go_back(env, cfg: Config, build: dict, version: str) -> int:
-    """Start an older version once (one-shot); `bless` keeps it only when it proves healthy,
-    else the box comes back to the running version by itself."""
+    """Start an older version on trial; it takes over only when it proves healthy, else the box
+    comes back to the running version by itself (see _start_older_next)."""
     booted = booted_version(env.cmdline())
     if read_state().get("phase") in BUSY_PHASES:
         return _fail("An update is already being installed.")
@@ -569,8 +596,7 @@ def go_back(env, cfg: Config, build: dict, version: str) -> int:
             return _fail(f"Release {version} has no update files, so it can only be installed from a USB stick.")
         if not _download_and_write(env, release, slots, booted, what):
             return 1
-    # Start it once; the running version's boot file stays, so a failure comes back here.
-    if env.run(["bootctl", "set-oneshot", f"ezcam_{version}.efi"], capture_output=True).returncode != 0:
+    if not _start_older_next(env, slots.esp, version, booted):
         return _fail(f"{version} could not be chosen for the next start. The running system is untouched.")
     write_json_atomic(GOING_BACK, {"target": version, "from": booted})
     write_state(phase="restarting", message=f"Restarting into {version}", percent=None)

@@ -50,16 +50,20 @@ What the owner sees, on the Update card:
   timeline.
 
 How it stays safe (the A/B rule: never remove the running version until the next one has
-proved itself):
-- The older version is started once with `bootctl set-oneshot` (its entry ID found with
-  `bootctl list --json=short` by path). The running version's boot file stays.
-- A persistent note on the data partition (`/data/update/going-back.json`: target and from)
-  tells `bless` what is happening.
-- If the older version comes up healthy (the existing health wait), `bless` removes the newer
-  boot file(s), so normal starts boot the older version from then on, and clears the note.
-- If it fails to start or is not healthy before the next restart, the one-shot is used up and
-  the box starts the version it came from; `bless` there says "Going back to vX did not work;
-  still on vY" on the timeline and clears the note.
+proved itself), using only boot-file names that every version since v0.1.3 understands (the
+older version may be one without this feature, so nothing may depend on new code there):
+- The older version's boot file is put on trial (`+2` tries) and the running one is marked
+  failed (`+0-1`), so the boot loader starts the older one first. Nothing is deleted.
+- A note on the data partition (`/data/going-back.json`: target and from) tells a v0.2.0+
+  `bless` what is happening: once the older version is healthy it removes the other boot files
+  and clears the note. An older target's own bless accepts it the same way it accepts an update;
+  the newer boot file then stays as a failed entry (started last), and the older version's Update
+  card calls it a failed update until its next update removes it.
+- If the older version uses up its tries (or is never healthy), both boot files are marked
+  failed and the boot loader starts the newest, the version it came from; its `bless` accepts it
+  again and says "Going back to vX did not work; still on vY" on the timeline.
+(Changed after the first draft, which used `bootctl set-oneshot`: an older target without this
+feature would not have made the change stick.)
 - After going back, the Update card offers the newer release again as an update.
 - Not offered while an install is running or the running version is still on trial.
 

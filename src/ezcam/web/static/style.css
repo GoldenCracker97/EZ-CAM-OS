@@ -181,7 +181,7 @@ body.sheet main.phone .card.open .save-result { display: block; }
 .sheet-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; z-index: 6; display: flex; align-items: center; gap: .5rem;
   padding: 0 .6rem; background: var(--card); border-bottom: 1px solid var(--line); }
 .sheet-bar[hidden], .sheet-pager[hidden] { display: none; }
-#sheet_title { flex: 1; text-align: center; font-weight: 600; }
+#sheet_title { flex: 1; text-align: center; font-weight: 600; font-size: .9rem; line-height: 1.2; max-height: 2.4em; overflow: hidden; }
 .sheet-bar button { padding: .4rem .8rem; }
 .sheet-pager { position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); height: 42px; z-index: 6;
   display: flex; align-items: center; justify-content: center; gap: 1rem; background: var(--card); }

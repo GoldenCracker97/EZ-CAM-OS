@@ -158,9 +158,9 @@ async function loadCameras() {
 }
 
 // After the list is rebuilt, keep what was chosen; a chosen device that is unplugged stays listed.
-function keepChoice(sel, value) {
+function keepChoice(sel, value, label = `${value} (not connected)`) {
   if (!value) return;
-  if (![...sel.options].some((o) => o.value === value)) sel.add(new Option(`${value} (not connected)`, value));
+  if (![...sel.options].some((o) => o.value === value)) sel.add(new Option(label, value));
   sel.value = value;
 }
 
@@ -185,6 +185,7 @@ async function post(values, out = $("devices_result")) {
   if (data.stick_message) msgs.push(data.stick_message);
   if (data.warnings && data.warnings.length) msgs.push(...data.warnings);
   out.textContent = msgs.join(" ");
+  if (window.EZ_SAVED) window.EZ_SAVED(out.textContent);     // the phone shows it in the card's top bar
   return data;
 }
 
@@ -273,7 +274,10 @@ function fillForms(settings, only = null) {
       if (!el.name || !(el.name in settings) || el.dataset.secret !== undefined) continue;
       const v = settings[el.name];
       if (el.type === "checkbox") el.checked = Boolean(v);
-      else if (el.tagName === "SELECT" && el.name !== "theme" && v !== "" && v != null) keepChoice(el, String(v));
+      else if (el.tagName === "SELECT" && el.name !== "theme" && v !== "" && v != null) {
+        // only a device can be "not connected"; any other saved value is listed as it is
+        keepChoice(el, String(v), el.name === "pip_camera" ? undefined : String(v));
+      }
       else el.value = String(v ?? "");
     }
     form.classList.toggle("off", form.twitch_mode ? form.twitch_mode.value === "off" : false);
@@ -299,14 +303,15 @@ function collect(form, was) {
 
 for (const form of SETTINGS_FORMS) {
   const out = form.querySelector(".save-result");
+  const say = (t) => { out.textContent = t; if (window.EZ_SAVED) window.EZ_SAVED(t); };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!loadedSettings) {               // never send the form's blank fields over the saved settings
-      out.textContent = "The current settings haven't loaded yet. Try again in a moment.";
+      say("The current settings haven't loaded yet. Try again in a moment.");
       return;
     }
     const values = collect(form, loadedSettings);
-    if (!Object.keys(values).length) { out.textContent = "Nothing was changed."; return; }
+    if (!Object.keys(values).length) { say("Nothing was changed."); return; }
     const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
     post(values, out).then(async (data) => {
       if (!data.ok) return;
@@ -321,7 +326,7 @@ for (const form of SETTINGS_FORMS) {
         loadedSettings = s.settings;
         fillForms(s.settings, form);
       } catch (err) { /* the next refresh shows it */ }
-    }).catch(() => { out.textContent = "Could not reach the box."; });
+    }).catch(() => { say("Could not reach the box."); });
   });
 }
 
@@ -687,6 +692,14 @@ if (document.body.dataset.view === "phone") {
   }
 
   window.EZ_VIEW_CARD = (tab, card) => (card ? openCard(card) : closeCard());
+  // Save's answer replaces the card's title for a few seconds (the card's own line is not shown here).
+  let titleTimer = null;
+  window.EZ_SAVED = (text) => {
+    if (!open) return;
+    $("sheet_title").textContent = text;
+    clearTimeout(titleTimer);
+    titleTimer = setTimeout(() => { if (open) $("sheet_title").textContent = open.dataset.title; }, 4000);
+  };
   for (const t of document.querySelectorAll("[data-open]")) {
     t.addEventListener("click", () => showTab(document.body.dataset.tab + "/" + t.dataset.open));
   }
