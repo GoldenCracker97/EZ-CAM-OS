@@ -1153,3 +1153,9 @@ def test_this_cameras_frame_rate_is_listed_and_saved(client, cam):
     assert client.post("/api/camera/framerate", json={"value": "auto"}).json["ok"] and cam.own_fps is None
     for bad in ("7", "x", "", None, True):
         assert client.post("/api/camera/framerate", json={"value": bad}).status_code == 400
+
+
+def test_wifi_band_can_be_saved_from_the_page(client, fake):
+    assert client.get("/api/status").get_json()["settings"]["wifi_band"] == "auto"
+    r = client.post("/api/settings", json={"wifi_band": "5"})
+    assert r.get_json()["ok"] and load_saved(fake.saved).config.wifi_band == "5"

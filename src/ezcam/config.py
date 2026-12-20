@@ -17,6 +17,7 @@ class Config:
     wifi_ssid: str = ""
     wifi_password: str = ""
     wifi_country: str = "US"
+    wifi_band: str = "auto"  # auto, 2.4 or 5 (GHz): force one band, e.g. 5 GHz for speed or 2.4 for range
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
     audio_delay_ms: int = 0
@@ -152,6 +153,13 @@ def parse(text: str) -> ParseResult:
             values["wifi_country"] = v.upper()
         else:
             bad("wifi_country", "must be a 2-letter country code")
+
+    if "wifi_band" in raw:
+        v = raw["wifi_band"].strip().lower().replace(" ", "").removesuffix("ghz")
+        if v in ("auto", "2.4", "5"):
+            values["wifi_band"] = v
+        else:
+            bad("wifi_band", "must be auto, 2.4 or 5")
 
     if "hostname" in raw:
         v = raw["hostname"].lower()
@@ -413,6 +421,8 @@ def to_text(cfg: Config) -> str:
         "\n"
         "# Optional (defaults shown)\n"
         f"{line('wifi_country')}\n"
+        "# auto, 2.4 or 5 (GHz): auto lets the box pick; 5 is faster, 2.4 reaches further\n"
+        f"{line('wifi_band')}\n"
         f"{line('hostname')}\n"
         f"{line('video_bitrate_mbps')}\n"
         "# h264, or hevc (H.265): a better picture at the same bitrate; Streamlabs or OBS must be able to play it\n"

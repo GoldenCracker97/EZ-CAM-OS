@@ -32,7 +32,7 @@ RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled"}
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "video_bitrate_mbps", "audio_delay_ms",
                  "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
                  "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct", "brb_enabled",
@@ -136,7 +136,8 @@ def create_app(system) -> Flask:
         out["version"] = system.version()
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
-        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
+        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
+                           "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
                            "protocol": cfg.protocol, "recording": cfg.recording,

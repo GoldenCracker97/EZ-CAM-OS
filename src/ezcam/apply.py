@@ -6,7 +6,7 @@ import subprocess
 from .paths import FPS_LIMIT, HEVC_SLOW
 from .config import Config
 
-NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
+NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "setup_hotspot_password"}
 PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
                  "brb_enabled"}

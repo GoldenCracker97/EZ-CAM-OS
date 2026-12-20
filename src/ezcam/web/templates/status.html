@@ -176,6 +176,13 @@
           <label>WiFi name <input name="wifi_ssid" autocomplete="off"></label>
           <label>WiFi password <input name="wifi_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
           <label>Country (2 letters, e.g. US) <input name="wifi_country" maxlength="2" size="2" autocomplete="off"></label>
+          <label>WiFi band
+            <select name="wifi_band">
+              <option value="auto">Automatic</option>
+              <option value="5">5 GHz only (faster)</option>
+              <option value="2.4">2.4 GHz only (reaches further)</option>
+            </select>
+          </label>
         </fieldset>
         <fieldset>
           <legend>Video</legend>

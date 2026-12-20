@@ -328,3 +328,14 @@ def test_extras_settings():
         assert parse(bad).warnings, bad
     from ezcam.apply import actions_for
     assert actions_for({"pip_camera"}) == ["pipeline"] and actions_for({"brb_enabled"}) == ["pipeline"]
+
+
+def test_wifi_band_setting():
+    from ezcam.config import parse
+    assert parse("wifi_band = 5").config.wifi_band == "5"
+    assert parse("wifi_band = 5GHz").config.wifi_band == "5"
+    assert parse("wifi_band = 2.4 GHz").config.wifi_band == "2.4"
+    assert parse("wifi_band = Auto").config.wifi_band == "auto"
+    assert parse("").config.wifi_band == "auto"
+    bad = parse("wifi_band = 6")
+    assert bad.config.wifi_band == "auto" and any("wifi_band" in w for w in bad.warnings)

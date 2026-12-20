@@ -141,6 +141,7 @@ async function refresh() {
       form.recording_file_minutes.value = s.settings.recording_file_minutes;
       form.recording_max_gb.value = s.settings.recording_max_gb;
       form.wifi_country.value = s.settings.wifi_country;
+      form.wifi_band.value = s.settings.wifi_band;
       if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
       }
@@ -298,7 +299,7 @@ $("settings").addEventListener("submit", (e) => {
     return;
   }
   // Only what was changed on this page is sent, so nothing else is touched.
-  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "wifi_band", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                       "srt_latency_ms", "protocol", "recording_mode", "recording_keep_hours",
                       "recording_file_minutes", "recording_max_gb", "twitch_mode", "twitch_server",
                       "twitch_bitrate_mbps", "twitch_backup_minutes", "pip_camera", "pip_corner", "pip_size_pct",

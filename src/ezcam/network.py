@@ -44,7 +44,8 @@ def render_wifi_keyfile(cfg: Config) -> str:
         "[wifi]\n"
         "mode=infrastructure\n"
         f"ssid={_kf_escape(cfg.wifi_ssid)}\n"
-        "\n"
+        + {"5": "band=a\n", "2.4": "band=bg\n"}.get(cfg.wifi_band, "")      # auto: either band
+        + "\n"
     )
     if cfg.wifi_password:
         text += f"[wifi-security]\nkey-mgmt=wpa-psk\npsk={_kf_escape(cfg.wifi_password)}\n\n"

@@ -411,6 +411,7 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `wifi_ssid` | (none) | Your WiFi name. Required for WiFi. |
 | `wifi_password` | (none) | Your WiFi password. Leave empty for an open network. |
 | `wifi_country` | `US` | Two-letter country code for WiFi channels. |
+| `wifi_band` | `auto` | `auto`, `2.4` or `5` (GHz). Force 5 GHz for speed, or 2.4 GHz to reach further. |
 | `hostname` | `ezcam` | The box's name: `http://<hostname>.local`. |
 | `video_bitrate_mbps` | `12` | Stream quality, 1–50. Lower it if the picture stutters over weak WiFi. |
 | `video_codec` | `h264` | `h264`, or `hevc` (H.265): a better picture at the same bitrate. Streamlabs or OBS must be able to play HEVC, and the status page preview may not show it. If the graphics chip can't encode HEVC, the box uses H.264 and says so. |
