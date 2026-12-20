@@ -35,7 +35,10 @@ class System:
         return fetch_path_info()
 
     def wifi_status(self):
-        return parse_wifi_status(_out(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi"]))
+        # --rescan no: by default nmcli starts a new WiFi scan when its results are over
+        # 30 s old, and a scan takes the radio off its channel and stalls the stream.
+        return parse_wifi_status(_out(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL",
+                                       "device", "wifi", "list", "--rescan", "no"]))
 
     def uptime_s(self) -> float:
         try:

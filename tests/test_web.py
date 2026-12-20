@@ -192,3 +192,29 @@ def test_control_characters_rejected(client, fake):
 
 def test_non_text_setting_values_rejected(client):
     assert client.post("/api/settings", json={"camera": {"a": 1}}).status_code == 400
+
+
+def test_wifi_status_never_triggers_a_scan(monkeypatch):
+    """`nmcli device wifi` rescans by default when results are >30 s old, which stalls the stream."""
+    from ezcam.web import system as websystem
+
+    seen = []
+
+    def fake_out(args, timeout=10):
+        seen.append(args)
+        return "yes:Home:70\n"
+
+    monkeypatch.setattr(websystem, "_out", fake_out)
+    assert websystem.System().wifi_status() == {"ssid": "Home", "signal": 70}
+    cmd = seen[0]
+    assert cmd[cmd.index("--rescan") + 1] == "no"
+
+
+def test_request_log_is_quiet():
+    import logging
+
+    from ezcam.web import quiet_request_log
+
+    logging.getLogger("werkzeug").setLevel(logging.INFO)
+    quiet_request_log()
+    assert logging.getLogger("werkzeug").level == logging.WARNING

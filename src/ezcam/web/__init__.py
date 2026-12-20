@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import hmac
+import logging
 import time
 from pathlib import Path
 
@@ -21,6 +22,11 @@ CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connectt
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
 STICK_FAILED = ("Your USB stick or SD card couldn't be updated, so it will override this change "
                 "next time it's plugged in.")
+
+
+def quiet_request_log() -> None:
+    """Keep per-request lines (the page polls every 2 s) out of the box's logs."""
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
 def create_app(system) -> Flask:
