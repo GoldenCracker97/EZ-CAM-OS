@@ -31,13 +31,13 @@ def security_notes(cfg: Config) -> list[str]:
     """What is still open, in plain words. Empty when every protection is on."""
     notes = []
     if not cfg.stream_password:
-        notes.append("Anyone on your network can watch the stream. Set stream_password to require a password.")
+        notes.append("Anyone on your network can watch the stream. Add a stream password under Settings.")
     if not cfg.stream_encryption:
-        notes.append("The stream is not encrypted on your network. Set stream_encryption = true to encrypt it.")
+        notes.append("The stream is not encrypted on your network. Turn on encryption under Settings.")
     if not cfg.web_password:
-        notes.append("Anyone on your network can change settings on this page. Set web_password to protect it.")
+        notes.append("Anyone on your network can change settings on this page. Add a page password under Settings.")
     if cfg.setup_hotspot_password == Config().setup_hotspot_password:
-        notes.append("The setup hotspot uses the default password. Set setup_hotspot_password to your own.")
+        notes.append("The setup hotspot uses the default password. Change it under Settings.")
     return notes
 
 

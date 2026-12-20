@@ -1,0 +1,13 @@
+[Unit]
+Description=EZCam: accept a new version once the box is healthy
+After=ezcam-web.service mediamtx.service
+
+[Service]
+Type=oneshot
+# Waits up to 3 minutes for the status page and stream server, then accepts the
+# new version or restarts so the boot loader can go back to the old one.
+ExecStart=/usr/bin/python3 -m ezcam.update bless
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

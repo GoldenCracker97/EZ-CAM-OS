@@ -17,7 +17,7 @@ jobs:
           git clone --quiet "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
           git fetch --quiet origin "$GITHUB_REF"
           git -c advice.detachedHead=false checkout --quiet FETCH_HEAD
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: pip install pytest flask
@@ -48,8 +48,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Install and boot in a VM
-        run: tests/vm/smoke.sh out/ezcam-installer-*.iso
-      - uses: actions/upload-artifact@v4
+        run: tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
+      - uses: actions/upload-artifact@v7
         with:
           name: ezcam-installer
           path: out/ezcam-installer-*.iso
@@ -62,4 +62,7 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Flash the .iso to a USB stick with Rufus, balenaEtcher or GNOME Disks. Put ezcam.conf on a second USB stick or SD card and fill in your WiFi. See the README."
           # Also attach a ready-to-edit settings file, so nobody has to find it in the source tree.
           cp src/ezcam/ezcam.conf.example "$RUNNER_TEMP/ezcam.conf"
-          gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" --clobber
+          # The .iso is for the first install; the root image, boot file and checksums are what
+          # a box downloads when "Install update" is clicked on its status page.
+          gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" \
+            out/ezcam-root-*.raw.zst out/ezcam-uki-*.efi out/SHA256SUMS --clobber

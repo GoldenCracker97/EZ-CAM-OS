@@ -4,13 +4,18 @@
 #   2. boot the installed disk with a USB stick holding ezcam.conf
 #   3. check the status page shows the settings from the stick and no service failed
 #   4. run the installer again (an update) and boot without the stick: saved settings must survive
-# Needs: qemu-system-x86_64, OVMF, mtools, dosfstools, curl, jq, openssl. Uses KVM when available.
+#   5. self-update to a good newer version from a pretend release server: the box must run it and accept it
+#   6. self-update to a version whose status page is off: the box must fall back to the previous one
+# Steps 5 and 6 need the test-updates folder that scripts/build.sh makes.
+# Needs: qemu-system-x86_64, OVMF, mtools, dosfstools, curl, jq, openssl, python3. Uses KVM when available.
 set -euo pipefail
-iso=$(realpath "${1:?usage: smoke.sh <installer.iso>}")
+iso=$(realpath "${1:?usage: smoke.sh <installer.iso> [test-updates dir]}")
+updates=${2:+$(realpath "$2")}
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 cleanup() {
   pkill -f "ezcam-smoke-$$" 2>/dev/null || true
+  [[ -n "${server_pid:-}" ]] && kill "$server_pid" 2>/dev/null || true
   # Set SMOKE_LOGS=<dir> to keep the VM's serial logs.
   if [[ -n "${SMOKE_LOGS:-}" ]]; then mkdir -p "$SMOKE_LOGS" && cp "$work"/*.log "$SMOKE_LOGS"/ 2>/dev/null || true; fi
   rm -rf "$work"
@@ -29,7 +34,7 @@ base=(qemu-system-x86_64 -name "ezcam-smoke-$$" -machine q35 -m 2048 -smp 2 "${a
   -drive file="$work/disk.qcow2",if=virtio,format=qcow2
   -device qemu-xhci -display none)
 
-echo "==> 1/4 Installing from $iso"
+echo "==> 1/6 Installing from $iso"
 if ! timeout $((900 * slow)) "${base[@]}" \
     -drive file="$iso",if=none,id=inst,format=raw,readonly=on -device usb-storage,drive=inst \
     -serial file:"$work/install.log" -no-reboot; then
@@ -37,11 +42,11 @@ if ! timeout $((900 * slow)) "${base[@]}" \
 fi
 echo "    installer powered off"
 
-echo "==> 2/4 Booting the installed system with a config stick"
+echo "==> 2/6 Booting the installed system with a config stick"
 mkfs.vfat -C "$work/cfg.img" 32768 >/dev/null
 mcopy -i "$work/cfg.img" "$here/ezcam-test.conf" ::EZCAM.CONF
 "${base[@]}" -drive file="$work/cfg.img",if=none,id=stick,format=raw -device usb-storage,drive=stick \
-  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18022-:22,hostfwd=tcp:127.0.0.1:18322-:8322,hostfwd=tcp:127.0.0.1:18554-:8554 \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18022-:22,hostfwd=tcp:127.0.0.1:18322-:8322,hostfwd=tcp:127.0.0.1:18554-:8554,hostfwd=tcp:127.0.0.1:18889-:8889 \
   -serial file:"$work/boot.log" &
 
 status=""
@@ -54,7 +59,7 @@ if [[ -z "$status" ]]; then
   echo "Status page never answered"; tail -80 "$work/boot.log" || true; exit 1
 fi
 
-echo "==> 3/4 Checking"
+echo "==> 3/6 Checking"
 echo "$status" | jq .
 fail=0
 [[ "$(jq -r .config_source.source <<<"$status")" == usb ]] || { echo "FAIL: settings not read from the stick"; fail=1; }
@@ -81,15 +86,39 @@ done
 [[ "$reply" == "RTSP/1.0 401 Unauthorized" ]] || { echo "FAIL: encrypted stream port did not refuse a viewer without the password (got: $reply)"; fail=1; }
 plain=$(printf 'OPTIONS rtsp://127.0.0.1:18554/camera RTSP/1.0\r\nCSeq: 1\r\n\r\n' | timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18554 && cat >&3 && head -c 8 <&3' 2>/dev/null || true)
 [[ -z "$plain" ]] || { echo "FAIL: the unencrypted stream port still answers"; fail=1; }
+# The preview port must ask for the stream password too, and accept the right one.
+preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/camera/ || true)
+[[ "$preview" == 401 ]] || { echo "FAIL: the preview port did not ask for the stream password (got: $preview)"; fail=1; }
+preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -u 'ezcam:Smoke-Test_1.pw' https://127.0.0.1:18889/camera/ || true)
+[[ "$preview" == 200 ]] || { echo "FAIL: the preview port refused the right stream password (got: $preview)"; fail=1; }
+# The boot partition must not be mounted while the box runs (the updater opens it itself).
+if curl -s -m 30 http://127.0.0.1:18080/api/logs/download | grep -E "(boot|efi)\.(auto)?mount"; then
+  echo "FAIL: the system mounted the boot partition by itself"; fail=1
+fi
 [[ $fail == 0 ]] || exit 1
 
-echo "==> 4/4 Updating over the existing install, then booting without the stick"
+echo "==> 4/6 Updating over the existing install, then booting without the stick"
 pkill -f "ezcam-smoke-$$" || true
 sleep 3
 if ! timeout $((900 * slow)) "${base[@]}" \
     -drive file="$iso",if=none,id=inst,format=raw,readonly=on -device usb-storage,drive=inst \
     -serial file:"$work/update.log" -no-reboot; then
   echo "Update did not finish in time"; exit 1
+fi
+if [[ -n "$updates" ]]; then
+  # A pretend release server for steps 5 and 6. The guest reaches this machine as 10.0.2.2.
+  serve="$work/serve"
+  for kind in good bad; do
+    mkdir -p "$serve/$kind/releases"
+    ver=$(cat "$updates/$kind/VERSION")
+    for f in "ezcam-root-$ver.raw.zst" "ezcam-uki-$ver.efi" SHA256SUMS; do ln -s "$updates/$kind/$f" "$serve/$kind/$f"; done
+    jq -n --arg v "$ver" --arg base "http://10.0.2.2:18999/$kind" '{tag_name: $v, assets: [
+      "ezcam-root-\($v).raw.zst", "ezcam-uki-\($v).efi", "SHA256SUMS"
+      | {name: ., browser_download_url: "\($base)/\(.)"}]}' > "$serve/$kind/releases/latest"
+  done
+  ln -s good "$serve/current"
+  python3 -m http.server 18999 --bind 127.0.0.1 --directory "$serve" >"$work/server.log" 2>&1 &
+  server_pid=$!
 fi
 "${base[@]}" -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80 -serial file:"$work/boot2.log" &
 status=""
@@ -100,4 +129,42 @@ for _ in $(seq 1 $((60 * slow))); do
 done
 [[ "$(jq -r .config_source.source <<<"$status")" == saved ]] || { echo "FAIL: settings not kept after update"; echo "$status"; exit 1; }
 [[ "$(jq -r .stream_url <<<"$status")" == rtsps://ezcam:PASSWORD@smoketest.local:8322/camera ]] || { echo "FAIL: settings lost after update"; exit 1; }
+
+if [[ -z "$updates" ]]; then
+  echo "==> Smoke test passed (self-update steps skipped: no test-updates folder given)"
+  exit 0
+fi
+
+update_state() { curl -s -m 5 http://127.0.0.1:18080/api/update || true; }
+# wait_update <seconds> <jq test>: poll the box's update state until the test is true.
+wait_update() {
+  local deadline=$((SECONDS + $1 * slow)) s
+  while (( SECONDS < deadline )); do
+    s=$(update_state)
+    if [[ -n "$s" ]] && jq -e "$2" <<<"$s" >/dev/null 2>&1; then return 0; fi
+    sleep 5
+  done
+  echo "Timed out waiting for: $2"; echo "Last update state: $(update_state)"
+  curl -s -m 10 http://127.0.0.1:18080/api/logs | tail -40 || true
+  return 1
+}
+start_install() {
+  curl -s -m 10 -X POST http://127.0.0.1:18080/api/update/check >/dev/null
+  wait_update 120 ".latest == \"$1\" and .can_install == true" || { echo "FAIL: update $1 was not offered"; exit 1; }
+  curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"confirm": true}' \
+    http://127.0.0.1:18080/api/update/install | jq -e '.ok == true' >/dev/null || { echo "FAIL: install of $1 did not start"; exit 1; }
+}
+base_version=$(jq -r .version <<<"$status")
+good=$(cat "$updates/good/VERSION"); bad=$(cat "$updates/bad/VERSION")
+
+echo "==> 5/6 Self-update to $good (must be running and accepted)"
+wait_update 120 ".booted == \"$base_version\" and .accepted == \"$base_version\"" || { echo "FAIL: the installed version was not accepted at startup"; exit 1; }
+start_install "$good"
+wait_update 900 ".booted == \"$good\" and .accepted == \"$good\"" || { echo "FAIL: the box is not running $good after the update"; exit 1; }
+[[ "$(curl -s -m 5 http://127.0.0.1:18080/api/status | jq -r .stream_url)" == rtsps://ezcam:PASSWORD@smoketest.local:8322/camera ]] || { echo "FAIL: settings lost after the self-update"; exit 1; }
+
+echo "==> 6/6 Self-update to $bad, which never becomes healthy (must fall back to $good)"
+ln -sfn bad "$serve/current"
+start_install "$bad"
+wait_update 1500 ".booted == \"$good\" and .failed == \"$bad\"" || { echo "FAIL: the box did not fall back to $good"; exit 1; }
 echo "==> Smoke test passed"

@@ -45,14 +45,20 @@ class Mounter(Protocol):
 class SystemMounter:
     def __init__(self, run=subprocess.run):
         self.run = run
+        self.error = ""          # why the last mount failed, for the logs
 
     def mount(self, device: str, target: Path, readonly: bool) -> bool:
         Path(target).mkdir(parents=True, exist_ok=True)
         opts = ("ro" if readonly else "rw") + ",noexec,nosuid,nodev"
+        self.error = ""
         try:
             r = self.run(["mount", "-o", opts, device, str(target)], capture_output=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.error = str(e)
             return False
+        if r.returncode != 0:
+            err = r.stderr or b""
+            self.error = (err.decode(errors="replace") if isinstance(err, bytes) else str(err)).strip()
         return r.returncode == 0
 
     def unmount(self, target: Path) -> None:

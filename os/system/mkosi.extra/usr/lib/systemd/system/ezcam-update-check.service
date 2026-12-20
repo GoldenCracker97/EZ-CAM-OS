@@ -1,0 +1,7 @@
+[Unit]
+Description=EZCam: look for a newer release
+After=network.target ezcam-config.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m ezcam.update check

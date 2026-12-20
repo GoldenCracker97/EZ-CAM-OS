@@ -1,0 +1,9 @@
+[Unit]
+Description=EZCam: install an update into the spare system slot
+After=network.target ezcam-config.service
+
+[Service]
+Type=oneshot
+# Started only from the status page. Downloads and writes for several minutes.
+ExecStart=/usr/bin/python3 -m ezcam.update install
+TimeoutStartSec=infinity

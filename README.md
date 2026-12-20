@@ -13,7 +13,14 @@ You never need a screen or keyboard on the box after the one-time install.
 
 - **Stream address:** `rtsp://ezcam.local:8554/camera`
 - **Status page:** `http://ezcam.local`
-- **Settings:** one file, `ezcam.conf`, on any USB stick or SD card
+- **Settings:** one file, `ezcam.conf`, on any USB stick or SD card, or the status page
+
+<p>
+  <img src="docs/images/status-page.png" alt="Top of the EZCam status page: live preview, stream address, status, security notes, camera and microphone choosers" width="380" align="top">
+  <img src="docs/images/status-page-settings.png" alt="Bottom of the EZCam status page: settings for WiFi, video, box name and protection, then update, restart and logs" width="380" align="top">
+</p>
+
+*The status page, top and bottom halves (shown with sample data).*
 
 ---
 
@@ -73,7 +80,7 @@ You never need a screen or keyboard on the box after the one-time install.
 
 1. Plug the camera (via the Cam Link), the mic and your settings stick into the box.
 2. Turn the camera on and plug in the box's power.
-3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi to see the status page with a live preview.
+3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi to see the status page with a live preview. The preview shows the picture only; the microphone audio is in the stream itself, so check it on the source's audio meter in Streamlabs or OBS.
 
 The box remembers its settings, so you can take the settings stick out once it's running. It keeps using those settings, through restarts, until you plug in a stick with a new `ezcam.conf`.
 
@@ -96,7 +103,7 @@ OBS works the same way (Media Source, untick Local File).
 Either:
 
 - **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. A new file **replaces** all the old settings, and anything you leave out goes back to its default.
-- **Use the status page:** `http://ezcam.local` → Settings. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
+- **Use the status page:** `http://ezcam.local` → Settings. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
 
 ## Choosing the camera
 
@@ -124,7 +131,7 @@ If the chosen microphone is unplugged, the box switches back to the automatic ch
 
 ## Security
 
-Out of the box, anyone on your home network can watch the stream and open the status page. The box can't be reached from the internet unless you forward a port to it on your router (don't). To lock it down, add these to `ezcam.conf`:
+Out of the box, anyone on your home network can watch the stream and open the status page. The box can't be reached from the internet unless you forward a port to it on your router (don't). To lock it down, set these under **Settings → Protection** on the status page, or add them to `ezcam.conf`:
 
 ```
 stream_password = MyStreamPass1
@@ -170,7 +177,15 @@ You can also just fix `ezcam.conf` on the stick and plug it in. A network cable 
 
 ## Updating
 
-Flash the newer installer `.iso` to a stick and boot from it once, just like the first install. It sees the existing install, replaces the system, and **keeps your saved settings**.
+**From the status page.** The **Update** card shows the installed version and tells you when a newer release is available. Click **Install update** and confirm. The box downloads the new version (about 700 MB), checks it, installs it next to the running one, and restarts. The stream keeps running until the restart, which takes about a minute. Your settings are kept. The box never updates by itself.
+
+If the new version doesn't start properly, the box goes back to the previous version on its own after two attempts, and the Update card says so. If a new version ever hangs without restarting, switch the box off and on twice to trigger the same fallback.
+
+**First time only: one more stick install.** Self-updating needs a drive layout with two system slots, which arrived in v0.1.3. A box installed with an older version shows "This box needs one install from a USB stick before it can update itself." Flash the newest installer `.iso` and boot the box from it once, just like the first install. It rearranges the drive and **keeps your saved settings**. After that, updates come from the status page.
+
+**From a stick, any time.** Booting the newest installer stick always works too: it replaces the system and keeps your saved settings.
+
+The box needs to reach `github.com` to find and download updates. It trusts what is published on this project's GitHub releases, checked against the release's checksums.
 
 ---
 
@@ -193,7 +208,9 @@ Open **http://ezcam.local**:
 | Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |
 | Streamlabs: Not connected | Check the address in your Media Source (see step 5). |
 
-**Recent logs** at the bottom of the status page show what the box is doing. **Restart the box**, just above them, reboots it without pulling the power.
+**Recent logs** at the bottom of the status page show what the box is doing. **Download logs** under it saves everything since the box started, plus its status, as one text file with no passwords in it: handy for attaching to a bug report. **Restart the box**, just above them, reboots it without pulling the power.
+
+**If the picture stutters**, the logs say when and what the box was doing. A line starting with `Stutter:` appears when frames had to be repeated or dropped, with the camera's real frame rate, CPU load, temperature and WiFi signal at that moment; `Stream is smooth again` marks the end. Every five minutes a `Stream health` line sums up the same numbers. Stutter on the viewer's side of the network shows up as the stream server's own `reader is too slow` lines.
 
 ## Settings reference
 
@@ -242,4 +259,6 @@ Test it in a virtual machine (needs QEMU and OVMF):
 tests/vm/smoke.sh out/ezcam-installer-*.iso
 ```
 
-CI builds the ISO on every push and attaches it to a GitHub release for `v*` tags.
+CI builds the ISO on every push. For `v*` tags it attaches the ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`) to the GitHub release.
+
+How self-update works: [docs/superpowers/specs/2026-12-20-self-update-design.md](docs/superpowers/specs/2026-12-20-self-update-design.md).

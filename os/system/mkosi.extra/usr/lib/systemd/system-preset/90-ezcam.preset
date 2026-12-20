@@ -4,6 +4,7 @@ enable ezcam-pipeline.service
 enable ezcam-watchdog.service
 enable ezcam-netwatch.service
 enable ezcam-web.service
+enable ezcam-bless.service
 enable NetworkManager.service
 enable avahi-daemon.service
 enable systemd-timesyncd.service

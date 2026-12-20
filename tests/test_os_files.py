@@ -61,7 +61,11 @@ def test_fstab_data_partition():
 
 def test_kernel_cmdline():
     t = (SYS / "mkosi.conf").read_text()
-    assert "root=PARTLABEL=ezcam-root" in t and "systemd.volatile=overlay" in t
+    line = next(l for l in t.splitlines() if l.startswith("KernelCommandLine="))
+    assert "systemd.volatile=overlay" in line and "panic=30" in line
+    assert "root=" not in line                    # the build adds root= with the version in it
+    b = (ROOT / "scripts/build.sh").read_text()
+    assert '--kernel-command-line "root=PARTLABEL=ezcam-root-$version"' in b
 
 
 def test_repart_labels():
@@ -118,9 +122,61 @@ def test_ci_checks_out_the_event_ref():
 def test_release_attaches_sample_settings_file():
     t = (ROOT / ".github/workflows/ci.yml").read_text()
     assert 'cp src/ezcam/ezcam.conf.example "$RUNNER_TEMP/ezcam.conf"' in t
-    assert 'gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" --clobber' in t
+    assert 'gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf"' in t
 
 
 def test_stopping_the_stream_on_purpose_is_not_a_failure():
     # FFmpeg exits with 255 when it is stopped by a signal (a restart, a camera or mic change).
     assert "SuccessExitStatus=255" in (UNITS / "ezcam-pipeline.service").read_text()
+
+
+def test_ci_uses_current_action_versions():
+    # v5 / v4 target Node.js 20, which GitHub has deprecated (warning annotations on every run).
+    t = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "actions/setup-python@v7" in t and "actions/upload-artifact@v7" in t
+
+
+def test_update_units():
+    check = (UNITS / "ezcam-update-check.service").read_text()
+    install = (UNITS / "ezcam-update.service").read_text()
+    bless = (UNITS / "ezcam-bless.service").read_text()
+    assert "python3 -m ezcam.update check" in check and "Type=oneshot" in check
+    assert "python3 -m ezcam.update install" in install and "TimeoutStartSec=infinity" in install
+    assert "python3 -m ezcam.update bless" in bless and "ezcam-web.service" in bless and "mediamtx.service" in bless
+    preset = (EXTRA / "usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
+    assert "enable ezcam-bless.service" in preset
+    assert "enable ezcam-update.service" not in preset      # installs only start from the status page
+
+
+def test_only_the_health_check_accepts_a_new_version():
+    t = (SYS / "mkosi.postinst.chroot").read_text()
+    assert "systemd-bless-boot.service" in t.split("systemctl mask")[-1] or "mask systemd-bless-boot.service" in t
+
+
+def test_update_tools_are_in_the_image():
+    t = (SYS / "mkosi.conf").read_text()
+    for pkg in ("zstd", "erofs-utils", "fdisk"):
+        assert f"\n        {pkg}\n" in t, pkg
+
+
+def test_build_publishes_update_files_and_checksums():
+    b = (ROOT / "scripts/build.sh").read_text()
+    assert 'ezcam-root-${version}.raw.zst' in b and 'ezcam-uki-${version}.efi' in b and "SHA256SUMS" in b
+    assert "build.json" in b and "test-updates" in b
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    for name in ("out/ezcam-root-*.raw.zst", "out/ezcam-uki-*.efi", "out/SHA256SUMS"):
+        assert name in ci, name
+
+
+def test_boot_partition_is_not_mounted_while_running():
+    # systemd would otherwise auto-mount the boot partition read-write at /boot,
+    # which blocks the updater's own mount and leaves the FAT open to power cuts.
+    t = (SYS / "mkosi.conf").read_text()
+    line = next(l for l in t.splitlines() if l.startswith("KernelCommandLine="))
+    assert "systemd.gpt_auto=0" in line.split()
+
+
+def test_readme_pictures_exist():
+    readme = (ROOT / "README.md").read_text()
+    pictures = re.findall(r'<img src="([^"]+)"', readme)
+    assert pictures and all((ROOT / p).is_file() for p in pictures)

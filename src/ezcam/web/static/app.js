@@ -1,6 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let settingsLoaded = false;
+let loadedSettings = null;   // what the box had saved when the form was filled in
 
 function fmtUptime(s) {
   s = Math.floor(s);
@@ -37,6 +38,18 @@ async function refresh() {
       form.hostname.value = s.settings.hostname;
       form.wifi_ssid.value = s.settings.wifi_ssid;
       form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
+      form.wifi_country.value = s.settings.wifi_country;
+      if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
+        form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
+      }
+      form.framerate.value = s.settings.framerate;
+      form.stream_encryption.checked = s.settings.stream_encryption;
+      loadedSettings = s.settings;
+      $("web_password_state").textContent = s.settings.web_password_set ? "(set)" : "(none: anyone on your network can open this page)";
+      $("stream_password_state").textContent = s.settings.stream_password_set ? "(set)" : "(none: anyone on your network can watch)";
+      $("hotspot_password_state").textContent = s.settings.hotspot_password_default ? "(still the default, ezcamsetup)" : "(changed)";
+      form.remove_web_password.disabled = !s.settings.web_password_set;
+      form.remove_stream_password.disabled = !s.settings.stream_password_set;
       if (![...sel.options].some((o) => o.value === s.settings.camera)) {
         sel.add(new Option(`${s.settings.camera} (not connected)`, s.settings.camera));
       }
@@ -85,6 +98,7 @@ async function post(values) {
   if (data.stick_message) msgs.push(data.stick_message);
   if (data.warnings && data.warnings.length) msgs.push(...data.warnings);
   $("save_result").textContent = msgs.join(" ");
+  return data;
 }
 
 $("copy").addEventListener("click", async () => {
@@ -102,13 +116,36 @@ $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
 
 $("settings").addEventListener("submit", (e) => {
   e.preventDefault();
-  const f = e.target, values = {};
-  if (f.wifi_ssid.value) values.wifi_ssid = f.wifi_ssid.value;
+  const f = e.target, values = {}, was = loadedSettings;
+  if (!was) {                    // never send the form's blank defaults over the saved settings
+    $("save_result").textContent = "The current settings haven't loaded yet. Try again in a moment.";
+    return;
+  }
+  // Only what was changed on this page is sent, so nothing else is touched.
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "framerate"]) {
+    if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
+  }
+  if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;
+  // Password boxes: empty means "leave as it is"; the tick boxes remove a password.
   if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
-  if (f.video_bitrate_mbps.value) values.video_bitrate_mbps = f.video_bitrate_mbps.value;
-  if (f.hostname.value) values.hostname = f.hostname.value;
-  post(values);
-  f.wifi_password.value = "";
+  if (f.setup_hotspot_password.value) values.setup_hotspot_password = f.setup_hotspot_password.value;
+  if (f.remove_web_password.checked) values.web_password = "";
+  else if (f.web_password.value) values.web_password = f.web_password.value;
+  if (f.remove_stream_password.checked) values.stream_password = "";
+  else if (f.stream_password.value) values.stream_password = f.stream_password.value;
+  if (!Object.keys(values).length) {
+    $("save_result").textContent = "Nothing was changed.";
+    return;
+  }
+  const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
+  post(values).then((data) => {
+    if (!data.ok) return;
+    for (const name of ["wifi_password", "web_password", "stream_password", "setup_hotspot_password"]) f[name].value = "";
+    f.remove_web_password.checked = f.remove_stream_password.checked = false;
+    // The stream address, the preview and the login all follow these: load the page afresh.
+    if (protection) setTimeout(() => location.reload(), 1500);
+    else { settingsLoaded = false; refresh(); }
+  }).catch(() => { $("save_result").textContent = "Could not reach the box."; });
 });
 
 $("reboot").addEventListener("click", async () => {
@@ -125,9 +162,53 @@ $("reboot").addEventListener("click", async () => {
   }
 });
 
+const UPDATE_BUSY = ["downloading", "verifying", "writing", "restarting"];
+
+async function refreshUpdate() {
+  let u;
+  try { u = await (await fetch("/api/update")).json(); } catch (e) { return; }
+  const busy = UPDATE_BUSY.includes(u.phase);
+  $("update_installed").textContent = `Version ${u.installed} is installed.`;
+  let latest = "";
+  if (u.available) latest = `Version ${u.latest} is available.`;
+  else if (u.latest) latest = "This is the newest version.";
+  else if (u.message) latest = u.message;
+  if (u.failed) latest += ` The update to ${u.failed} did not start properly, so the box went back to this version.`;
+  $("update_latest").textContent = latest;
+  $("update_install").hidden = !(u.available && u.can_install) || busy;
+  $("update_check").hidden = busy;
+  let progress = "";
+  if (busy) progress = (u.message || "Working") + (u.percent != null ? ` (${u.percent}%)` : "") +
+    ". Keep the box powered; it restarts by itself when done.";
+  else if (u.phase === "error") progress = u.message;
+  else if (u.available && !u.can_install) progress = u.reason;
+  $("update_result").textContent = progress;
+}
+
+$("update_check").addEventListener("click", async () => {
+  $("update_latest").textContent = "Checking…";
+  try { await fetch("/api/update/check", {method: "POST"}); } catch (e) { /* shown by the next poll */ }
+  setTimeout(refreshUpdate, 3000);
+});
+
+$("update_install").addEventListener("click", async () => {
+  if (!confirm("Install the update now? The stream keeps running during the download, then the box restarts (about a minute).")) return;
+  try {
+    const r = await fetch("/api/update/install", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({confirm: true})});
+    const data = await r.json();
+    $("update_result").textContent = data.ok ? "Starting the update…" : (data.error || "Could not start the update.");
+  } catch (e) {
+    $("update_result").textContent = "Could not reach the box.";
+  }
+  setTimeout(refreshUpdate, 1500);
+});
+
 $("logs_box").addEventListener("toggle", async (e) => {
   if (e.target.open) $("logs").textContent = await (await fetch("/api/logs")).text();
 });
 
 Promise.all([loadCameras().catch(() => {}), loadMics().catch(() => {})]).then(refresh);
 setInterval(refresh, 2000);
+refreshUpdate();
+setInterval(refreshUpdate, 5000);

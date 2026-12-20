@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import dataclasses
 import hmac
+import ipaddress
+import json
 import logging
 import time
 from pathlib import Path
@@ -11,16 +13,25 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
 
 from ..apply import actions_for
-from ..config import load_saved, to_text
+from ..config import Config, load_saved, parse, to_text
 from ..configsource import apply_text
 from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, summarize
+from ..update import BUSY_PHASES, NOT_READY
 
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "video_bitrate_mbps", "hostname", "camera", "mic"}
+# Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
+# without a password those would let anyone on the network give themselves a login to the box.
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "framerate",
+                 "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
+                 "stream_encryption"}
+LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")
 CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt",
                  "/library/test/success.html"]
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
+UPDATE_CHECK_MAX_AGE_S = 6 * 3600
+UPDATE_BUSY_PHASES = set(BUSY_PHASES)
+UPDATE_RETRY_S = 600          # a release whose files CI has not attached yet is looked at again sooner
 STICK_FAILED = ("Your USB stick or SD card couldn't be updated, so it will override this change "
                 "next time it's plugged in.")
 
@@ -38,7 +49,30 @@ def create_app(system) -> Flask:
         return load_saved(system.saved_config_path()).config
 
     def bare_host() -> str:
-        return (request.host or "").rsplit(":", 1)[0] if not (request.host or "").startswith("[") else request.host
+        host = request.host or ""
+        if host.startswith("["):                     # an IPv6 address, maybe with a port after it
+            return host.split("]")[0] + "]"
+        return host.rsplit(":", 1)[0]
+
+    @app.before_request
+    def local_names_only():
+        """Refuse changes when the page was reached through a public domain name.
+
+        A website can point its own name at the box's address and then talk to it from the
+        visitor's browser. Such a name is never an IP address or a home-network name.
+        """
+        if request.method != "POST" or system.hotspot_active():
+            return None                              # on the setup hotspot every name leads to the box
+        host = bare_host().lower()
+        try:
+            ipaddress.ip_address(host.strip("[]").split("%")[0])
+            return None
+        except ValueError:
+            pass
+        if "." not in host or host.endswith(LOCAL_SUFFIXES):
+            return None
+        return jsonify({"ok": False, "error": f"Open this page as http://{config().hostname}.local "
+                                              "or by the box's IP address to change anything."}), 403
 
     @app.before_request
     def require_password():
@@ -81,9 +115,16 @@ def create_app(system) -> Flask:
         cfg = config()
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate)
-        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "hostname": cfg.hostname,
-                           "video_bitrate_mbps": cfg.video_bitrate_mbps, "camera": cfg.camera,
-                           "mic": cfg.mic}
+        out["version"] = system.version()
+        out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
+                           "video_bitrate_mbps": cfg.video_bitrate_mbps,
+                           "framerate": "auto" if cfg.framerate is None else str(cfg.framerate),
+                           "camera": cfg.camera, "mic": cfg.mic,
+                           "stream_encryption": cfg.stream_encryption,
+                           # passwords are never sent to the page, only whether they are set
+                           "web_password_set": bool(cfg.web_password),
+                           "stream_password_set": bool(cfg.stream_password),
+                           "hotspot_password_default": cfg.setup_hotspot_password == Config().setup_hotspot_password}
         return jsonify(out)
 
     @app.get("/api/cameras")
@@ -99,12 +140,21 @@ def create_app(system) -> Flask:
 
     def clean(values: dict) -> bool:
         """Only plain single-line text or numbers: a line break would add lines to ezcam.conf."""
-        return all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
-                   and not any(ord(c) < 32 or ord(c) == 127 for c in str(v)) for v in values.values())
+        return all(isinstance(v, bool) if k == "stream_encryption" else
+                   isinstance(v, (str, int, float)) and not isinstance(v, bool)
+                   and not any(ord(c) < 32 or ord(c) == 127 for c in str(v)) for k, v in values.items())
+
+    def problems(current: Config, merged: Config) -> list[str]:
+        """What the settings file reader would complain about in the new values (and not in the old)."""
+        before = parse(to_text(current)).warnings
+        return [w.split(";")[0].strip() for w in parse(to_text(merged)).warnings if w not in before]
 
     def save(values: dict, apply: bool = True) -> dict:
         current = config()
-        merged = dataclasses.replace(current, **{k: str(v) for k, v in values.items()})
+        merged = dataclasses.replace(current, **{k: v if isinstance(v, bool) else str(v) for k, v in values.items()})
+        wrong = problems(current, merged)
+        if wrong:
+            return {"ok": False, "error": "Not saved. " + " ".join(wrong)}
         result = apply_text(to_text(merged), system.saved_config_path())
         actions = actions_for(result.changed) if apply else []
         if actions:
@@ -119,7 +169,8 @@ def create_app(system) -> Flask:
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not data or set(data) - SETTINGS_KEYS or not clean(data):
             return jsonify({"ok": False, "error": "Unknown or missing settings"}), 400
-        return jsonify(save(data))
+        result = save(data)
+        return jsonify(result), 200 if result["ok"] else 400
 
     @app.post("/api/setup-wifi")
     def api_setup_wifi():
@@ -131,6 +182,8 @@ def create_app(system) -> Flask:
         # Only save here: switching the radio now would cut the hotspot before this reply
         # arrives. The restart applies the new settings.
         out = save(values, apply=False)
+        if not out["ok"]:
+            return jsonify(out), 400
         system.reboot_soon()
         return jsonify(out)
 
@@ -144,9 +197,63 @@ def create_app(system) -> Flask:
         system.reboot_soon()
         return jsonify({"ok": True})
 
+    def update_state() -> dict:
+        state = {"installed": system.version(), "latest": None, "available": False, "can_install": False,
+                 "reason": "", "message": "", "phase": "idle", "percent": None, "failed": None,
+                 "booted": None, "accepted": None, "checked_at": None}
+        state.update(system.update_state())
+        return state
+
+    @app.get("/api/update")
+    def api_update():
+        state = update_state()
+        age = time.time() - (state["checked_at"] or 0)
+        limit = UPDATE_RETRY_S if state["reason"] == NOT_READY else UPDATE_CHECK_MAX_AGE_S
+        if state["phase"] not in UPDATE_BUSY_PHASES and age > limit:
+            system.start_update_check()      # runs in the background; the page polls for the result
+        return jsonify(state)
+
+    @app.post("/api/update/check")
+    def api_update_check():
+        if update_state()["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "An update is being installed."}), 409
+        system.start_update_check()
+        return jsonify({"ok": True})
+
+    @app.post("/api/update/install")
+    def api_update_install():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        state = update_state()
+        if state["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "An update is already being installed."}), 409
+        if not state["can_install"]:
+            return jsonify({"ok": False, "error": state["reason"] or "There is no update to install."}), 409
+        system.start_update_install()
+        return jsonify({"ok": True})
+
     @app.get("/api/logs")
     def api_logs():
         return Response(system.logs(200), mimetype="text/plain")
+
+    @app.get("/api/logs/download")
+    def api_logs_download():
+        """Everything needed to look into a problem, as one text file. No passwords."""
+        cfg = config()
+        status = summarize(cfg, system.pipeline_state(), system.config_state(), system.path_info(),
+                           system.wifi_status(), system.uptime_s(), None)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        text = (
+            "EZ-RTSP-OS logs\n"
+            f"Version: {system.version()}\n"
+            f"Saved at: {time.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
+            "\n== Status ==\n" + json.dumps(status, indent=2, sort_keys=True) + "\n"
+            "\n== Update ==\n" + json.dumps(update_state(), indent=2, sort_keys=True) + "\n"
+            "\n== Logs since the box started ==\n" + system.full_logs()
+        )
+        return Response(text, mimetype="text/plain", headers={
+            "Content-Disposition": f'attachment; filename="ezcam-logs-{cfg.hostname}-{stamp}.txt"'})
 
     @app.get("/ezcam.conf.example")
     def example():

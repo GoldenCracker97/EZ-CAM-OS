@@ -4,6 +4,7 @@ from __future__ import annotations
 from .devices import AudioSource
 from .encoder import EncoderChoice, vaapi_encoder_args
 from .modes import MAX_H, MAX_W, Mode
+from .health import PROGRESS_HOST, PROGRESS_PERIOD_S, PROGRESS_PORT
 from .paths import RENDER_NODE, RTSP_PUBLISH_URL
 
 INPUT_FORMATS = {"NV12": "nv12", "YUYV": "yuyv422", "MJPG": "mjpeg"}
@@ -32,7 +33,9 @@ def build_ffmpeg_command(
     gop = str(max(1, round(mode.fps)))
     rate = f"{bitrate_mbps}M"
 
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin"]
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin",
+           # frame counts for the watchdog's stutter log (see health.py); harmless when nobody listens
+           "-progress", f"udp://{PROGRESS_HOST}:{PROGRESS_PORT}", "-stats_period", str(PROGRESS_PERIOD_S)]
     if vaapi:
         cmd += ["-init_hw_device", f"vaapi=va:{RENDER_NODE}", "-filter_hw_device", "va"]
     if hw_decode:

@@ -1,4 +1,5 @@
 import base64
+import time
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,9 @@ class FakeSystem:
         self.hotspot = False
         self.rebooted = False
         self.stick = "/dev/sdb1"
+        self.update = {}
+        self.update_checks = 0
+        self.update_installs = 0
 
     def saved_config_path(self):
         return self.saved
@@ -50,6 +54,9 @@ class FakeSystem:
     def logs(self, lines):
         return "log line\n"
 
+    def full_logs(self):
+        return "full log line 1\nfull log line 2\n"
+
     def run_actions(self, actions, cfg):
         self.actions.append(actions)
 
@@ -59,6 +66,18 @@ class FakeSystem:
 
     def reboot_soon(self):
         self.rebooted = True
+
+    def version(self):
+        return "v0.1.3"
+
+    def update_state(self):
+        return {**self.update, **getattr(self, "update_boot", {})}
+
+    def start_update_check(self):
+        self.update_checks += 1
+
+    def start_update_install(self):
+        self.update_installs += 1
 
 
 @pytest.fixture
@@ -100,9 +119,13 @@ def test_save_keeps_other_values(client, fake):
     assert (c.wifi_ssid, c.wifi_password, c.video_bitrate_mbps) == ("Home", "hunter22", 20)
 
 
-def test_save_invalid_value_warns(client, fake):
+def test_save_invalid_value_is_refused_and_nothing_changes(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", video_bitrate_mbps=20)))
     r = client.post("/api/settings", json={"video_bitrate_mbps": "lots"})
-    assert r.json["ok"] and any("video_bitrate_mbps" in w for w in r.json["warnings"])
+    assert r.status_code == 400 and not r.json["ok"]
+    assert r.json["error"] == "Not saved. video_bitrate_mbps: must be a number from 1 to 50"
+    assert load_saved(fake.saved).config.video_bitrate_mbps == 20
+    assert fake.actions == [] and fake.written == []
 
 
 def test_save_stick_failed_warns(client, fake):
@@ -183,8 +206,9 @@ def test_status_includes_saved_settings(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", camera="HD Pro Webcam C920",
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
-    assert s == {"wifi_ssid": "Home", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "camera": "HD Pro Webcam C920", "mic": "auto"}
+    assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
+                 "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                 "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
 def test_control_characters_rejected(client, fake):
@@ -287,5 +311,245 @@ def test_status_never_returns_the_stream_password(client, fake):
     assert "My-Stream_Pass.1" not in body and "security_notes" in body
 
 
-def test_stream_password_cannot_be_set_from_the_web_form(client):
-    assert client.post("/api/settings", json={"stream_password": "My-Stream_Pass.1"}).status_code == 400
+# ---------- self-update ----------
+
+def test_update_state_is_reported(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True,
+                   "reason": "", "phase": "idle", "checked_at": 1.0}
+    r = client.get("/api/update").json
+    assert r["latest"] == "v0.1.4" and r["can_install"] is True and r["installed"] == "v0.1.3"
+
+
+def test_update_state_before_any_check_names_the_installed_version(client, fake):
+    r = client.get("/api/update").json
+    assert r["installed"] == "v0.1.3" and r["available"] is False and r["phase"] == "idle"
+    assert fake.update_checks == 1          # the first look starts a check in the background
+
+
+def test_fresh_update_state_does_not_start_another_check(client, fake):
+    import time
+
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.3", "available": False, "checked_at": time.time()}
+    client.get("/api/update")
+    assert fake.update_checks == 0
+
+
+def test_check_now(client, fake):
+    assert client.post("/api/update/check").json == {"ok": True}
+    assert fake.update_checks == 1
+
+
+def test_install_needs_confirmation(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True}
+    assert client.post("/api/update/install", json={}).status_code == 400
+    assert client.post("/api/update/install", data="confirm=true").status_code == 400
+    assert fake.update_installs == 0
+
+
+def test_install_starts_the_updater(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True}
+    assert client.post("/api/update/install", json={"confirm": True}).json == {"ok": True}
+    assert fake.update_installs == 1
+
+
+def test_install_refused_when_not_possible(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": False,
+                   "reason": "This box needs one install from a USB stick before it can update itself."}
+    r = client.post("/api/update/install", json={"confirm": True})
+    assert r.status_code == 409 and "USB stick" in r.json["error"] and fake.update_installs == 0
+
+
+def test_install_refused_while_one_is_running(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True,
+                   "phase": "downloading"}
+    assert client.post("/api/update/install", json={"confirm": True}).status_code == 409
+    assert fake.update_installs == 0
+
+
+def test_update_respects_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.post("/api/update/install", json={"confirm": True}).status_code == 401
+
+
+def test_status_page_has_update_card_and_version(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b'id="update_install"' in page and b'id="update_check"' in page
+    assert client.get("/api/status").json["version"] == "v0.1.3"
+
+
+def test_update_state_includes_what_happened_at_startup(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.3", "checked_at": 9e12}
+    fake.update_boot = {"booted": "v0.1.3", "accepted": "v0.1.3", "failed": "v0.1.4"}
+    r = client.get("/api/update").json
+    assert r["failed"] == "v0.1.4" and r["accepted"] == "v0.1.3" and r["booted"] == "v0.1.3"
+
+
+# ---------- log download ----------
+
+def test_log_download_is_a_text_file_with_status_and_full_logs(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", hostname="cam2",
+                                           stream_password="My-Stream_Pass.1", web_password="")))
+    r = client.get("/api/logs/download")
+    assert r.status_code == 200 and r.mimetype == "text/plain"
+    cd = r.headers["Content-Disposition"]
+    assert "attachment" in cd and "ezcam-logs-cam2-" in cd and cd.rstrip('"').endswith(".txt")
+    body = r.get_data(as_text=True)
+    assert "EZ-RTSP-OS logs" in body and "Version: v0.1.3" in body
+    assert '"camera_status"' in body                    # the status summary is included
+    assert "full log line" in body                      # and the whole log, not just the last lines
+    assert "hunter22" not in body and "My-Stream_Pass.1" not in body
+
+
+def test_log_download_respects_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.get("/api/logs/download").status_code == 401
+
+
+def test_status_page_has_log_download_link(client):
+    assert b'href="/api/logs/download"' in client.get("/", headers={"Host": "192.168.1.50"}).data
+
+
+# ---------- every setting except SSH can be changed from the page ----------
+
+def test_page_can_change_the_remaining_settings(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22")))
+    r = client.post("/api/settings", json={
+        "wifi_country": "de", "framerate": "25", "setup_hotspot_password": "better-hotspot",
+        "web_password": "page pass", "stream_password": "Stream-Pass_1", "stream_encryption": True})
+    assert r.status_code == 200 and r.json["ok"]
+    c = load_saved(fake.saved).config
+    assert (c.wifi_country, c.framerate, c.setup_hotspot_password) == ("DE", 25, "better-hotspot")
+    assert (c.web_password, c.stream_password, c.stream_encryption) == ("page pass", "Stream-Pass_1", True)
+    assert (c.wifi_ssid, c.wifi_password) == ("Home", "hunter22")
+
+
+def test_framerate_can_go_back_to_automatic(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", framerate=25)))
+    assert client.post("/api/settings", json={"framerate": "auto"}).json["ok"]
+    assert load_saved(fake.saved).config.framerate is None
+
+
+def test_encryption_can_be_turned_off_again(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_encryption=True)))
+    assert client.post("/api/settings", json={"stream_encryption": False}).json["ok"]
+    assert load_saved(fake.saved).config.stream_encryption is False
+    assert client.post("/api/settings", json={"stream_encryption": "yes"}).status_code == 400
+
+
+def test_passwords_can_be_removed(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
+    assert client.post("/api/settings", json={"stream_password": ""}).json["ok"]
+    assert load_saved(fake.saved).config.stream_password == ""
+
+
+def test_bad_stream_password_is_refused_instead_of_leaving_the_stream_open(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
+    r = client.post("/api/settings", json={"stream_password": "has spaces in it"})
+    assert r.status_code == 400 and "stream_password" in r.json["error"]
+    assert load_saved(fake.saved).config.stream_password == "Stream-Pass_1"
+
+
+@pytest.mark.parametrize("values", [
+    {"wifi_country": "Germany"}, {"framerate": "fast"}, {"framerate": "500"},
+    {"setup_hotspot_password": "short"}, {"hostname": "bad name"}, {"wifi_password": "short"},
+])
+def test_other_bad_values_are_refused(client, fake, values):
+    r = client.post("/api/settings", json=values)
+    assert r.status_code == 400 and next(iter(values)) in r.json["error"]
+
+
+def test_ssh_and_update_server_cannot_be_changed_from_the_page(client, fake):
+    for values in ({"ssh_enabled": True}, {"ssh_password": "let-me-in-please"}, {"update_url": "http://evil.example"}):
+        assert client.post("/api/settings", json=values).status_code == 400
+    c = load_saved(fake.saved).config
+    assert (c.ssh_enabled, c.ssh_password, c.update_url) == (False, "", "")
+
+
+def test_new_page_password_is_needed_straight_away(client, fake):
+    assert client.post("/api/settings", json={"web_password": "page pass"}).json["ok"]
+    assert client.get("/api/status").status_code == 401
+    auth = {"Authorization": "Basic " + base64.b64encode(b"ezcam:page pass").decode()}
+    assert client.get("/api/status", headers=auth).status_code == 200
+    assert client.post("/api/settings", json={"web_password": ""}, headers=auth).json["ok"]
+    assert client.get("/api/status").status_code == 200
+
+
+def test_status_tells_the_form_what_is_set_without_showing_passwords(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_country="DE", framerate=25,
+                                           stream_password="Stream-Pass_1", stream_encryption=True)))
+    s = client.get("/api/status").json["settings"]
+    assert (s["wifi_country"], s["framerate"], s["stream_encryption"]) == ("DE", "25", True)
+    assert (s["stream_password_set"], s["web_password_set"], s["hotspot_password_default"]) == (True, False, True)
+    assert "Stream-Pass_1" not in client.get("/api/status").get_data(as_text=True)
+    assert client.get("/api/status").json["settings"]["framerate"] == "25"
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.get("/api/status").json["settings"]["framerate"] == "auto"
+
+
+def test_page_has_fields_for_the_new_settings(client):
+    html = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    for name in ("wifi_country", "framerate", "setup_hotspot_password", "web_password", "stream_password",
+                 "stream_encryption", "remove_web_password", "remove_stream_password"):
+        assert f'name="{name}"' in html
+    assert "ssh_enabled" not in html
+
+
+def test_setup_page_refuses_a_wifi_password_that_cannot_work_and_does_not_restart(client, fake):
+    r = client.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "short"})
+    assert r.status_code == 400 and "wifi_password" in r.json["error"]
+    assert not getattr(fake, "rebooted", False) and load_saved(fake.saved).config.wifi_ssid == ""
+
+
+# ---------- changes are only accepted when the page was opened by a local name ----------
+# (stops another website from changing settings through the visitor's browser by pointing
+# its own domain name at the box, a "DNS rebinding" attack)
+
+@pytest.mark.parametrize("host", ["ezcam.local", "192.168.1.50", "192.168.1.50:80", "10.42.0.1", "localhost",
+                                  "ezcam", "ezcam.lan", "ezcam.home.arpa", "[fe80::1]", "[fe80::1]:80"])
+def test_changes_accepted_from_local_names(client, fake, host):
+    r = client.post("/api/settings", json={"video_bitrate_mbps": 10}, headers={"Host": host})
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("host", ["evil.example.com", "ezcam.local.evil.com", "192.168.1.50.evil.com", "a.box"])
+def test_changes_refused_from_other_names(client, fake, host):
+    for path, body in (("/api/settings", {"video_bitrate_mbps": 10}), ("/api/reboot", {"confirm": True}),
+                       ("/api/update/install", {"confirm": True}), ("/api/setup-wifi", {"wifi_ssid": "X"})):
+        r = client.post(path, json=body, headers={"Host": host})
+        assert r.status_code == 403 and "ezcam.local" in r.json["error"]
+    assert not fake.saved.exists() and not getattr(fake, "rebooted", False)
+
+
+def test_page_says_the_preview_has_no_sound(client, fake):
+    note = "The preview has no sound"
+    assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
+    assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)   # protected preview too
+
+
+# ---------- review fixes ----------
+
+def test_setup_hotspot_page_can_save_under_any_host_name(client, fake):
+    fake.hotspot = True                       # every name resolves to the box while the hotspot is up
+    r = client.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "hunter22"},
+                    headers={"Host": "example.com"})
+    assert r.status_code == 200 and fake.rebooted
+
+
+def test_check_now_is_refused_while_an_update_is_installing(client, fake):
+    fake.update = {"phase": "downloading", "percent": 40, "checked_at": 9e9}
+    assert client.post("/api/update/check").status_code == 409
+    assert client.get("/api/update").json["phase"] == "downloading"
+    assert fake.update_checks == 0
+
+
+def test_release_whose_files_are_not_ready_is_checked_again_soon(client, fake):
+    from ezcam.update import NOT_READY
+
+    fake.update = {"phase": "idle", "available": True, "can_install": False, "reason": NOT_READY,
+                   "checked_at": time.time() - 700}
+    client.get("/api/update")
+    assert fake.update_checks == 1
+    fake.update["checked_at"] = time.time() - 60
+    client.get("/api/update")
+    assert fake.update_checks == 1

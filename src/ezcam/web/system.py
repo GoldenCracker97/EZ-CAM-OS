@@ -12,6 +12,7 @@ from ..network import parse_hotspot_active, parse_wifi_status
 from ..paths import CONFIG_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from ..state import read_json
 from ..status import fetch_path_info
+from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
 
 
 def _out(args: list[str], timeout: float = 10) -> str:
@@ -61,6 +62,10 @@ class System:
         return _out(["journalctl", "-n", str(lines), "--no-pager", "-o", "short",
                      "-u", "ezcam-*", "-u", "mediamtx"], timeout=15) or "No logs available."
 
+    def full_logs(self) -> str:
+        """The whole journal since the box started (all services and the kernel)."""
+        return _out(["journalctl", "-b", "--no-pager", "-o", "short-iso"], timeout=60) or "No logs available.\n"
+
     def run_actions(self, actions, cfg) -> None:
         run_actions(actions, cfg)
 
@@ -69,6 +74,18 @@ class System:
         if not device or not Path(device).exists():
             return None
         return write_back(device, text, SystemMounter(), USB_MOUNT_DIR)
+
+    def version(self) -> str:
+        return read_build_info()["version"]
+
+    def update_state(self) -> dict:
+        return {**read_json(UPDATE_STATE, {}), **read_json(BOOT_STATE, {})}
+
+    def start_update_check(self) -> None:
+        subprocess.run(["systemctl", "--no-block", "start", "ezcam-update-check.service"])
+
+    def start_update_install(self) -> None:
+        subprocess.run(["systemctl", "--no-block", "start", "ezcam-update.service"])
 
     def reboot_soon(self) -> None:
         subprocess.run(["systemd-run", "--on-active=3", "systemctl", "reboot"])

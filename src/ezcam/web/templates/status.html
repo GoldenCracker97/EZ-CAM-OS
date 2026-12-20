@@ -26,6 +26,7 @@
         </p>
       </div>
       {% endif %}
+      <p class="hint preview-note">The preview has no sound. The microphone is in the stream itself: check it on the source's audio meter in Streamlabs or OBS.</p>
     </section>
 
     <section class="card">
@@ -77,14 +78,54 @@
     <section class="card">
       <h2>Settings</h2>
       <form id="settings">
-        <label>WiFi name <input name="wifi_ssid" autocomplete="off"></label>
-        <label>WiFi password <input name="wifi_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
-        <label>Video bitrate (Mbps, 1–50) <input name="video_bitrate_mbps" type="number" min="1" max="50" placeholder="unchanged"></label>
-        <label>Box name <input name="hostname" autocomplete="off"></label>
+        <fieldset>
+          <legend>WiFi</legend>
+          <label>WiFi name <input name="wifi_ssid" autocomplete="off"></label>
+          <label>WiFi password <input name="wifi_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
+          <label>Country (2 letters, e.g. US) <input name="wifi_country" maxlength="2" size="2" autocomplete="off"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Video</legend>
+          <label>Video bitrate (Mbps, 1–50) <input name="video_bitrate_mbps" type="number" min="1" max="50" placeholder="unchanged"></label>
+          <label>Frame rate
+            <select name="framerate">
+              <option value="auto">Automatic (what the camera sends)</option>
+              <option>24</option><option>25</option><option>30</option><option>50</option><option>60</option>
+            </select>
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Box</legend>
+          <label>Box name <input name="hostname" autocomplete="off"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Protection</legend>
+          <label>Password for this page <span id="web_password_state" class="hint"></span>
+            <input name="web_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
+          <label class="check"><input name="remove_web_password" type="checkbox"> Remove the page password</label>
+          <label>Password for watching the stream <span id="stream_password_state" class="hint"></span>
+            <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
+          <p class="hint">8 or more letters, numbers or . _ - (the viewer user name is ezcam).</p>
+          <label class="check"><input name="remove_stream_password" type="checkbox"> Remove the stream password</label>
+          <label class="check"><input name="stream_encryption" type="checkbox"> Encrypt the stream on the network</label>
+          <label>Setup hotspot password <span id="hotspot_password_state" class="hint"></span>
+            <input name="setup_hotspot_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
+        </fieldset>
         <button type="submit">Save</button>
         <p id="save_result" class="hint"></p>
       </form>
-      <p class="hint"><a href="/ezcam.conf.example">Download a blank settings file</a> to put on a USB stick or SD card.</p>
+      <p class="hint">Saving can interrupt the stream for a few seconds. Changing the stream password or encryption changes the stream address, so update it in Streamlabs or OBS afterwards.</p>
+      <p class="hint">Remote login (SSH) can only be turned on in the settings file.
+        <a href="/ezcam.conf.example">Download a blank settings file</a> to put on a USB stick or SD card.</p>
+    </section>
+
+    <section class="card">
+      <h2>Update</h2>
+      <p id="update_installed">Checking the installed version…</p>
+      <p id="update_latest" class="hint"></p>
+      <button id="update_install" type="button" hidden>Install update</button>
+      <button id="update_check" type="button" class="quiet">Check now</button>
+      <p id="update_result" class="hint"></p>
     </section>
 
     <section class="card">
@@ -98,6 +139,8 @@
         <summary>Recent logs</summary>
         <pre id="logs">Loading…</pre>
       </details>
+      <p class="hint"><a href="/api/logs/download">Download logs</a> as a text file: everything since the box
+        started, plus its status. It contains no passwords.</p>
     </section>
   </main>
   <script src="/static/app.js"></script>
