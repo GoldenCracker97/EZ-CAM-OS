@@ -124,3 +124,9 @@ def test_release_attaches_sample_settings_file():
 def test_stopping_the_stream_on_purpose_is_not_a_failure():
     # FFmpeg exits with 255 when it is stopped by a signal (a restart, a camera or mic change).
     assert "SuccessExitStatus=255" in (UNITS / "ezcam-pipeline.service").read_text()
+
+
+def test_ci_uses_current_action_versions():
+    # v5 / v4 target Node.js 20, which GitHub has deprecated (warning annotations on every run).
+    t = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "actions/setup-python@v7" in t and "actions/upload-artifact@v7" in t

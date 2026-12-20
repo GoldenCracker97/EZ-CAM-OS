@@ -17,7 +17,7 @@ jobs:
           git clone --quiet "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
           git fetch --quiet origin "$GITHUB_REF"
           git -c advice.detachedHead=false checkout --quiet FETCH_HEAD
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: pip install pytest flask
@@ -49,7 +49,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Install and boot in a VM
         run: tests/vm/smoke.sh out/ezcam-installer-*.iso
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ezcam-installer
           path: out/ezcam-installer-*.iso
