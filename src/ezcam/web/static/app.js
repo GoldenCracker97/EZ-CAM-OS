@@ -92,6 +92,11 @@ async function refresh() {
       form.video_codec.value = s.settings.video_codec;
       form.srt_latency_ms.value = s.settings.srt_latency_ms;
       form.protocol.value = s.settings.protocol;
+      form.recording.checked = s.settings.recording;
+      form.recording_mode.value = s.settings.recording_mode;
+      form.recording_keep_hours.value = s.settings.recording_keep_hours;
+      form.recording_file_minutes.value = s.settings.recording_file_minutes;
+      form.recording_max_gb.value = s.settings.recording_max_gb;
       form.wifi_country.value = s.settings.wifi_country;
       if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
@@ -184,6 +189,38 @@ async function loadReport() {
 loadReport();
 setInterval(loadReport, 60000);
 
+function gb(bytes) { return (bytes / 1e9).toFixed(bytes < 10e9 ? 1 : 0) + " GB"; }
+
+async function loadRecordings() {
+  try {
+    const r = await (await fetch("/api/recordings")).json();
+    const d = r.disk, total = d.total || 1;
+    $("storage_meter").querySelector(".meter-rec").style.width = (100 * d.recordings / total) + "%";
+    $("storage_meter").querySelector(".meter-other").style.width = (100 * (d.used - d.recordings) / total) + "%";
+    $("storage_text").textContent = d.total
+      ? `Recordings ${gb(d.recordings)}, other ${gb(d.used - d.recordings)}, free ${gb(d.free)} of ${gb(d.total)}`
+      : "The data partition is not available, so nothing is recorded.";
+    const rows = r.files.map((f) => {
+      const tr = document.createElement("tr");
+      const link = Object.assign(document.createElement("a"), {href: "/recordings/" + f.name, textContent: "Download"});
+      [f.start + (f.current ? " (recording now)" : ""), gb(f.size)].forEach((t) =>
+        tr.appendChild(Object.assign(document.createElement("td"), {textContent: t})));
+      tr.appendChild(document.createElement("td")).appendChild(link);
+      return tr;
+    });
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      tr.appendChild(Object.assign(document.createElement("td"), {colSpan: 3, textContent: "No recordings yet."}));
+      rows.push(tr);
+    }
+    $("recordings").tBodies[0].replaceChildren(...rows);
+  } catch (e) {
+    $("storage_text").textContent = "Could not be loaded.";
+  }
+}
+loadRecordings();
+setInterval(loadRecordings, 30000);
+
 $("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
 $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
 
@@ -196,11 +233,13 @@ $("settings").addEventListener("submit", (e) => {
   }
   // Only what was changed on this page is sent, so nothing else is touched.
   for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
-                      "srt_latency_ms", "protocol", "framerate",
+                      "srt_latency_ms", "protocol", "recording_mode", "recording_keep_hours",
+                      "recording_file_minutes", "recording_max_gb", "framerate",
                       "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }
   if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;
+  if (f.recording.checked !== was.recording) values.recording = f.recording.checked;
   // Password boxes: empty means "leave as it is"; the tick boxes remove a password.
   if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
   if (f.setup_hotspot_password.value) values.setup_hotspot_password = f.setup_hotspot_password.value;

@@ -153,6 +153,20 @@
             Start around 100 and adjust.</p>
         </fieldset>
         <fieldset>
+          <legend>Backup recording</legend>
+          <label class="check"><input type="checkbox" name="recording"> Keep the stream on the box's drive</label>
+          <label>When
+            <select name="recording_mode">
+              <option value="streaming">While Streamlabs or OBS is connected (spares the drive)</option>
+              <option value="always">Always, whenever the camera is on</option>
+            </select>
+          </label>
+          <label>Keep the last (hours, 1–168) <input name="recording_keep_hours" type="number" min="1" max="168" placeholder="unchanged"></label>
+          <label>Each file covers (minutes, 1–60) <input name="recording_file_minutes" type="number" min="1" max="60" placeholder="unchanged"></label>
+          <label>Space for recordings (GB, 0 = no limit) <input name="recording_max_gb" type="number" min="0" max="2000" placeholder="unchanged"></label>
+          <p class="hint">A tenth of the drive is always kept free; the oldest recordings go first.</p>
+        </fieldset>
+        <fieldset>
           <legend>Box</legend>
           <label>Box name <input name="hostname" autocomplete="off"></label>
           <label>Page theme
@@ -204,6 +218,19 @@
       <p id="reboot_result" class="hint">Stops the stream for about a minute.</p>
     </section>
     </div>
+
+    <section class="card">
+      <h2>Recordings</h2>
+      <div id="storage_meter" class="meter" role="img" aria-label="Drive space">
+        <span class="meter-rec"></span><span class="meter-other"></span>
+      </div>
+      <p id="storage_text" class="hint">Loading…</p>
+      <table id="recordings" class="report">
+        <thead><tr><th>Started</th><th>Size</th><th></th></tr></thead>
+        <tbody><tr><td colspan="3">Loading…</td></tr></tbody>
+      </table>
+      <p class="hint">Files play in VLC or any video player. Recording settings are on the Settings tab.</p>
+    </section>
 
     <section class="card">
       <h2>Stability</h2>

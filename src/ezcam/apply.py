@@ -8,7 +8,8 @@ from .config import Config
 
 NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
 PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec"}
-STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol"}
+STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol", "recording", "recording_mode",
+               "recording_keep_hours", "recording_file_minutes"}
 SSH_KEYS = {"ssh_enabled", "ssh_password"}
 ALL_ACTIONS = ["network", "pipeline", "ssh"]
 

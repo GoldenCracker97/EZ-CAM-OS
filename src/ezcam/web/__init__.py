@@ -6,6 +6,7 @@ import dataclasses
 import hmac
 import ipaddress
 import json
+import re
 import logging
 import time
 from pathlib import Path
@@ -25,8 +26,11 @@ from ..update import BUSY_PHASES, NOT_READY
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
+RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
+BOOL_KEYS = {"stream_encryption", "recording"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
-                 "video_codec", "srt_latency_ms", "protocol",
+                 "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode",
+                 "recording_keep_hours", "recording_file_minutes", "recording_max_gb",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
                  "stream_encryption", "theme"}
@@ -126,7 +130,10 @@ def create_app(system) -> Flask:
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
-                           "protocol": cfg.protocol,
+                           "protocol": cfg.protocol, "recording": cfg.recording,
+                           "recording_mode": cfg.recording_mode, "recording_keep_hours": cfg.recording_keep_hours,
+                           "recording_file_minutes": cfg.recording_file_minutes,
+                           "recording_max_gb": cfg.recording_max_gb,
                            "framerate": "auto" if cfg.framerate is None else str(cfg.framerate),
                            "camera": cfg.camera, "mic": cfg.mic, "theme": cfg.theme,
                            "stream_encryption": cfg.stream_encryption,
@@ -149,7 +156,7 @@ def create_app(system) -> Flask:
 
     def clean(values: dict) -> bool:
         """Only plain single-line text or numbers: a line break would add lines to ezcam.conf."""
-        return all(isinstance(v, bool) if k == "stream_encryption" else
+        return all(isinstance(v, bool) if k in BOOL_KEYS else
                    isinstance(v, (str, int, float)) and not isinstance(v, bool)
                    and not any(ord(c) < 32 or ord(c) == 127 for c in str(v)) for k, v in values.items())
 
@@ -245,6 +252,20 @@ def create_app(system) -> Flask:
         event("Update requested on the status page")
         system.start_update_install()
         return jsonify({"ok": True})
+
+    @app.get("/api/recordings")
+    def api_recordings():
+        return jsonify({"files": system.recordings(), "disk": system.disk()})
+
+    @app.get("/recordings/<name>")
+    def recording_file(name: str):
+        # Only a recording's own name, never a path: nothing else on the drive can be fetched.
+        if not RECORDING_NAME.match(name):
+            return Response("Not found", status=404)
+        path = system.recordings_dir() / name
+        if not path.is_file():
+            return Response("Not found", status=404)
+        return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name)
 
     @app.get("/api/report")
     def api_report():

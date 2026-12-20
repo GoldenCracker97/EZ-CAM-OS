@@ -28,6 +28,14 @@ web_password =
 # 8+ letters, numbers or . _ -  (the viewer user name is ezcam)
 stream_password =
 # true = encrypt the stream on your network (the address changes to rtsps://...:8322)
+# backup recording on the box's drive: true or false
+recording = true
+# streaming = only while Streamlabs or OBS is connected (spares the drive); always
+recording_mode = streaming
+# hours to keep (1 to 168), minutes per file (1 to 60), space cap in GB (0 = none)
+recording_keep_hours = 8
+recording_file_minutes = 10
+recording_max_gb = 0
 # what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)
 protocol = both
 # SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets

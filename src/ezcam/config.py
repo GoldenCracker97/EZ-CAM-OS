@@ -20,6 +20,11 @@ class Config:
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
     audio_delay_ms: int = 0
+    recording: bool = True  # keep the stream on the box's drive as a backup
+    recording_mode: str = "streaming"  # streaming: while Streamlabs or OBS is connected; always
+    recording_keep_hours: int = 8  # oldest recordings are deleted after this
+    recording_file_minutes: int = 10  # each recording file covers this long
+    recording_max_gb: int = 0  # 0: no cap other than keeping a tenth of the partition free
     protocol: str = "both"  # what viewers can use: both, rtsp or srt
     srt_latency_ms: int = 300  # time SRT has to resend lost packets; more rides out longer WiFi dips
     video_codec: str = "h264"  # h264, or hevc (H.265): a better picture at the same bitrate  # holds the sound back to line it up with the picture
@@ -157,6 +162,27 @@ def parse(text: str) -> ParseResult:
             values["audio_delay_ms"] = int(v)
         else:
             bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
+
+    if "recording" in raw:
+        v = raw["recording"].lower()
+        if v in _TRUE | _FALSE:
+            values["recording"] = v in _TRUE
+        else:
+            bad("recording", "must be true or false")
+    if "recording_mode" in raw:
+        v = raw["recording_mode"].strip().lower()
+        if v in ("streaming", "always"):
+            values["recording_mode"] = v
+        else:
+            bad("recording_mode", "must be streaming or always")
+    for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 60, "minutes"),
+                                 ("recording_max_gb", 0, 2000, "GB")):
+        if key in raw:
+            v = raw[key]
+            if v.isascii() and v.isdigit() and low <= int(v) <= high:
+                values[key] = int(v)
+            else:
+                bad(key, f"must be a whole number of {unit} from {low} to {high}")
 
     if "protocol" in raw:
         v = raw["protocol"].strip().lower()
@@ -331,6 +357,14 @@ def to_text(cfg: Config) -> str:
         "# 8+ letters, numbers or . _ -  (the viewer user name is ezcam)\n"
         f"{line('stream_password')}\n"
         "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
+        "# backup recording on the box's drive: true or false\n"
+        f"{line('recording')}\n"
+        "# streaming = only while Streamlabs or OBS is connected (spares the drive); always\n"
+        f"{line('recording_mode')}\n"
+        "# hours to keep (1 to 168), minutes per file (1 to 60), space cap in GB (0 = none)\n"
+        f"{line('recording_keep_hours')}\n"
+        f"{line('recording_file_minutes')}\n"
+        f"{line('recording_max_gb')}\n"
         "# what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)\n"
         f"{line('protocol')}\n"
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"

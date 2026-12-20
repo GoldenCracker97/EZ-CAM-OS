@@ -13,6 +13,7 @@ WEBCAM = Camera("046d:085e@1-2", "HD Pro Webcam C920", "/dev/video2", "webcam", 
 
 class FakeSystem:
     def __init__(self, tmp: Path):
+        self.tmp = tmp
         self.saved = tmp / "ezcam.conf"
         self.actions = []
         self.write_back_result = True
@@ -74,6 +75,24 @@ class FakeSystem:
                 "week": {"streamed_min": 600, "stutters": 3, "stutter_s": 45, "restarts": 1, "network_drops": 1,
                          "viewer_frames_lost": 2442, "srt_packets_lost": 0, "unclean_shutdowns": 0,
                          "automatic_changes": 0}}
+
+    def recordings_dir(self):
+        d = self.tmp / "recordings"
+        if not d.exists():
+            d.mkdir()
+            (d / "2026-12-20_10-00-00-000000.mp4").write_bytes(b"old")
+            (d / "notes.txt").write_bytes(b"x")
+        return d
+
+    def recordings(self):
+        return [{"name": "2026-12-20_10-10-00-000000.mp4", "start": "2026-12-20 10:10:00", "size": 1_000_000_000,
+                 "current": True},
+                {"name": "2026-12-20_10-00-00-000000.mp4", "start": "2026-12-20 10:00:00", "size": 20_000_000_000,
+                 "current": False}]
+
+    def disk(self):
+        return {"total": 110_000_000_000, "used": 30_000_000_000, "free": 80_000_000_000,
+                "recordings": 21_000_000_000}
 
     def devices_report(self):
         return "USB devices:\n  1-2  0909:001c  AT2020USB+  (12 Mbit/s)\n"
@@ -228,7 +247,8 @@ def test_status_includes_saved_settings(client, fake):
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both", "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both", "recording": True, "recording_mode": "streaming",
+                 "recording_keep_hours": 8, "recording_file_minutes": 10, "recording_max_gb": 0, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                  "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
@@ -785,3 +805,37 @@ def test_protocol_choice_on_the_page(client, fake):
     assert client.post("/api/settings", json={"protocol": "srt"}).json["ok"]
     s = client.get("/api/status").json
     assert s["settings"]["protocol"] == "srt" and s["stream_url"] is None and s["srt_url"].startswith("srt://")
+
+
+# ---------- backup recordings (v0.1.9) ----------
+
+def test_recordings_api_lists_files_and_space(client, fake):
+    r = client.get("/api/recordings").json
+    assert r["files"][0]["name"] == "2026-12-20_10-10-00-000000.mp4" and r["files"][0]["current"] is True
+    assert r["disk"] == {"total": 110_000_000_000, "used": 30_000_000_000, "free": 80_000_000_000,
+                         "recordings": 21_000_000_000}
+
+
+def test_a_recording_can_be_downloaded_but_nothing_else(client, fake):
+    r = client.get("/recordings/2026-12-20_10-00-00-000000.mp4")
+    assert r.status_code == 200 and r.data == b"old" and "attachment" in r.headers["Content-Disposition"]
+    for bad in ("../ezcam.conf", "..%2Fezcam.conf", "notes.txt", "2026-12-20_10-00-00-000000.mp4.bak"):
+        assert client.get(f"/recordings/{bad}").status_code == 404, bad
+
+
+def test_recordings_respect_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.get("/api/recordings").status_code == 401
+    assert client.get("/recordings/2026-12-20_10-00-00-000000.mp4").status_code == 401
+
+
+def test_recording_settings_and_cards_on_the_page(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    for name in ("recording", "recording_mode", "recording_keep_hours", "recording_file_minutes", "recording_max_gb"):
+        assert f'name="{name}"' in page, name
+    assert 'id="recordings"' in page and 'id="storage_meter"' in page
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    r = client.post("/api/settings", json={"recording_keep_hours": "12", "recording": False})
+    assert r.json["ok"]
+    c = load_saved(fake.saved).config
+    assert (c.recording_keep_hours, c.recording) == (12, False)

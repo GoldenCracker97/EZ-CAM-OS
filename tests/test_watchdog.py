@@ -342,3 +342,62 @@ def test_health_line_includes_the_srt_link():
     snap = {"cpu_percent": 40, "temp_c": 53, "mem_used_mb": 800, "mem_total_mb": 7091, "wifi_dbm": -50,
             "stream": None, "srt": {"viewers": 1, "resent": 12, "lost": 12, "dropped": 0, "rtt_ms": 4}}
     assert health_line(snap).endswith("; SRT: 1 viewer, 12 packets resent, 0 too late, 4 ms round trip")
+
+
+# ---------- backup recording (v0.1.9) ----------
+
+from ezcam.watchdog import RecordingControl  # noqa: E402
+
+
+class FakeApi:
+    def __init__(self, record=False):
+        self.record = record
+        self.patches = []
+
+    def get(self):
+        return {"record": self.record}
+
+    def patch(self, record):
+        self.patches.append(record)
+        self.record = record
+        return True
+
+
+def test_recording_follows_the_streaming_software(caplog):
+    import logging
+
+    from ezcam.config import Config
+
+    api = FakeApi()
+    rc = RecordingControl(api.get, api.patch)
+    with caplog.at_level(logging.INFO):
+        rc.update(0.0, Config(), viewer=False, data_ok=True)
+        rc.update(5.0, Config(), viewer=True, data_ok=True)
+        rc.update(10.0, Config(), viewer=True, data_ok=True)
+        rc.update(15.0, Config(), viewer=False, data_ok=True)
+    assert api.patches == [True, False]
+    lines = [r.message for r in caplog.records]
+    assert "Recording started: keeping the last 8 h on the box" in lines
+    assert "Recording stopped: Streamlabs or OBS disconnected" in lines
+
+
+def test_recording_is_switched_back_on_after_the_stream_server_restarts():
+    from ezcam.config import Config
+
+    api = FakeApi()
+    rc = RecordingControl(api.get, api.patch, check_s=30)
+    rc.update(0.0, Config(), viewer=True, data_ok=True)
+    api.record = False                                   # the stream server restarted with record: false
+    rc.update(10.0, Config(), viewer=True, data_ok=True)
+    assert api.patches == [True]                         # not looked at again yet
+    rc.update(31.0, Config(), viewer=True, data_ok=True)
+    assert api.patches == [True, True]
+
+
+def test_always_mode_is_left_to_the_stream_server():
+    from ezcam.config import Config
+
+    api = FakeApi(record=True)
+    rc = RecordingControl(api.get, api.patch)
+    rc.update(0.0, Config(recording_mode="always"), viewer=False, data_ok=True)
+    assert api.patches == []

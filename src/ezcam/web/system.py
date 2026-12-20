@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..events import IDENTIFIER
 from ..hwreport import devices_report, format_timeline, journal_args
+from ..recordings import RECORDINGS_DIR, disk_usage, list_recordings
 from ..report import build_report
 from ..apply import run_actions
 from ..configsource import SystemMounter, write_back
@@ -104,6 +105,15 @@ class System:
         health = _out(["journalctl", "--merge", "-u", "ezcam-watchdog", "--since", "-7d", *fields], timeout=60)
         self._report = (now, build_report(timeline, health, now))
         return self._report[1]
+
+    def recordings_dir(self) -> Path:
+        return RECORDINGS_DIR
+
+    def recordings(self) -> list[dict]:
+        return list_recordings(RECORDINGS_DIR)
+
+    def disk(self) -> dict:
+        return disk_usage(RECORDINGS_DIR)
 
     def devices_report(self) -> str:
         return devices_report(cameras=[(c.name, c.dev) for c in list_cameras()])
