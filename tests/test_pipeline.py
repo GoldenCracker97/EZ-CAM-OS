@@ -104,3 +104,12 @@ def test_ffmpeg_reports_progress_to_the_health_monitor():
     i = cmd.index("-progress")
     assert cmd[i:i + 4] == ["-progress", "udp://127.0.0.1:9998", "-stats_period", "5"]
     assert i < cmd.index("-f")                       # a global option: it goes before the inputs
+
+
+def test_frames_keep_the_time_the_camera_captured_them():
+    # Stamping frames when FFmpeg reads them turns any late read into a dropped and a repeated frame.
+    for audio in (AudioSource("usb-mic", MIC), AudioSource("silent", None)):
+        cmd = build_ffmpeg_command("/dev/video0", MJPG, False, audio, VAAPI, 12)
+        assert "-use_wallclock_as_timestamps" not in cmd
+        camera_input = cmd[cmd.index("v4l2"):cmd.index("/dev/video0")]
+        assert camera_input[camera_input.index("-ts") + 1] == "mono2abs"

@@ -41,7 +41,10 @@ def build_ffmpeg_command(
     if hw_decode:
         cmd += ["-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi"]
     cmd += [
-        "-f", "v4l2", "-thread_queue_size", "512", "-use_wallclock_as_timestamps", "1",
+        # Keep the time the camera captured each frame (converted to clock time, like the
+        # microphone's). Stamping frames when they are read instead turns every late read
+        # into one dropped and one repeated frame.
+        "-f", "v4l2", "-thread_queue_size", "512", "-ts", "mono2abs",
         "-input_format", INPUT_FORMATS[mode.pixfmt],
         "-video_size", f"{mode.width}x{mode.height}",
         "-framerate", format(mode.fps, "g"),
