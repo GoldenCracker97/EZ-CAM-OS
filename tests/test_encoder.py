@@ -65,3 +65,56 @@ def test_probe_uses_the_same_encoder_options_as_the_stream():
     encode = next(args for args, kw in run.calls if "h264_vaapi" in args)
     for opt, val in (("-rc_mode", "CBR"), ("-profile:v", "high"), ("-bf", "0")):
         assert encode[encode.index(opt) + 1] == val
+
+
+# ---------- why hardware JPEG decoding is off ----------
+
+def test_decode_report_says_why_each_check_failed():
+    from ezcam.encoder import mjpeg_decode_report
+
+    def run(args, **kw):
+        if "-hwaccel" not in args:
+            return subprocess.CompletedProcess(args, 0, b"", b"")              # making the test pictures
+        assert kw["env"]["LIBVA_DRIVER_NAME"] == "iHD"
+        if "scale_vaapi=format=nv12" in args:
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        return subprocess.CompletedProcess(args, 1, b"", b"first line\n[AVHWFramesContext] No support for 4:4:4\n")
+
+    lines = mjpeg_decode_report("iHD", run=run)
+    assert lines == [
+        "Hardware JPEG decode, 4:4:4 test picture: failed ([AVHWFramesContext] No support for 4:4:4)",
+        "Hardware JPEG decode, 4:2:2 picture as webcams send, then convert and encode: works",
+    ]
+
+
+def test_decode_report_survives_a_hang_and_a_missing_program():
+    from ezcam.encoder import mjpeg_decode_report
+
+    def hang(args, **kw):
+        if "-hwaccel" in args:
+            raise subprocess.TimeoutExpired(args, 20)
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    assert all(line.endswith("failed (no answer in 20 s)") for line in mjpeg_decode_report("iHD", run=hang))
+
+    def missing(args, **kw):
+        raise OSError("ffmpeg not found")
+
+    assert all("failed (ffmpeg not found)" in line for line in mjpeg_decode_report("iHD", run=missing))
+
+
+def test_decode_report_tests_what_the_stream_would_run():
+    from ezcam.encoder import mjpeg_decode_report
+
+    seen = []
+
+    def run(args, **kw):
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    mjpeg_decode_report("iHD", run=run)
+    chain = [a for a in seen if "scale_vaapi=format=nv12" in a][0]
+    for part in ("-hwaccel", "vaapi", "-hwaccel_output_format", "h264_vaapi"):
+        assert part in chain
+    make422 = [a for a in seen if "yuvj422p" in a]
+    assert len(make422) == 1

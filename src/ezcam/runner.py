@@ -15,7 +15,7 @@ from typing import Callable
 
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
-from .encoder import EncoderChoice, from_dict, probe, to_dict
+from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
 from .paths import ENCODER_CACHE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
@@ -94,6 +94,10 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
     choice = probe()
     write_json_atomic(ENCODER_CACHE, to_dict(choice))
     log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)
+    if choice.kind == "vaapi" and not choice.mjpeg_hw_decode:
+        # Webcam video is then decoded by the processor, which is heavy. Say why, once per start.
+        for line in mjpeg_decode_report(choice.driver):
+            log.info(line)
     return choice
 
 

@@ -62,6 +62,50 @@ def probe(run=subprocess.run, render_node: str = RENDER_NODE, exists=os.path.exi
     return SOFTWARE
 
 
+def _why(run, args, env) -> str | None:
+    """None when the command works, otherwise a short reason."""
+    try:
+        result = run(args, env=env, capture_output=True, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return f"no answer in {TIMEOUT_S} s"
+    except OSError as e:
+        return str(e)
+    if result.returncode == 0:
+        return None
+    lines = (result.stderr or b"").decode(errors="replace").strip().splitlines()
+    return lines[-1].strip() if lines else f"exit code {result.returncode}"
+
+
+def mjpeg_decode_report(driver: str, run=subprocess.run, render_node: str = RENDER_NODE) -> list[str]:
+    """Log lines saying whether the graphics chip can decode a webcam's JPEG video, and if not, why.
+
+    Only a report: it changes nothing. Two checks, because they can differ: the 4:4:4 picture
+    the start-up check uses, and a 4:2:2 picture (what webcams send) through the same steps
+    the stream would run: decode, convert, encode.
+    """
+    env = dict(os.environ, LIBVA_DRIVER_NAME=driver)
+    quiet = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    hw = ["-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi"]
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        p444, p422 = os.path.join(tmp, "444.jpg"), os.path.join(tmp, "422.jpg")
+        made = (_why(run, [*quiet, "-y", "-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1", p444], None)
+                or _why(run, [*quiet, "-y", "-f", "lavfi", "-i", "testsrc=size=1280x720", "-frames:v", "1",
+                              "-pix_fmt", "yuvj422p", p422], None))
+        checks = [
+            ("4:4:4 test picture",
+             [*quiet, "-init_hw_device", f"vaapi=va:{render_node}", *hw, "-i", p444, "-f", "null", "-"]),
+            ("4:2:2 picture as webcams send, then convert and encode",
+             [*quiet, "-init_hw_device", f"vaapi=va:{render_node}", "-filter_hw_device", "va", *hw,
+              "-loop", "1", "-framerate", "5", "-i", p422, "-t", "1",
+              "-vf", "scale_vaapi=format=nv12", *vaapi_encoder_args("4M", "5"), "-f", "null", "-"]),
+        ]
+        for name, args in checks:
+            why = made or _why(run, args, env)
+            out.append(f"Hardware JPEG decode, {name}: " + ("works" if why is None else f"failed ({why})"))
+    return out
+
+
 def to_dict(c: EncoderChoice) -> dict:
     return asdict(c)
 
