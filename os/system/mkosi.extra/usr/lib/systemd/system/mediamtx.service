@@ -1,12 +1,15 @@
 [Unit]
 Description=MediaMTX RTSP server
-After=network.target
+After=network.target ezcam-config.service
 StartLimitIntervalSec=0
 
 [Service]
 RuntimeDirectory=mediamtx
 WorkingDirectory=/run/mediamtx
-ExecStart=/usr/local/bin/mediamtx /etc/mediamtx.yml
+# Writes the config from the saved settings (stream password, encryption). If that
+# fails the server does not start: a protected stream never falls back to an open one.
+ExecStartPre=/usr/bin/python3 -m ezcam.mediamtx
+ExecStart=/usr/local/bin/mediamtx /run/ezcam/mediamtx.yml
 Restart=always
 RestartSec=2
 

@@ -13,16 +13,29 @@
   </header>
   <main>
     <section class="preview">
-      <iframe src="http://{{ host }}:8889/camera" title="Live preview" allow="autoplay"></iframe>
+      {% if preview_embedded %}
+      <iframe src="{{ preview_url }}" title="Live preview" allow="autoplay"></iframe>
+      {% else %}
+      <div class="card">
+        <h2>Preview</h2>
+        <p>The stream is protected, so the preview opens in its own tab:
+          <a href="{{ preview_url }}" target="_blank" rel="noopener">Open preview</a></p>
+        <p class="hint">
+          {% if stream_protected %}Your browser asks for a user name (<b>ezcam</b>) and your stream password.{% endif %}
+          {% if stream_encrypted %}It also warns once about the box's own certificate; that is expected.{% endif %}
+        </p>
+      </div>
+      {% endif %}
     </section>
 
     <section class="card">
       <h2>Stream address</h2>
       <div class="copyrow">
-        <code id="stream_url">rtsp://{{ hostname }}.local:8554/camera</code>
+        <code id="stream_url">{{ stream_url }}</code>
         <button id="copy" type="button">Copy</button>
       </div>
-      <p class="hint">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.</p>
+      <p class="hint">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.
+        {% if stream_protected %}Replace <b>PASSWORD</b> with your stream password.{% endif %}</p>
     </section>
 
     <section class="card">
@@ -39,6 +52,12 @@
         <dt>Up for</dt><dd id="uptime">–</dd>
       </dl>
       <ul id="warnings" class="warnings"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Security</h2>
+      <ul id="security" class="warnings"></ul>
+      <p id="security_ok" class="hint" hidden>All protections are on.</p>
     </section>
 
     <section class="card">

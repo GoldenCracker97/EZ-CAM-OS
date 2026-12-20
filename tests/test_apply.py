@@ -41,3 +41,14 @@ def test_ssh_enabled_sets_password_and_starts():
 
 def test_mic_change_restarts_the_stream():
     assert actions_for({"mic"}) == ["pipeline"]
+
+
+def test_stream_security_change_restarts_server_and_stream():
+    assert actions_for({"stream_password"}) == ["stream", "pipeline"]
+    assert actions_for({"stream_encryption", "camera"}) == ["stream", "pipeline"]
+
+
+def test_stream_action_restarts_mediamtx_only_if_running():
+    calls = []
+    run_actions(["stream"], Config(), run=recorder(calls))
+    assert [c[0] for c in calls] == [["systemctl", "--no-block", "try-restart", "mediamtx.service"]]

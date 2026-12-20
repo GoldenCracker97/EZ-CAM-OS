@@ -13,6 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from ..apply import actions_for
 from ..config import load_saved, to_text
 from ..configsource import apply_text
+from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, summarize
 
@@ -61,7 +62,13 @@ def create_app(system) -> Flask:
         cfg = config()
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid)
-        return render_template("status.html", host=bare_host(), hostname=cfg.hostname)
+        scheme = "https" if cfg.stream_encryption else "http"
+        return render_template("status.html", host=bare_host(), hostname=cfg.hostname,
+                               stream_url=stream_address(cfg),
+                               preview_url=f"{scheme}://{bare_host()}:8889/camera",
+                               preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
+                               stream_protected=bool(cfg.stream_password),
+                               stream_encrypted=cfg.stream_encryption)
 
     @app.get("/api/status")
     def api_status():

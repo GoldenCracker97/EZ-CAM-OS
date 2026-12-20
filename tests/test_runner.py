@@ -172,3 +172,9 @@ def test_plan_missing_mic_falls_back_and_says_so():
 def test_plan_default_state_has_audio_fields():
     p = plan_pipeline(Config(), [], [], qm_empty, SW)
     assert p.state["audio_fallback"] is False and p.state["audio_setting"] == "auto"
+
+
+def test_plan_publishes_over_tls_when_encryption_is_on():
+    p = plan_pipeline(Config(stream_encryption=True), [WEBCAM], [], qm_webcam, SW)
+    assert p.command[-1] == "rtsps://127.0.0.1:8322/camera"
+    assert plan_pipeline(Config(), [WEBCAM], [], qm_webcam, SW).command[-1] == "rtsp://127.0.0.1:8554/camera"

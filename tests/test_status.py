@@ -82,3 +82,24 @@ def test_audio_fallback_note():
     assert summary()["audio_fallback_note"] is None
     s = summary(pipeline={**PIPE_CAMLINK, "audio_fallback": True})
     assert s["audio_fallback_note"] == "Chosen microphone not found, using automatic choice"
+
+
+def test_stream_address_and_preview_follow_security_settings():
+    s = summary(cfg=Config(hostname="cam"))
+    assert s["stream_url"] == "rtsp://cam.local:8554/camera" and s["preview_embedded"] is True
+    s = summary(cfg=Config(hostname="cam", stream_password="My-Stream_Pass.1", stream_encryption=True))
+    assert s["stream_url"] == "rtsps://ezcam:PASSWORD@cam.local:8322/camera"
+    assert s["preview_embedded"] is False and "My-Stream_Pass.1" not in str(s)
+
+
+def test_security_notes():
+    from ezcam.status import security_notes
+
+    open_notes = security_notes(Config())
+    assert len(open_notes) == 4
+    assert any("stream_password" in n for n in open_notes) and any("stream_encryption" in n for n in open_notes)
+    assert any("web_password" in n for n in open_notes) and any("setup_hotspot_password" in n for n in open_notes)
+    locked = Config(stream_password="My-Stream_Pass.1", stream_encryption=True, web_password="pagepass",
+                    setup_hotspot_password="not-the-default")
+    assert security_notes(locked) == []
+    assert summary(cfg=locked)["security_notes"] == []

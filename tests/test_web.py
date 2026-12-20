@@ -261,3 +261,31 @@ def test_reboot_respects_the_page_password(client, fake):
 
 def test_status_page_has_restart_button(client):
     assert b'id="reboot"' in client.get("/", headers={"Host": "192.168.1.50"}).data
+
+
+def test_preview_is_embedded_when_stream_is_open(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b'<iframe src="http://192.168.1.50:8889/camera"' in page
+
+
+def test_preview_is_a_link_when_stream_is_protected(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1", stream_encryption=True)))
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b"<iframe" not in page and b'href="https://192.168.1.50:8889/camera"' in page
+    assert b"My-Stream_Pass.1" not in page and b"ezcam" in page
+
+
+def test_password_only_preview_link_stays_http(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b'href="http://192.168.1.50:8889/camera"' in page
+
+
+def test_status_never_returns_the_stream_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
+    body = client.get("/api/status").get_data(as_text=True)
+    assert "My-Stream_Pass.1" not in body and "security_notes" in body
+
+
+def test_stream_password_cannot_be_set_from_the_web_form(client):
+    assert client.post("/api/settings", json={"stream_password": "My-Stream_Pass.1"}).status_code == 400

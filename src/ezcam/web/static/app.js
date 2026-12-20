@@ -28,6 +28,9 @@ async function refresh() {
     $("uptime").textContent = fmtUptime(s.uptime_s);
     const w = $("warnings");
     w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+    const notes = s.security_notes || [];
+    $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+    $("security_ok").hidden = notes.length > 0;
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       const form = $("settings"), sel = $("camera_select");

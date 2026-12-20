@@ -7,6 +7,7 @@ from .config import Config
 
 NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
 PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps"}
+STREAM_KEYS = {"stream_password", "stream_encryption"}
 SSH_KEYS = {"ssh_enabled", "ssh_password"}
 ALL_ACTIONS = ["network", "pipeline", "ssh"]
 
@@ -15,7 +16,9 @@ def actions_for(changed: set[str]) -> list[str]:
     actions = []
     if changed & NETWORK_KEYS:
         actions.append("network")
-    if changed & PIPELINE_KEYS:
+    if changed & STREAM_KEYS:
+        actions.append("stream")  # the stream server re-reads its settings when it restarts
+    if changed & (PIPELINE_KEYS | STREAM_KEYS):
         actions.append("pipeline")
     if changed & SSH_KEYS:
         actions.append("ssh")
@@ -27,6 +30,8 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
         from .network import apply_network
 
         apply_network(cfg, run)
+    if "stream" in actions:
+        run(["systemctl", "--no-block", "try-restart", "mediamtx.service"])
     if "pipeline" in actions:
         run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if "ssh" in actions:

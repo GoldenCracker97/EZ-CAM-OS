@@ -16,6 +16,7 @@ from typing import Callable
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
 from .encoder import EncoderChoice, from_dict, probe, to_dict
+from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
 from .paths import ENCODER_CACHE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
 from .pipeline import build_ffmpeg_command
@@ -64,7 +65,8 @@ def plan_pipeline(
         width=mode.width, height=mode.height, fps=mode.fps, pixfmt=mode.pixfmt, interlaced=interlaced
     )
     state["status"] = "starting"
-    cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps)
+    cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
+                               url=publish_url(cfg))
     return PipelinePlan(cmd, state)
 
 
