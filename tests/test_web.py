@@ -1206,3 +1206,37 @@ def test_recording_settings_sit_with_the_recordings(client):
 def test_each_settings_card_has_its_own_save(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
     assert page.count('class="settings"') == page.count("save-result") == 7
+
+
+# ---------- phone page, chosen by device (v0.2.0) ----------
+
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+IPAD = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1"
+PIXEL = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+TAB_ANDROID = "Mozilla/5.0 (Linux; Android 15; SM-X710) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
+
+
+def test_page_view_by_device_and_cookie():
+    from ezcam.web import page_view
+    assert page_view(IPHONE, None) == "phone" and page_view(PIXEL, None) == "phone"
+    assert page_view(IPAD, None) == "desktop" and page_view(TAB_ANDROID, None) == "desktop"
+    assert page_view(IPHONE, "desktop") == "desktop" and page_view(IPAD, "phone") == "phone"
+    assert page_view(IPHONE, "garbage") == "phone" and page_view("", None) == "desktop"
+
+
+def test_phone_gets_the_phone_page_with_every_setting_once(client):
+    page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
+    assert 'data-view="phone"' in page and 'href="/view/desktop"' in page
+    for name in SETTING_INPUTS:
+        assert page.count(f'name="{name}"') == 1, name
+    for tab in ("live", "camera", "recordings", "system"):
+        assert f'id="tab-{tab}"' in page and f'id="panel-{tab}"' in page
+
+
+def test_view_switch_sets_cookie_and_returns_home(client):
+    r = client.get("/view/desktop", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/")
+    assert "ezcam_view=desktop" in r.headers["Set-Cookie"]
+    assert client.get("/view/tablet", headers={"Host": "192.168.1.50"}).status_code == 404
+    page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
+    assert 'data-view="desktop"' in page                                   # the cookie wins

@@ -78,10 +78,12 @@ async function refresh() {
     $("encoder").textContent = s.encoder_label;
     if (s.settings) {
       $("card-brb").hidden = !s.settings.brb_enabled;
+      if ($("tile-brb")) $("tile-brb").hidden = $("card-brb").hidden;
       brbOn = s.settings.brb_on;
       $("brb_toggle").textContent = brbOn ? "Back to the camera" : "Show the Be Right Back card";
       $("brb_toggle").classList.toggle("on", brbOn);
       $("card-twitch-live").hidden = s.settings.twitch_mode === "off";
+      if ($("tile-twitch-live")) $("tile-twitch-live").hidden = $("card-twitch-live").hidden;
       $("twitch_state").textContent = s.twitch_label;
       $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
       $("twitch_stop").hidden = !s.twitch_live;
@@ -133,6 +135,7 @@ async function refresh() {
       keepChoice($("mic_select"), s.settings.mic);
       settingsLoaded = true;
     }
+    if (window.EZ_PHONE) window.EZ_PHONE(s);
   } catch (e) {
     $("live").textContent = "Can't reach the box";
     $("live").className = "pill pill-off";
@@ -451,6 +454,7 @@ function showMic(muted, gain) {
   micMuted = muted;
   $("mic_mute").textContent = muted ? "Unmute" : "Mute";
   $("mic_mute").classList.toggle("on", muted);
+  if ($("ph_mute")) { $("ph_mute").textContent = $("mic_mute").textContent; $("ph_mute").classList.toggle("on", muted); }
   $("mic_gain").value = gain;
   $("mic_gain_text").textContent = (gain > 0 ? "+" : "") + gain + " dB";
 }
@@ -474,6 +478,10 @@ async function pollMic() {
       $("mic_meter").querySelector(".meter-level").style.width = pct(a.rms_db) + "%";
       $("mic_meter").querySelector(".meter-peak").style.left = pct(a.peak_db) + "%";
       $("mic_meter").classList.toggle("hot", a.peak_db != null && a.peak_db > -3);
+      if ($("ph_meter")) {
+        $("ph_meter").querySelector(".meter-level").style.width = pct(a.rms_db) + "%";
+        $("ph_meter").classList.toggle("hot", a.peak_db != null && a.peak_db > -3);
+      }
       $("mic_level").textContent = micMuted ? "Muted" : a.peak_db == null ? "No sound"
         : `Peak ${a.peak_db} dB` + (a.peak_db > -3 ? " (too loud: lower the gain)" : "");
     } catch (e) { /* the next poll tries again */ }
@@ -601,3 +609,117 @@ $("camera_framerate").addEventListener("change", async (e) => {
 showTab(location.hash.slice(1), false);
 // Back and forward (and the phone's back gesture) move between tabs and cards.
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1), false));
+
+// ---------- the phone page: one screen per tab, cards open full-screen, nothing scrolls ----------
+if (document.body.dataset.view === "phone") {
+  const bar = $("sheet_bar"), pager = $("sheet_pager");
+  let open = null, units = [], pages = [], page = 0;
+
+  // What a card is made of, for paging: form fields, controls, table rows; never the heading.
+  function unitsOf(card) {
+    const out = [];
+    const walk = (el) => {
+      for (const c of el.children) {
+        if (c.matches("h2, .save, [hidden]") || getComputedStyle(c).display === "none") continue;
+        if (c.matches("form, .controls, .when-on, div:not([class]), #go_back")) walk(c);
+        else if (c.tagName === "TABLE") out.push(...c.tBodies[0].rows);
+        else out.push(c);
+      }
+    };
+    walk(card);
+    return out;
+  }
+
+  function paginate() {
+    units.forEach((u) => u.classList.remove("off-page"));
+    pager.hidden = true;
+    if (!units.length) return;
+    // Each field takes the space from its top to the next one's top (margins and gaps included).
+    const tops = units.map((u) => u.getBoundingClientRect().top);
+    const sizes = units.map((u, i) => (i + 1 < units.length && tops[i + 1] > tops[i]
+      ? tops[i + 1] - tops[i] : u.getBoundingClientRect().height + 12));
+    // Room: down to the pager (42 px) above the tab bar.
+    const room = innerHeight - $("tab-live").parentElement.offsetHeight - 42 - 6 - tops[0];
+    pages = [[]];
+    let used = 0;
+    units.forEach((u, i) => {
+      if (used + sizes[i] > room && pages[pages.length - 1].length) { pages.push([]); used = 0; }
+      pages[pages.length - 1].push(u);
+      used += sizes[i];
+    });
+    showPage(Math.min(page, pages.length - 1));
+  }
+
+  function showPage(n) {
+    page = n;
+    pages.forEach((p, i) => p.forEach((u) => u.classList.toggle("off-page", i !== n)));
+    pager.hidden = pages.length < 2;
+    $("sheet_page").textContent = `${n + 1} of ${pages.length}`;
+    $("sheet_prev").disabled = n === 0;
+    $("sheet_next").disabled = n === pages.length - 1;
+  }
+
+  function openCard(name) {
+    const card = $("card-" + name);
+    if (!card) return closeCard();
+    if (open && open !== card) closeCard();
+    open = card;
+    card.classList.add("open");
+    document.body.classList.add("sheet");
+    bar.hidden = false;
+    $("sheet_title").textContent = card.dataset.title;
+    const form = card.querySelector("form.settings");
+    $("sheet_save").hidden = !form;
+    if (name === "camera" || name === "picture") loadCameraControls();
+    page = 0;
+    units = unitsOf(card);
+    requestAnimationFrame(paginate);
+    watcher.disconnect();
+    watcher.observe(card, {childList: true, subtree: true});
+  }
+
+  function closeCard() {
+    watcher.disconnect();
+    if (open) { units.forEach((u) => u.classList.remove("off-page")); open.classList.remove("open"); }
+    open = null; units = []; pages = [];
+    document.body.classList.remove("sheet");
+    bar.hidden = pager.hidden = true;
+  }
+
+  window.EZ_VIEW_CARD = (tab, card) => (card ? openCard(card) : closeCard());
+  for (const t of document.querySelectorAll("[data-open]")) {
+    t.addEventListener("click", () => showTab(document.body.dataset.tab + "/" + t.dataset.open));
+  }
+  $("sheet_back").addEventListener("click", () => showTab(document.body.dataset.tab));
+  $("sheet_save").addEventListener("click", () => open && open.querySelector("form.settings").requestSubmit());
+  $("sheet_prev").addEventListener("click", () => showPage(page - 1));
+  $("sheet_next").addEventListener("click", () => showPage(page + 1));
+  // Lists that grow while a card is open (recordings, camera controls) are paged again. Only the
+  // open card is watched: the pager's own text must not set it off.
+  const watcher = new MutationObserver(() => { if (open) { units = unitsOf(open); paginate(); } });
+  addEventListener("resize", () => open && paginate());
+
+  // The Live screen: one status line, big buttons, the mic meter, one health line.
+  $("ph_mute").addEventListener("click", () => $("mic_mute").click());
+  $("ph_brb").addEventListener("click", () => $("brb_toggle").click());
+  $("ph_go").addEventListener("click", () => $(twitchLive ? "twitch_stop" : "twitch_go").click());
+  let twitchLive = false;
+  window.EZ_PHONE = (s) => {
+    const res = (s.resolution || "").replace(/^\d+x(\d+) @ (\d+(\.\d+)?) fps$/, "$1p$2");
+    const parts = [s.camera_name || "No camera", res, s.streamlabs_connected ? "Streamlabs on" : "No viewer"];
+    $("ph_status").textContent = parts.filter(Boolean).join(" · ");
+    const n = (s.warnings || []).length;
+    $("ph_warn").hidden = !n;
+    $("ph_warn").textContent = `⚠ ${n} ${n === 1 ? "warning" : "warnings"}`;
+    const h = s.health || {};
+    $("ph_health").textContent = h.cpu_percent == null ? "–"
+      : `Camera ${h.camera_fps ?? "–"} fps · CPU ${h.cpu_percent}% · ${h.temp_c ?? "–"} °C`;
+    $("ph_brb").hidden = $("card-brb").hidden;
+    $("ph_brb").textContent = $("brb_toggle").textContent.replace("Show the Be Right Back card", "Be right back");
+    // Go live, or Stop while the box streams to Twitch (the card itself has no tile on this screen).
+    twitchLive = Boolean(s.twitch_live);
+    $("ph_go").hidden = $("card-twitch-live").hidden || ($("twitch_go").hidden && !twitchLive);
+    $("ph_go").textContent = twitchLive ? "Stop Twitch" : "Go live";
+  };
+  showTab(location.hash.slice(1), false);
+}

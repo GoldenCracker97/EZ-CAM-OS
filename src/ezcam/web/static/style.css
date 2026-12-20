@@ -144,3 +144,53 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 #recordings th:first-child, #recordings td:first-child { text-align: left; }
 
 .hint + label, .presets + .hint + label { margin-top: .75rem; }
+
+/* ---------- Phone page: one screen per tab, nothing scrolls (iPhone 16: 393 x 659) ---------- */
+body[data-view="phone"] { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+body[data-view="phone"] header { padding: .45rem .9rem 0; flex: none; }
+body[data-view="phone"] h1 { font-size: 1.1rem; margin-bottom: .4rem; }
+main.phone { flex: 1; overflow: hidden; padding: .6rem .75rem calc(60px + env(safe-area-inset-bottom)); min-height: 0; }
+main.phone .panel { display: flex; flex-direction: column; gap: .6rem; height: 100%; }
+main.phone .panel[hidden] { display: none; }
+main.phone .card { display: none; }
+main.phone .hint.more, main.phone span.more, main.phone .desktop-only, main.phone p.save,
+main.phone .layout-only { display: none; }
+main.phone .off-page { display: none !important; }
+/* the preview sits on the Live screen itself, without its heading */
+main.phone #card-preview { display: block; padding: 0; border: 0; background: transparent; }
+main.phone #card-preview h2, main.phone #card-preview .hint { display: none; }
+main.phone #card-preview p { margin: 0; }
+.phone-live { display: grid; gap: .45rem; }
+.ph-line { margin: 0; font-size: .9rem; }
+.ph-warn { background: transparent; color: var(--warn); border: 1px solid var(--warn); padding: .3rem .7rem; justify-self: start; }
+.phone-live .big { display: flex; gap: .5rem; }
+.phone-live .big button { flex: 1; padding: .7rem .5rem; font-size: 1rem; }
+.phone-live .big button[hidden] { display: none; }
+#ph_meter { height: .7rem; margin: 0; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.tile { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: .9rem .75rem;
+  font-size: 1rem; text-align: left; min-height: 3.4rem; }
+.tile[hidden] { display: none; }
+#panel-live .tile { min-height: 2.7rem; padding: .55rem .75rem; font-size: .95rem; }
+/* an opened card fills the space between its top bar and the tab bar */
+body.sheet main.phone .card.open { display: block; position: fixed; inset: 48px 0 calc(56px + env(safe-area-inset-bottom)) 0;
+  border-radius: 0; border: 0; overflow: hidden; padding: .75rem 1rem 3rem; z-index: 5; }
+body.sheet main.phone .card.open h2 { display: none; }
+body.sheet main.phone .card.open label { margin-bottom: .55rem; }
+body.sheet main.phone .card.open .save-result { display: block; }
+.sheet-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; z-index: 6; display: flex; align-items: center; gap: .5rem;
+  padding: 0 .6rem; background: var(--card); border-bottom: 1px solid var(--line); }
+.sheet-bar[hidden], .sheet-pager[hidden] { display: none; }
+#sheet_title { flex: 1; text-align: center; font-weight: 600; }
+.sheet-bar button { padding: .4rem .8rem; }
+.sheet-pager { position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); height: 42px; z-index: 6;
+  display: flex; align-items: center; justify-content: center; gap: 1rem; background: var(--card); }
+.sheet-pager button { padding: .3rem 1rem; }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; display: grid; grid-template-columns: repeat(4, 1fr);
+  height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+  background: var(--card); border-top: 1px solid var(--line); }
+.tabbar button { border-radius: 0; border-bottom: 0; border-top: 3px solid transparent; text-align: center; padding: 0; font-size: .85rem; }
+.tabbar button[aria-selected="true"] { border-top-color: var(--accent); color: var(--ink); }
+body[data-view="phone"] .switch-view { display: none; }
+body[data-view="phone"][data-tab="system"]:not(.sheet) .switch-view { display: block; position: fixed; right: .9rem;
+  bottom: calc(66px + env(safe-area-inset-bottom)); margin: 0; }

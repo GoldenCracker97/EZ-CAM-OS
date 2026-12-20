@@ -30,6 +30,17 @@ from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
+_PHONE = re.compile(r"iPhone|iPod|Mobi|Android.*Mobile", re.I)
+
+
+def page_view(user_agent: str, cookie: str | None) -> str:
+    """'phone' or 'desktop': the cookie set by the switch link wins, else the browser decides
+    (phones get the phone page; tablets, which say neither Mobi nor iPhone, the desktop one)."""
+    if cookie in ("phone", "desktop"):
+        return cookie
+    return "phone" if _PHONE.search(user_agent or "") else "desktop"
+
+
 # The status page's tabs and the cards on each (templates/cards/<name>.html), in order.
 TAB_CARDS = {
     "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
@@ -127,7 +138,8 @@ def create_app(system) -> Flask:
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
         scheme = "https" if cfg.stream_encryption else "http"
-        return render_template("desktop.html", host=bare_host(), hostname=cfg.hostname, view="desktop",
+        view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
+        return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
                                tab_cards=TAB_CARDS, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
                                preview_url=f"{scheme}://{bare_host()}:8889/camera",
@@ -135,6 +147,15 @@ def create_app(system) -> Flask:
                                stream_protected=bool(cfg.stream_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
                                version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
+
+    @app.get("/view/<kind>")
+    def switch_view(kind: str):
+        """The link at the bottom of each page: remembered in this browser for a year."""
+        if kind not in ("phone", "desktop"):
+            return Response("Not found", status=404)
+        r = redirect("/")
+        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax")
+        return r
 
     @app.get("/api/status")
     def api_status():
