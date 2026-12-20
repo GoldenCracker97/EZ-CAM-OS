@@ -67,7 +67,7 @@ class FakeSystem:
         return "v0.1.3"
 
     def update_state(self):
-        return dict(self.update)
+        return {**self.update, **getattr(self, "update_boot", {})}
 
     def start_update_check(self):
         self.update_checks += 1
@@ -370,3 +370,10 @@ def test_status_page_has_update_card_and_version(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
     assert b'id="update_install"' in page and b'id="update_check"' in page
     assert client.get("/api/status").json["version"] == "v0.1.3"
+
+
+def test_update_state_includes_what_happened_at_startup(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.3", "checked_at": 9e12}
+    fake.update_boot = {"booted": "v0.1.3", "accepted": "v0.1.3", "failed": "v0.1.4"}
+    r = client.get("/api/update").json
+    assert r["failed"] == "v0.1.4" and r["accepted"] == "v0.1.3" and r["booted"] == "v0.1.3"

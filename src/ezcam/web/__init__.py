@@ -150,7 +150,7 @@ def create_app(system) -> Flask:
     def update_state() -> dict:
         state = {"installed": system.version(), "latest": None, "available": False, "can_install": False,
                  "reason": "", "message": "", "phase": "idle", "percent": None, "failed": None,
-                 "checked_at": None}
+                 "booted": None, "accepted": None, "checked_at": None}
         state.update(system.update_state())
         return state
 

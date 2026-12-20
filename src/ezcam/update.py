@@ -31,6 +31,7 @@ log = logging.getLogger("ezcam.update")
 DEFAULT_REPO = "GoldenCracker97/EZ-RTSP-OS"
 BUILD_INFO = Path("/usr/lib/ezcam/build.json")
 UPDATE_STATE = RUN_DIR / "update.json"
+BOOT_STATE = RUN_DIR / "update-boot.json"      # written once per start by `bless`
 UPDATE_DIR = SAVED_CONFIG.parent / "update"
 ESP_MOUNT = RUN_DIR / "esp"
 ROOT_PARTTYPE = "4f68bce3-e8cd-4db1-96e7-fbcaf984b709"
@@ -421,7 +422,7 @@ def install(env, cfg: Config, build: dict) -> int:
         env.mounter.unmount(ESP_MOUNT)
 
     shutil.rmtree(UPDATE_DIR, ignore_errors=True)
-    write_state(phase="restarting", message=f"Restarting into {version}", percent=None, failed=None)
+    write_state(phase="restarting", message=f"Restarting into {version}", percent=None)
     log.info("Update %s installed; restarting", version)
     env.run(["systemctl", "reboot"])
     return 0
@@ -440,8 +441,8 @@ def bless(env) -> int:
         failed = failed_versions(ESP_MOUNT)
     finally:
         env.mounter.unmount(ESP_MOUNT)
-    if failed:
-        write_state(failed=failed[-1])
+    boot = {"booted": booted, "accepted": None if trial else booted, "failed": failed[-1] if failed else None}
+    write_json_atomic(BOOT_STATE, boot)
     if not trial:
         return 0
 
@@ -460,6 +461,7 @@ def bless(env) -> int:
             os.sync()
         finally:
             env.mounter.unmount(ESP_MOUNT)
+    write_json_atomic(BOOT_STATE, {**boot, "accepted": booted})
     log.info("Version %s accepted", booted)
     return 0
 

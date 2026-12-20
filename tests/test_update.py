@@ -277,6 +277,7 @@ class FakeEnv:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "UPDATE_STATE", tmp_path / "run" / "update.json")
+    monkeypatch.setattr(update, "BOOT_STATE", tmp_path / "run" / "update-boot.json")
     monkeypatch.setattr(update, "UPDATE_DIR", tmp_path / "data" / "update")
     monkeypatch.setattr(update, "ESP_MOUNT", tmp_path / "run" / "esp")
     return FakeEnv(tmp_path)
@@ -287,6 +288,10 @@ BUILD = {"version": "v0.1.3", "repo": "GoldenCracker97/EZ-RTSP-OS"}
 
 def state():
     return json.loads(update.UPDATE_STATE.read_text())
+
+
+def boot_state():
+    return json.loads(update.BOOT_STATE.read_text())
 
 
 def test_check_finds_an_update(env):
@@ -409,6 +414,7 @@ def test_bless_accepts_a_healthy_new_version(env):
     assert (env.esp_dir / "EFI/Linux/ezcam_v0.1.4.efi").exists()
     assert not any("reboot" in " ".join(c) for c in env.commands)
     assert ("mount", "/dev/sda1", "rw") in env.mounter.log
+    assert boot_state() == {"booted": "v0.1.4", "accepted": "v0.1.4", "failed": None}
 
 
 def test_bless_restarts_an_unhealthy_new_version(env):
@@ -419,6 +425,7 @@ def test_bless_restarts_an_unhealthy_new_version(env):
     assert env.slept >= 180
     assert [" ".join(c) for c in env.commands] == ["systemctl reboot"]
     assert (env.esp_dir / "EFI/Linux/ezcam_v0.1.4+1-1.efi").exists()        # still on trial
+    assert boot_state()["accepted"] is None
 
 
 def test_bless_does_nothing_for_an_accepted_version(env):
@@ -430,7 +437,7 @@ def test_bless_does_nothing_for_an_accepted_version(env):
 def test_bless_reports_a_version_that_ran_out_of_tries(env):
     (env.esp_dir / "EFI/Linux/ezcam_v0.1.4+0-2.efi").write_bytes(b"bad")
     update.bless(env)
-    assert state()["failed"] == "v0.1.4"
+    assert boot_state() == {"booted": "v0.1.3", "accepted": "v0.1.3", "failed": "v0.1.4"}
 
 
 def test_bless_on_old_layout_is_a_no_op(env):
