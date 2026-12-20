@@ -228,7 +228,7 @@ def test_status_includes_saved_settings(client, fake):
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both", "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                  "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
@@ -776,3 +776,12 @@ def test_srt_delay_and_hevc_preview_note_on_the_page(client, fake):
 def test_box_health_has_an_srt_link_row(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert 'id="health_srt"' in page
+
+
+def test_protocol_choice_on_the_page(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert '<select name="protocol">' in page and 'id="rtsp_block"' in page
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/settings", json={"protocol": "srt"}).json["ok"]
+    s = client.get("/api/status").json
+    assert s["settings"]["protocol"] == "srt" and s["stream_url"] is None and s["srt_url"].startswith("srt://")

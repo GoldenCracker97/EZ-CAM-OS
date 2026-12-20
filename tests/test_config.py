@@ -304,3 +304,13 @@ def test_srt_delay_setting():
         assert r.config.srt_latency_ms == 300 and any("srt_latency_ms" in w for w in r.warnings), bad
     from ezcam.apply import actions_for
     assert actions_for({"srt_latency_ms"}) == ["stream", "pipeline"]   # like the other stream server settings
+
+
+def test_protocol_setting():
+    assert parse("").config.protocol == "both"
+    for raw, want in (("RTSP", "rtsp"), ("srt", "srt"), ("both", "both"), ("rtsp and srt", "both")):
+        assert parse(f"protocol = {raw}").config.protocol == want, raw
+    r = parse("protocol = rtmp")
+    assert r.config.protocol == "both" and any("protocol" in w for w in r.warnings)
+    from ezcam.apply import actions_for
+    assert actions_for({"protocol"}) == ["stream", "pipeline"]

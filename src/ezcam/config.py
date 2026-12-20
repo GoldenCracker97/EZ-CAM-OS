@@ -20,6 +20,7 @@ class Config:
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
     audio_delay_ms: int = 0
+    protocol: str = "both"  # what viewers can use: both, rtsp or srt
     srt_latency_ms: int = 300  # time SRT has to resend lost packets; more rides out longer WiFi dips
     video_codec: str = "h264"  # h264, or hevc (H.265): a better picture at the same bitrate  # holds the sound back to line it up with the picture
     camera: str = "auto"
@@ -156,6 +157,14 @@ def parse(text: str) -> ParseResult:
             values["audio_delay_ms"] = int(v)
         else:
             bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
+
+    if "protocol" in raw:
+        v = raw["protocol"].strip().lower()
+        v = {"both": "both", "rtsp and srt": "both", "srt and rtsp": "both", "rtsp": "rtsp", "srt": "srt"}.get(v)
+        if v:
+            values["protocol"] = v
+        else:
+            bad("protocol", "must be both, rtsp or srt")
 
     if "srt_latency_ms" in raw:
         v = raw["srt_latency_ms"]
@@ -322,6 +331,8 @@ def to_text(cfg: Config) -> str:
         "# 8+ letters, numbers or . _ -  (the viewer user name is ezcam)\n"
         f"{line('stream_password')}\n"
         "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
+        "# what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)\n"
+        f"{line('protocol')}\n"
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"
         f"{line('srt_latency_ms')}\n"
         f"{line('stream_encryption')}\n"

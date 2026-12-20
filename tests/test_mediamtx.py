@@ -157,3 +157,40 @@ def test_srt_is_off_when_it_could_not_be_encrypted():
 
 def test_srt_delay_comes_from_the_setting():
     assert "\nsrtMinLatency: 800ms\n" in mediamtx.render_config(Config(srt_latency_ms=800), "k", "c")
+
+
+# ---------- protocol choice (v0.1.8) ----------
+
+from ezcam.mediamtx import stream_protocols  # noqa: E402
+
+
+def test_both_protocols_by_default():
+    cfg = Config()
+    assert stream_protocols(cfg) == {"rtsp", "srt"}
+    t = mediamtx.render_config(cfg, "k", "c")
+    assert "\nrtspAddress: :8554\n" in t and "\nsrt: true\n" in t
+
+
+def test_rtsp_only_turns_srt_off():
+    cfg = Config(protocol="rtsp")
+    assert stream_protocols(cfg) == {"rtsp"}
+    assert "\nsrt: false\n" in mediamtx.render_config(cfg, "k", "c")
+    assert srt_address(cfg) is None and srt_off_reason(cfg) is None        # chosen: nothing to explain
+    assert stream_address(cfg).startswith("rtsp://")
+
+
+def test_srt_only_keeps_rtsp_for_the_box_itself():
+    # The box's own FFmpeg publishes over RTSP, so the RTSP server stays, listening only on the box.
+    cfg = Config(protocol="srt")
+    assert stream_protocols(cfg) == {"srt"}
+    t = mediamtx.render_config(cfg, "k", "c")
+    assert "\nrtspAddress: 127.0.0.1:8554\n" in t and "\nrtspsAddress: 127.0.0.1:8322\n" in t and "\nsrt: true\n" in t
+    assert "\nrtspTransports: [tcp]\n" in t                       # no UDP ports open either
+    assert stream_address(cfg) is None and srt_address(cfg).startswith("srt://")
+
+
+def test_srt_only_that_cannot_be_encrypted_keeps_rtsp_open():
+    cfg = Config(protocol="srt", stream_encryption=True, stream_password="Short-1a")
+    assert stream_protocols(cfg) == {"rtsp"}
+    assert "\nrtspsAddress: :8322\n" in mediamtx.render_config(cfg, "k", "c")
+    assert "RTSP stays on" in srt_off_reason(cfg)

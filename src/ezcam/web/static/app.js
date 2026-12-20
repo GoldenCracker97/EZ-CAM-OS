@@ -40,7 +40,8 @@ async function refresh() {
     const live = $("live");
     live.textContent = s.camera_label;
     live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
-    $("stream_url").textContent = s.stream_url;
+    $("stream_url").textContent = s.stream_url || "";
+    $("rtsp_block").hidden = !s.stream_url;
     $("srt_url").textContent = s.srt_url || "";
     $("srt_row").hidden = $("srt_hint").hidden = !s.srt_url;
     $("srt_note").textContent = s.srt_note || "";
@@ -90,6 +91,7 @@ async function refresh() {
       form.audio_delay_ms.value = s.settings.audio_delay_ms;
       form.video_codec.value = s.settings.video_codec;
       form.srt_latency_ms.value = s.settings.srt_latency_ms;
+      form.protocol.value = s.settings.protocol;
       form.wifi_country.value = s.settings.wifi_country;
       if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
@@ -194,7 +196,7 @@ $("settings").addEventListener("submit", (e) => {
   }
   // Only what was changed on this page is sent, so nothing else is touched.
   for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
-                      "srt_latency_ms", "framerate",
+                      "srt_latency_ms", "protocol", "framerate",
                       "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }

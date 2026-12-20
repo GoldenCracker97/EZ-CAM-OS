@@ -26,7 +26,7 @@ from ..update import BUSY_PHASES, NOT_READY
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
-                 "video_codec", "srt_latency_ms",
+                 "video_codec", "srt_latency_ms", "protocol",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
                  "stream_encryption", "theme"}
@@ -126,6 +126,7 @@ def create_app(system) -> Flask:
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
+                           "protocol": cfg.protocol,
                            "framerate": "auto" if cfg.framerate is None else str(cfg.framerate),
                            "camera": cfg.camera, "mic": cfg.mic, "theme": cfg.theme,
                            "stream_encryption": cfg.stream_encryption,

@@ -39,12 +39,14 @@
 
     <section class="card">
       <h2>Stream address</h2>
+      <div id="rtsp_block"{% if not stream_url %} hidden{% endif %}>
       <div class="copyrow">
-        <code id="stream_url">{{ stream_url }}</code>
+        <code id="stream_url">{{ stream_url or "" }}</code>
         <button id="copy" type="button">Copy</button>
       </div>
       <p class="hint">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.
         {% if stream_protected %}Replace <b>PASSWORD</b> with your stream password.{% endif %}</p>
+      </div>
       <h2 class="sub">SRT address</h2>
       <div class="copyrow" id="srt_row"{% if not srt_url %} hidden{% endif %}>
         <code id="srt_url">{{ srt_url or "" }}</code>
@@ -136,6 +138,13 @@
             <select name="framerate">
               <option value="auto">Automatic (what the camera sends)</option>
               <option>24</option><option>25</option><option>30</option><option>50</option><option>60</option>
+            </select>
+          </label>
+          <label>Protocol
+            <select name="protocol">
+              <option value="both">RTSP and SRT</option>
+              <option value="rtsp">RTSP only</option>
+              <option value="srt">SRT only (copes better with WiFi)</option>
             </select>
           </label>
           <label>SRT delay (ms, 120–2000) <input name="srt_latency_ms" type="number" min="120" max="2000" step="10" placeholder="unchanged"></label>
