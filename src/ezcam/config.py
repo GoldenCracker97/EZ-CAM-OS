@@ -20,6 +20,7 @@ class Config:
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
     camera: str = "auto"
+    mic: str = "auto"  # auto, none, or a microphone name
     framerate: int | None = None  # None means auto
     setup_hotspot_password: str = "ezcamsetup"
     web_password: str = ""
@@ -137,6 +138,13 @@ def parse(text: str) -> ParseResult:
         else:
             values["camera"] = "auto" if v.lower() == "auto" else v
 
+    if "mic" in raw:
+        v = raw["mic"]
+        if not v:
+            bad("mic", "is empty")
+        else:
+            values["mic"] = v.lower() if v.lower() in ("auto", "none") else v
+
     if "framerate" in raw:
         v = raw["framerate"]
         if v.lower() == "auto":
@@ -219,6 +227,9 @@ def to_text(cfg: Config) -> str:
         "# auto = Cam Link if present, else first webcam;\n"
         "# or a camera name as shown on the status page\n"
         f"{line('camera')}\n"
+        "# auto = USB mic if present, else the webcam's mic; none = silent;\n"
+        "# or a microphone name as shown on the status page\n"
+        f"{line('mic')}\n"
         "# auto = use whatever the camera reports\n"
         f"{line('framerate')}\n"
         f"{line('setup_hotspot_password')}\n"

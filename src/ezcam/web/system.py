@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..apply import run_actions
 from ..configsource import SystemMounter, write_back
-from ..devices import list_cameras
+from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status
 from ..paths import CONFIG_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from ..state import read_json
@@ -48,6 +48,11 @@ class System:
 
     def cameras(self):
         return list_cameras()
+
+    def mics(self) -> list[tuple[str, str]]:
+        """(name, kind) of every USB microphone, for the chooser."""
+        cameras = list_cameras()
+        return [(m.name, mic_kind(m, cameras)) for m in list_mics()]
 
     def hotspot_active(self) -> bool:
         return parse_hotspot_active(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))

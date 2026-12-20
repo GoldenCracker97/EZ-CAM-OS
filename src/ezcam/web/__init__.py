@@ -16,7 +16,7 @@ from ..configsource import apply_text
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, summarize
 
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "video_bitrate_mbps", "hostname", "camera"}
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "video_bitrate_mbps", "hostname", "camera", "mic"}
 CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt",
                  "/library/test/success.html"]
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
@@ -75,13 +75,20 @@ def create_app(system) -> Flask:
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate)
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "hostname": cfg.hostname,
-                           "video_bitrate_mbps": cfg.video_bitrate_mbps, "camera": cfg.camera}
+                           "video_bitrate_mbps": cfg.video_bitrate_mbps, "camera": cfg.camera,
+                           "mic": cfg.mic}
         return jsonify(out)
 
     @app.get("/api/cameras")
     def api_cameras():
         return jsonify([{"name": "auto", "kind": "auto"}] +
                        [{"name": c.name, "kind": c.kind} for c in system.cameras()])
+
+    @app.get("/api/mics")
+    def api_mics():
+        return jsonify([{"name": "auto", "kind": "auto"}] +
+                       [{"name": name, "kind": kind} for name, kind in system.mics()] +
+                       [{"name": "none", "kind": "none"}])
 
     def clean(values: dict) -> bool:
         """Only plain single-line text or numbers: a line break would add lines to ezcam.conf."""

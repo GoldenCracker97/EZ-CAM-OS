@@ -41,6 +41,9 @@ class FakeSystem:
     def cameras(self):
         return [WEBCAM]
 
+    def mics(self):
+        return [("AT2020USB+", "usb-mic"), ("Cam Link 4K", "camera-audio")]
+
     def hotspot_active(self):
         return self.hotspot
 
@@ -180,7 +183,8 @@ def test_status_includes_saved_settings(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", camera="HD Pro Webcam C920",
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
-    assert s == {"wifi_ssid": "Home", "hostname": "ezcam", "video_bitrate_mbps": 20, "camera": "HD Pro Webcam C920"}
+    assert s == {"wifi_ssid": "Home", "hostname": "ezcam", "video_bitrate_mbps": 20,
+                 "camera": "HD Pro Webcam C920", "mic": "auto"}
 
 
 def test_control_characters_rejected(client, fake):
@@ -218,3 +222,21 @@ def test_request_log_is_quiet():
     logging.getLogger("werkzeug").setLevel(logging.INFO)
     quiet_request_log()
     assert logging.getLogger("werkzeug").level == logging.WARNING
+
+
+def test_mics_list(client):
+    data = client.get("/api/mics").json
+    assert data[0] == {"name": "auto", "kind": "auto"} and data[-1] == {"name": "none", "kind": "none"}
+    assert {"name": "AT2020USB+", "kind": "usb-mic"} in data
+    assert {"name": "Cam Link 4K", "kind": "camera-audio"} in data
+
+
+def test_save_mic_setting(client, fake):
+    r = client.post("/api/settings", json={"mic": "AT2020USB+"})
+    assert r.json["ok"] and fake.actions == [["pipeline"]]
+    assert load_saved(fake.saved).config.mic == "AT2020USB+"
+    assert client.get("/api/status").json["settings"]["mic"] == "AT2020USB+"
+
+
+def test_status_page_has_mic_dropdown(client):
+    assert b'id="mic_select"' in client.get("/", headers={"Host": "192.168.1.50"}).data

@@ -46,6 +46,10 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         audio_label = f"USB mic: {audio.get('name')}"
     elif kind == "webcam-mic":
         audio_label = f"Webcam mic: {audio.get('name')}"
+    elif kind == "camera-audio":
+        audio_label = f"Camera audio: {audio.get('name')}"
+    elif pipeline.get("audio_setting") == "none":
+        audio_label = "Microphone off (silent audio)"
     else:
         audio_label = "No mic (silent audio)"
 
@@ -59,6 +63,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "camera_fallback_note": "Chosen camera not found, using automatic choice"
         if pipeline.get("camera_fallback") else None,
         "audio_label": audio_label,
+        "audio_fallback_note": "Chosen microphone not found, using automatic choice"
+        if pipeline.get("audio_fallback") else None,
         "encoder_label": "Hardware (Intel)" if pipeline.get("encoder") == "vaapi" else "Software",
         "bitrate_mbps": round(bitrate, 1) if bitrate is not None else None,
         "streamlabs_connected": any(r.get("type") in STREAMLABS_READER_TYPES for r in readers),

@@ -168,3 +168,23 @@ def test_camera_name_with_hash_round_trips():
 
 def test_quoted_value_keeps_hash_and_allows_trailing_comment():
     assert parse('wifi_ssid=x\ncamera = "Cam #1"   # the good one\n').config.camera == "Cam #1"
+
+
+def test_mic_setting_defaults_and_normalises():
+    assert parse("wifi_ssid=x\n").config.mic == "auto"
+    assert parse("wifi_ssid=x\nmic = AUTO\n").config.mic == "auto"
+    assert parse("wifi_ssid=x\nmic = None\n").config.mic == "none"
+    r = parse("wifi_ssid=x\nmic = AT2020USB+\n")
+    assert r.config.mic == "AT2020USB+" and not any("mic" in w.split(":")[0] for w in r.warnings)
+
+
+def test_mic_setting_round_trips_and_is_in_the_file():
+    c = Config(wifi_ssid="x", mic="HD Pro Webcam C920")
+    assert parse(to_text(c)).config == c
+    assert "\nmic = auto\n" in to_text(Config())
+    assert changed_keys(Config(), Config(mic="none")) == {"mic"}
+
+
+def test_empty_mic_falls_back_with_warning():
+    r = parse("wifi_ssid=x\nmic =\n")
+    assert r.config.mic == "auto" and any(w.startswith("mic:") for w in r.warnings)

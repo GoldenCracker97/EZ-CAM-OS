@@ -108,6 +108,20 @@ camera = HD Pro Webcam C920
 
 If the chosen camera is unplugged, the box switches back to the automatic choice and says so on the status page.
 
+## Choosing the microphone
+
+By default the box picks the microphone itself: a dedicated **USB mic** if one is plugged in, otherwise the **webcam's built-in mic**, otherwise silent audio. To override that, use the **Microphone** dropdown on the status page, or set it in `ezcam.conf`:
+
+```
+mic = HD Pro Webcam C920
+```
+
+- `mic = auto` is the default behaviour above.
+- `mic = none` sends silent audio, for when the mic is on the streaming computer instead.
+- With a Cam Link, the camera's own sound (carried over HDMI) appears in the list as **Cam Link 4K**. Automatic never picks it.
+
+If the chosen microphone is unplugged, the box switches back to the automatic choice and says so on the status page. Changing the microphone restarts the stream for a few seconds.
+
 ## If the box can't join your WiFi
 
 About 90 seconds after starting without a network, the box creates its own WiFi network:
@@ -156,6 +170,7 @@ Open **http://ezcam.local**:
 | `hostname` | `ezcam` | The box's name: `http://<hostname>.local`. |
 | `video_bitrate_mbps` | `12` | Stream quality, 1–50. Lower it if the picture stutters over weak WiFi. |
 | `camera` | `auto` | `auto`, or a camera name as shown on the status page. |
+| `mic` | `auto` | `auto`, `none` (silent), or a microphone name as shown on the status page. |
 | `framerate` | `auto` | `auto`, or a number up to 60. |
 | `setup_hotspot_password` | `ezcamsetup` | Password of the `EZCam-Setup` hotspot (8+ characters). |
 | `web_password` | (none) | Password for the status page. Any user name works. |

@@ -12,6 +12,9 @@ video_bitrate_mbps = 12
 # auto = Cam Link if present, else first webcam;
 # or a camera name as shown on the status page
 camera = auto
+# auto = USB mic if present, else the webcam's mic; none = silent;
+# or a microphone name as shown on the status page
+mic = auto
 # auto = use whatever the camera reports
 framerate = auto
 setup_hotspot_password = ezcamsetup

@@ -2,8 +2,10 @@ from ezcam.devices import (
     AudioSource,
     Camera,
     Mic,
+    choose_audio,
     list_cameras,
     list_mics,
+    mic_kind,
     select_audio,
     select_camera,
 )
@@ -19,13 +21,15 @@ def mics(tmp_path):
 
 
 def setup_camlink(tmp_path, usb="1-1", n=0):
-    add_usb_device(tmp_path, usb, "0fd9", "0066")
+    dev = add_usb_device(tmp_path, usb, "0fd9", "0066")
+    (dev / "product").write_text("Cam Link 4K\n")
     add_video(tmp_path, n, usb, "Cam Link 4K")
     add_video(tmp_path, n + 1, usb, "Cam Link 4K", index=1)
 
 
 def setup_webcam(tmp_path, usb="1-2", n=2):
-    add_usb_device(tmp_path, usb, "046d", "085e")
+    dev = add_usb_device(tmp_path, usb, "046d", "085e")
+    (dev / "product").write_text("HD Pro Webcam C920\n")
     add_video(tmp_path, n, usb, "HD Pro Webcam C920")
 
 
@@ -87,7 +91,8 @@ def test_audio_priority(tmp_path):
     all_cams = cams(tmp_path)
     camlink, webcam = all_cams
     found = mics(tmp_path)
-    assert all(m.usb_path != "1-1" for m in found)
+    # the Cam Link's HDMI audio is listed (it can be chosen by name) but never picked automatically
+    assert [m.name for m in found if m.usb_path == "1-1"] == ["Cam Link 4K"]
     usbmic = [m for m in found if m.usb_path == "1-3"][0]
     assert usbmic.alsa_device == "plughw:CARD=Mic,DEV=0"
     assert select_audio(found, camlink, all_cams) == AudioSource("usb-mic", usbmic)
@@ -106,3 +111,58 @@ def test_playback_only_card_ignored(tmp_path):
 def test_onboard_sound_ignored(tmp_path):
     add_onboard_sound(tmp_path, 0, "PCH")
     assert mics(tmp_path) == []
+
+
+def full_setup(tmp_path):
+    """Cam Link (with HDMI audio), a webcam (with mic) and a dedicated USB mic."""
+    setup_camlink(tmp_path)
+    add_sound(tmp_path, 0, "1-1", "Link")
+    setup_webcam(tmp_path)
+    add_sound(tmp_path, 1, "1-2", "C920")
+    add_usb_device(tmp_path, "1-3", "0909", "001c")
+    add_sound(tmp_path, 2, "1-3", "AT2020USB", name="AT2020USB+")
+    all_cams = cams(tmp_path)
+    return all_cams, mics(tmp_path)
+
+
+def test_mic_kinds(tmp_path):
+    all_cams, found = full_setup(tmp_path)
+    assert {m.name: mic_kind(m, all_cams) for m in found} == {
+        "Cam Link 4K": "camera-audio", "HD Pro Webcam C920": "webcam-mic", "AT2020USB+": "usb-mic"}
+
+
+def test_auto_never_picks_camlink_audio(tmp_path):
+    all_cams, found = full_setup(tmp_path)
+    camlink = all_cams[0]
+    only_camlink_audio = [m for m in found if m.usb_path == "1-1"]
+    assert select_audio(only_camlink_audio, camlink, all_cams).kind == "silent"
+    assert choose_audio(only_camlink_audio, camlink, all_cams, "auto") == (AudioSource("silent", None), False)
+
+
+def test_choose_auto_matches_automatic_behaviour(tmp_path):
+    all_cams, found = full_setup(tmp_path)
+    src, fallback = choose_audio(found, all_cams[0], all_cams, "auto")
+    assert (src.kind, src.mic.name, fallback) == ("usb-mic", "AT2020USB+", False)
+
+
+def test_choose_named_webcam_mic_over_usb_mic(tmp_path):
+    all_cams, found = full_setup(tmp_path)
+    src, fallback = choose_audio(found, all_cams[0], all_cams, "hd pro webcam c920")
+    assert (src.kind, src.mic.name, fallback) == ("webcam-mic", "HD Pro Webcam C920", False)
+
+
+def test_choose_camlink_audio_by_name(tmp_path):
+    all_cams, found = full_setup(tmp_path)
+    src, fallback = choose_audio(found, all_cams[0], all_cams, "Cam Link 4K")
+    assert (src.kind, src.mic.alsa_device, fallback) == ("camera-audio", "plughw:CARD=Link,DEV=0", False)
+
+
+def test_choose_none_is_silent_even_with_mics(tmp_path):
+    all_cams, found = full_setup(tmp_path)
+    assert choose_audio(found, all_cams[0], all_cams, "none") == (AudioSource("silent", None), False)
+
+
+def test_choose_missing_mic_falls_back_to_automatic(tmp_path):
+    all_cams, found = full_setup(tmp_path)
+    src, fallback = choose_audio(found, all_cams[0], all_cams, "Yeti")
+    assert (src.kind, src.mic.name, fallback) == ("usb-mic", "AT2020USB+", True)
