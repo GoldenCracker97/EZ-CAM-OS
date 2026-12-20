@@ -166,3 +166,11 @@ def test_build_publishes_update_files_and_checksums():
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     for name in ("out/ezcam-root-*.raw.zst", "out/ezcam-uki-*.efi", "out/SHA256SUMS"):
         assert name in ci, name
+
+
+def test_boot_partition_is_not_mounted_while_running():
+    # systemd would otherwise auto-mount the boot partition read-write at /boot,
+    # which blocks the updater's own mount and leaves the FAT open to power cuts.
+    t = (SYS / "mkosi.conf").read_text()
+    line = next(l for l in t.splitlines() if l.startswith("KernelCommandLine="))
+    assert "systemd.gpt_auto=0" in line.split()

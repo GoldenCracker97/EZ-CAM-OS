@@ -299,6 +299,19 @@ class Env:
         except OSError:
             return ""
 
+    def mounted_at(self, device: str):
+        """(folder, read_only) when the device is already mounted somewhere, else None."""
+        try:
+            r = subprocess.run(["findmnt", "-n", "-o", "TARGET,OPTIONS", "--source", device],
+                               capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        for line in r.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                return Path(parts[0]), "ro" in parts[1].split(",")
+        return None
+
     def run(self, args, **kw):
         return subprocess.run(args, **kw)
 
@@ -365,6 +378,28 @@ def _fail(message: str) -> int:
     return 1
 
 
+def _open_esp(env, device: str, write: bool):
+    """Open the boot partition. Returns (folder, close) or None.
+
+    The system may already have it mounted; a second mount of the same partition
+    fails when one is read-only and the other is not, so an existing mount is used.
+    """
+    existing = env.mounted_at(device)
+    if existing:
+        folder, readonly = Path(existing[0]), existing[1]
+        if not (write and readonly):
+            return folder, lambda: None
+        if env.run(["mount", "-o", "remount,rw", str(folder)], capture_output=True).returncode == 0:
+            return folder, lambda: env.run(["mount", "-o", "remount,ro", str(folder)], capture_output=True)
+        log.warning("The boot partition %s (mounted at %s) could not be made writable", device, folder)
+        return None
+    if env.mounter.mount(device, ESP_MOUNT, not write):
+        return ESP_MOUNT, lambda: env.mounter.unmount(ESP_MOUNT)
+    log.warning("The boot partition %s could not be opened: %s", device,
+                getattr(env.mounter, "error", "") or "mount failed")
+    return None
+
+
 def install(env, cfg: Config, build: dict) -> int:
     found = _look(env, cfg, build)
     write_state(**_public(found))
@@ -399,10 +434,12 @@ def install(env, cfg: Config, build: dict) -> int:
             return _fail("The download did not match its checksum. Nothing was changed.")
 
     write_state(phase="writing", message=f"Installing {version} into the spare slot")
-    if not env.mounter.mount(slots.esp, ESP_MOUNT, False):
+    opened = _open_esp(env, slots.esp, write=True)
+    if opened is None:
         return _fail("The boot partition could not be opened. Nothing was changed.")
+    esp_dir, close_esp = opened
     try:
-        prune_ukis(ESP_MOUNT, booted)           # only the running version can be started from here on
+        prune_ukis(esp_dir, booted)             # only the running version can be started from here on
         os.sync()
         write = env.run(["bash", "-c", f"set -o pipefail; zstd -dc '{root_file}' | "
                                       f"dd of={slots.inactive} bs=4M conv=fsync status=none"])
@@ -414,12 +451,12 @@ def install(env, cfg: Config, build: dict) -> int:
                          ROOT_LABEL_PREFIX + version], capture_output=True)
         if label.returncode != 0:
             return _fail("The spare slot could not be labelled. The running system is untouched.")
-        install_uki(ESP_MOUNT, uki_file, version)
+        install_uki(esp_dir, uki_file, version)
         os.sync()
     except OSError as e:
         return _fail(f"Installing failed ({e}). The running system is untouched.")
     finally:
-        env.mounter.unmount(ESP_MOUNT)
+        close_esp()
 
     shutil.rmtree(UPDATE_DIR, ignore_errors=True)
     write_state(phase="restarting", message=f"Restarting into {version}", percent=None)
@@ -434,13 +471,16 @@ def bless(env) -> int:
     esp = find_esp(env.lsblk())
     if not booted or not esp:
         return 0
-    if not env.mounter.mount(esp, ESP_MOUNT, True):
+    opened = _open_esp(env, esp, write=False)
+    if opened is None:
+        write_json_atomic(BOOT_STATE, {"booted": booted, "accepted": None, "failed": None})
         return 0
+    esp_dir, close_esp = opened
     try:
-        trial = on_trial(ESP_MOUNT, booted)
-        failed = failed_versions(ESP_MOUNT)
+        trial = on_trial(esp_dir, booted)
+        failed = failed_versions(esp_dir)
     finally:
-        env.mounter.unmount(ESP_MOUNT)
+        close_esp()
     boot = {"booted": booted, "accepted": None if trial else booted, "failed": failed[-1] if failed else None}
     write_json_atomic(BOOT_STATE, boot)
     if not trial:
@@ -455,12 +495,16 @@ def bless(env) -> int:
             return 1
         env.sleep(5)
         waited += 5
-    if env.mounter.mount(esp, ESP_MOUNT, False):
-        try:
-            bless_uki(ESP_MOUNT, booted)
-            os.sync()
-        finally:
-            env.mounter.unmount(ESP_MOUNT)
+    opened = _open_esp(env, esp, write=True)
+    if opened is None:
+        log.error("Version %s is healthy but could not be marked as accepted", booted)
+        return 1
+    esp_dir, close_esp = opened
+    try:
+        bless_uki(esp_dir, booted)
+        os.sync()
+    finally:
+        close_esp()
     write_json_atomic(BOOT_STATE, {**boot, "accepted": booted})
     log.info("Version %s accepted", booted)
     return 0

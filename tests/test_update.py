@@ -241,6 +241,7 @@ class FakeEnv:
         self.health_calls = 0
         self.slept = 0.0
         self.fetch_error = False
+        self.already_mounted = None       # (path, readonly) when something else has the ESP mounted
 
     def fetch_json(self, url):
         if self.fetch_error:
@@ -257,6 +258,9 @@ class FakeEnv:
 
     def lsblk(self):
         return self.lsblk_data
+
+    def mounted_at(self, device):
+        return self.already_mounted
 
     def cmdline(self):
         return self.cmdline_text
@@ -443,3 +447,40 @@ def test_bless_reports_a_version_that_ran_out_of_tries(env):
 def test_bless_on_old_layout_is_a_no_op(env):
     env.cmdline_text = "root=PARTLABEL=ezcam-root ro"
     assert update.bless(env) == 0 and env.commands == []
+
+
+# ---------- the boot partition may already be mounted by the system ----------
+
+def test_bless_uses_an_existing_mount_instead_of_mounting_again(env):
+    env.already_mounted = (env.esp_dir, False)
+    env.mounter = FakeMounter({})                 # a second mount would fail, as it does on the real box
+    assert update.bless(env) == 0
+    assert boot_state() == {"booted": "v0.1.3", "accepted": "v0.1.3", "failed": None}
+    assert env.mounter.log == []
+
+
+def test_bless_accepts_through_an_existing_read_only_mount_by_remounting(env):
+    env.cmdline_text = "root=PARTLABEL=ezcam-root-v0.1.4 ro"
+    (env.esp_dir / "EFI/Linux/ezcam_v0.1.4+1-1.efi").write_bytes(b"new")
+    env.already_mounted = (env.esp_dir, True)
+    env.mounter = FakeMounter({})
+    assert update.bless(env) == 0
+    assert (env.esp_dir / "EFI/Linux/ezcam_v0.1.4.efi").exists()
+    assert ["mount", "-o", "remount,rw", str(env.esp_dir)] in env.commands
+
+
+def test_install_uses_an_existing_mount(env):
+    env.already_mounted = (env.esp_dir, False)
+    env.mounter = FakeMounter({})
+    assert update.install(env, Config(), BUILD) == 0
+    assert (env.esp_dir / "EFI/Linux/ezcam_v0.1.4+2.efi").exists()
+
+
+def test_bless_says_so_when_the_boot_partition_cannot_be_opened(env, caplog):
+    env.mounter = FakeMounter({})
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        assert update.bless(env) == 0
+    assert boot_state() == {"booted": "v0.1.3", "accepted": None, "failed": None}
+    assert any("boot partition" in r.message for r in caplog.records)

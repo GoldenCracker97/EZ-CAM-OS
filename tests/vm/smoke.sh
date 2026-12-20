@@ -46,7 +46,7 @@ echo "==> 2/6 Booting the installed system with a config stick"
 mkfs.vfat -C "$work/cfg.img" 32768 >/dev/null
 mcopy -i "$work/cfg.img" "$here/ezcam-test.conf" ::EZCAM.CONF
 "${base[@]}" -drive file="$work/cfg.img",if=none,id=stick,format=raw -device usb-storage,drive=stick \
-  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18022-:22,hostfwd=tcp:127.0.0.1:18322-:8322,hostfwd=tcp:127.0.0.1:18554-:8554 \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18022-:22,hostfwd=tcp:127.0.0.1:18322-:8322,hostfwd=tcp:127.0.0.1:18554-:8554,hostfwd=tcp:127.0.0.1:18889-:8889 \
   -serial file:"$work/boot.log" &
 
 status=""
@@ -86,6 +86,15 @@ done
 [[ "$reply" == "RTSP/1.0 401 Unauthorized" ]] || { echo "FAIL: encrypted stream port did not refuse a viewer without the password (got: $reply)"; fail=1; }
 plain=$(printf 'OPTIONS rtsp://127.0.0.1:18554/camera RTSP/1.0\r\nCSeq: 1\r\n\r\n' | timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18554 && cat >&3 && head -c 8 <&3' 2>/dev/null || true)
 [[ -z "$plain" ]] || { echo "FAIL: the unencrypted stream port still answers"; fail=1; }
+# The preview port must ask for the stream password too, and accept the right one.
+preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/camera/ || true)
+[[ "$preview" == 401 ]] || { echo "FAIL: the preview port did not ask for the stream password (got: $preview)"; fail=1; }
+preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -u 'ezcam:Smoke-Test_1.pw' https://127.0.0.1:18889/camera/ || true)
+[[ "$preview" == 200 ]] || { echo "FAIL: the preview port refused the right stream password (got: $preview)"; fail=1; }
+# The boot partition must not be mounted while the box runs (the updater opens it itself).
+if curl -s -m 30 http://127.0.0.1:18080/api/logs/download | grep -E "(boot|efi)\.(auto)?mount"; then
+  echo "FAIL: the system mounted the boot partition by itself"; fail=1
+fi
 [[ $fail == 0 ]] || exit 1
 
 echo "==> 4/6 Updating over the existing install, then booting without the stick"
