@@ -575,3 +575,19 @@ def test_page_has_a_box_health_card(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
     for needle in ("Box health", 'id="health_frames"', 'id="health_cpu"', 'id="health_temp"', 'id="health_mem"'):
         assert needle in page
+
+
+# ---------- tabs ----------
+
+def test_page_is_split_into_three_tabs(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert 'role="tablist"' in page
+    for name in ("live", "settings", "system"):
+        assert f'id="tab-{name}"' in page and f'aria-controls="panel-{name}"' in page
+        assert f'id="panel-{name}" role="tabpanel" aria-labelledby="tab-{name}"' in page
+    # what lives on which tab, in page order
+    order = [page.index(x) for x in (
+        'id="panel-live"', 'id="stream_url"', 'id="camera"', 'id="health_frames"',
+        'id="panel-settings"', 'id="security"', 'id="camera_select"', 'id="mic_select"', 'id="settings"',
+        'id="panel-system"', 'id="update_check"', 'id="reboot"', 'id="logs_box"')]
+    assert order == sorted(order)

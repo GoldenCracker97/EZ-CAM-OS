@@ -3,6 +3,31 @@ const $ = (id) => document.getElementById(id);
 let settingsLoaded = false;
 let loadedSettings = null;   // what the box had saved when the form was filled in
 
+// ---------- tabs ----------
+const TABS = ["live", "settings", "system"];
+
+function showTab(name, remember = true) {
+  if (!TABS.includes(name)) name = TABS[0];
+  for (const t of TABS) {
+    $("tab-" + t).setAttribute("aria-selected", String(t === name));
+    $("tab-" + t).tabIndex = t === name ? 0 : -1;
+    $("panel-" + t).hidden = t !== name;
+  }
+  // Keep the tab across the reloads that follow some saves; replaceState adds no history entry.
+  if (remember) history.replaceState(null, "", "#" + name);
+}
+
+for (const t of TABS) $("tab-" + t).addEventListener("click", () => showTab(t));
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  if (!step) return;
+  const now = TABS.findIndex((t) => $("tab-" + t).getAttribute("aria-selected") === "true");
+  const next = TABS[(now + step + TABS.length) % TABS.length];
+  showTab(next);
+  $("tab-" + next).focus();
+});
+showTab(location.hash.slice(1), false);
+
 function fmtUptime(s) {
   s = Math.floor(s);
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
@@ -41,6 +66,7 @@ async function refresh() {
     const notes = s.security_notes || [];
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
+    $("tab-settings").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       const form = $("settings"), sel = $("camera_select");
@@ -185,6 +211,7 @@ async function refreshUpdate() {
   if (u.failed) latest += ` The update to ${u.failed} did not start properly, so the box went back to this version.`;
   $("update_latest").textContent = latest;
   $("update_install").hidden = !(u.available && u.can_install) || busy;
+  $("tab-system").classList.toggle("attn", Boolean(u.available || busy || u.failed));
   $("update_check").hidden = busy;
   let progress = "";
   if (busy) progress = (u.message || "Working") + (u.percent != null ? ` (${u.percent}%)` : "") +

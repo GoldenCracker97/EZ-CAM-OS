@@ -10,8 +10,15 @@
   <header>
     <h1>EZCam</h1>
     <span id="live" class="pill pill-off">Starting…</span>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Live</button>
+      <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
+      <button type="button" role="tab" id="tab-system" aria-controls="panel-system" aria-selected="false">System</button>
+    </nav>
   </header>
   <main>
+   <div id="panel-live" role="tabpanel" aria-labelledby="tab-live" class="panel cols">
+    <div class="col">
     <section class="preview">
       {% if preview_embedded %}
       <iframe src="{{ preview_url }}" title="Live preview" allow="autoplay"></iframe>
@@ -38,7 +45,9 @@
       <p class="hint">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.
         {% if stream_protected %}Replace <b>PASSWORD</b> with your stream password.{% endif %}</p>
     </section>
+    </div>
 
+    <div class="col">
     <section class="card">
       <h2>Status</h2>
       <dl class="status">
@@ -66,7 +75,10 @@
       <p class="hint">Camera frames is what the camera really delivers, measured every few seconds.
         When it falls short, the picture stutters.</p>
     </section>
+    </div>
+   </div>
 
+   <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" class="panel" hidden>
     <section class="card">
       <h2>Security</h2>
       <ul id="security" class="warnings"></ul>
@@ -74,22 +86,23 @@
     </section>
 
     <section class="card">
-      <h2>Camera</h2>
-      <label>Use this camera
-        <select id="camera_select"></select>
-      </label>
-    </section>
-
-    <section class="card">
-      <h2>Microphone</h2>
-      <label>Use this microphone
-        <select id="mic_select"></select>
-      </label>
+      <h2>Camera and microphone</h2>
+      <div class="pair">
+        <label>Use this camera
+          <select id="camera_select"></select>
+        </label>
+        <label>Use this microphone
+          <select id="mic_select"></select>
+        </label>
+      </div>
+      <p class="hint">A change here applies straight away; the stream restarts in a few seconds.</p>
     </section>
 
     <section class="card">
       <h2>Settings</h2>
       <form id="settings">
+       <div class="pair">
+        <div>
         <fieldset>
           <legend>WiFi</legend>
           <label>WiFi name <input name="wifi_ssid" autocomplete="off"></label>
@@ -110,6 +123,7 @@
           <legend>Box</legend>
           <label>Box name <input name="hostname" autocomplete="off"></label>
         </fieldset>
+        </div>
         <fieldset>
           <legend>Protection</legend>
           <label>Password for this page <span id="web_password_state" class="hint"></span>
@@ -123,6 +137,7 @@
           <label>Setup hotspot password <span id="hotspot_password_state" class="hint"></span>
             <input name="setup_hotspot_password" type="password" placeholder="unchanged" autocomplete="new-password"></label>
         </fieldset>
+       </div>
         <button type="submit">Save</button>
         <p id="save_result" class="hint"></p>
       </form>
@@ -130,7 +145,10 @@
       <p class="hint">Remote login (SSH) can only be turned on in the settings file.
         <a href="/ezcam.conf.example">Download a blank settings file</a> to put on a USB stick or SD card.</p>
     </section>
+   </div>
 
+   <div id="panel-system" role="tabpanel" aria-labelledby="tab-system" class="panel" hidden>
+    <div class="pair">
     <section class="card">
       <h2>Update</h2>
       <p id="update_installed">Checking the installed version…</p>
@@ -145,6 +163,7 @@
       <button id="reboot" type="button" class="quiet">Restart the box</button>
       <p id="reboot_result" class="hint">Stops the stream for about a minute.</p>
     </section>
+    </div>
 
     <section class="card">
       <details id="logs_box">
@@ -154,6 +173,7 @@
       <p class="hint"><a href="/api/logs/download">Download logs</a> as a text file: everything since the box
         started, plus its status. It contains no passwords.</p>
     </section>
+   </div>
   </main>
   <script src="/static/app.js"></script>
 </body>
