@@ -2,6 +2,7 @@
 from pathlib import Path
 
 SAVED_CONFIG = Path("/data/ezcam.conf")
+LOG_DIR = Path("/data/logs")
 RUN_DIR = Path("/run/ezcam")
 PIPELINE_STATE = RUN_DIR / "pipeline.json"
 CONFIG_STATE = RUN_DIR / "config.json"

@@ -224,3 +224,15 @@ def test_sync_connections_leaves_a_working_link_alone():
     calls = []
     sync_connections("wlp1s0:wifi:disconnected:\n", False, run=recorder(calls))
     assert calls == [["nmcli", "connection", "reload"]]
+
+
+# ---------- timeline ----------
+
+def test_link_event_only_on_a_change():
+    from ezcam.netwatch import link_event
+
+    assert link_event(None, True) == ("Network connected", "info")
+    assert link_event(None, False) is None            # nothing to report at start-up
+    assert link_event(True, True) is None and link_event(False, False) is None
+    assert link_event(True, False) == ("Network connection lost", "warning")
+    assert link_event(False, True) == ("Network connected", "info")

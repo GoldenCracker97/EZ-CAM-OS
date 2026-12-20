@@ -1,4 +1,5 @@
 enable mediamtx.service
+enable ezcam-logstore.service
 enable ezcam-config.service
 enable ezcam-pipeline.service
 enable ezcam-watchdog.service

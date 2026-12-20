@@ -631,3 +631,27 @@ def test_stylesheet_has_every_theme():
     for key in THEMES:
         if key != "default":
             assert f':root[data-theme="{key}"]' in css
+
+
+# ---------- timeline ----------
+
+def test_changes_made_on_the_page_are_put_on_the_timeline_without_values(client, fake, caplog):
+    import logging
+
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22")))
+    with caplog.at_level(logging.INFO):
+        assert client.post("/api/reboot", json={"confirm": True}).json["ok"]
+        assert client.post("/api/settings", json={"video_bitrate_mbps": 8, "web_password": "page pass"}).json["ok"]
+    lines = [r.message for r in caplog.records]
+    assert "Settings changed on the status page: video_bitrate_mbps, web_password" in lines
+    assert "Restart requested on the status page" in lines
+    assert not any("page pass" in m for m in lines)
+
+
+def test_saving_without_a_change_adds_nothing_to_the_timeline(client, fake, caplog):
+    import logging
+
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", video_bitrate_mbps=8)))
+    with caplog.at_level(logging.INFO):
+        assert client.post("/api/settings", json={"video_bitrate_mbps": 8}).json["ok"]
+    assert not any("Settings changed" in r.message for r in caplog.records)

@@ -178,3 +178,49 @@ def test_plan_publishes_over_tls_when_encryption_is_on():
     p = plan_pipeline(Config(stream_encryption=True), [WEBCAM], [], qm_webcam, SW)
     assert p.command[-1] == "rtsps://127.0.0.1:8322/camera"
     assert plan_pipeline(Config(), [WEBCAM], [], qm_webcam, SW).command[-1] == "rtsp://127.0.0.1:8554/camera"
+
+
+# ---------- timeline lines ----------
+
+def test_start_line_names_camera_picture_sound_and_encoder():
+    state = {"status": "starting", "audio_setting": "auto",
+             "camera": {"name": "Logitech BRIO", "width": 1920, "height": 1080, "fps": 60.0, "pixfmt": "MJPG"},
+             "audio": {"kind": "usb-mic", "name": "AT2020USB+"}}
+    assert runner.start_line(state, VAAPI) == (
+        "Stream starting: Logitech BRIO, 1920x1080 at 60 fps (MJPG); sound: USB mic AT2020USB+; "
+        "encoder: hardware")
+    state["camera"]["fps"] = 29.97
+    state["audio"] = {"kind": "silent", "name": None}
+    assert runner.start_line(state, SW) == (
+        "Stream starting: Logitech BRIO, 1920x1080 at 29.97 fps (MJPG); sound: none; encoder: software")
+
+
+def test_waiting_line_says_what_is_missing():
+    assert runner.waiting_line({"status": "no_camera", "camera": None}) == "No camera connected; waiting for one"
+    assert runner.waiting_line({"status": "no_mode", "camera": {"name": "Cam Link 4K"}}) == (
+        "Cam Link 4K is connected but sends no picture the box can use; waiting")
+
+
+def test_main_puts_the_stream_start_on_the_timeline(monkeypatch, tmp_path, caplog):
+    import logging
+
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "encoder.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [CAMLINK])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "query_modes", qm_camlink)
+    (tmp_path / "encoder.json").write_text('{"kind": "software", "driver": null, "mjpeg_hw_decode": false}')
+
+    class Exec(Exception):
+        pass
+
+    def fake_exec(prog, args):
+        raise Exec
+
+    monkeypatch.setattr(runner.os, "execvp", fake_exec)
+    with caplog.at_level(logging.INFO), pytest.raises(Exec):
+        runner.main()
+    lines = [r.message for r in caplog.records]
+    assert any(m.startswith("Stream starting: Cam Link 4K, ") for m in lines)
+    assert any(m.startswith("Starting stream: ffmpeg ") for m in lines)      # the full command stays in the details

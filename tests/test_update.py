@@ -353,6 +353,16 @@ def test_check_without_network_keeps_working(env):
     assert s["available"] is False and "reach" in s["message"] and s["installed"] == "v0.1.3"
 
 
+def test_install_puts_each_step_on_the_timeline(env, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        assert update.install(env, Config(), BUILD) == 0
+    lines = [r.message for r in caplog.records]
+    assert lines == ["Update to v0.1.4: downloading", "Update to v0.1.4: checking the download",
+                     "Update to v0.1.4: writing it into the spare slot", "Update to v0.1.4 installed; restarting"]
+
+
 def test_install_writes_the_spare_slot_and_restarts(env):
     assert update.install(env, Config(), BUILD) == 0
     cmds = [" ".join(c) for c in env.commands]

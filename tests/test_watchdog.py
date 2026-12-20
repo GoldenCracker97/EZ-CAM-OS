@@ -154,3 +154,37 @@ def test_snapshot_survives_unreadable_files():
     snap = HealthReporter(read_text=broken, temp=lambda: None).snapshot(5.0)
     assert snap == {"at": 5.0, "cpu_percent": None, "temp_c": None, "mem_used_mb": None, "mem_total_mb": None,
                     "wifi_dbm": None, "stream": None}
+
+
+# ---------- timeline and the regular health line ----------
+
+from ezcam.watchdog import ViewerWatch, health_line  # noqa: E402
+
+
+def test_viewer_watch_reports_streaming_software_coming_and_going():
+    w = ViewerWatch()
+    rtsp = {"readers": [{"type": "rtspsSession"}, {"type": "webRTCSession"}]}
+    assert w.update({"readers": []}) is None
+    assert w.update(rtsp) == "Streaming software connected"
+    assert w.update(rtsp) is None
+    assert w.update({"readers": [{"type": "rtspsSession"}, {"type": "rtspSession"}]}) is None   # still connected
+    assert w.update({"readers": [{"type": "webRTCSession"}]}) == "Streaming software disconnected"
+    assert w.update(None) is None                    # the stream server is restarting: says nothing by itself
+
+
+def test_viewer_watch_says_connected_when_it_starts_mid_stream():
+    assert ViewerWatch().update({"readers": [{"type": "rtspSession"}]}) == "Streaming software connected"
+
+
+def test_health_line_with_a_stream():
+    snap = {"cpu_percent": 98, "temp_c": 65.2, "mem_used_mb": 735, "mem_total_mb": 7091, "wifi_dbm": -48,
+            "stream": {"camera_fps": 49.4, "encode_fps": 60.6, "repeated": 56, "dropped": 0, "seconds": 5,
+                       "stutter": True, "expected_fps": 60.0}}
+    assert health_line(snap) == ("Health: camera 49.4 of 60 fps, 56 repeated and 0 dropped in 5 s; "
+                                 "CPU 98%, 65°C, memory 735 of 7091 MB, WiFi -48 dBm")
+
+
+def test_health_line_without_a_stream_or_some_readings():
+    snap = {"cpu_percent": None, "temp_c": None, "mem_used_mb": 300, "mem_total_mb": 7091, "wifi_dbm": None,
+            "stream": None}
+    assert health_line(snap) == "Health: no stream; memory 300 of 7091 MB"

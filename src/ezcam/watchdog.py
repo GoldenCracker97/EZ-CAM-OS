@@ -12,14 +12,16 @@ import os
 import subprocess
 import time
 
+from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .paths import HEALTH_STATE, PIPELINE_STATE
 from .state import read_json
-from .status import fetch_path_info
+from .status import STREAMLABS_READER_TYPES, fetch_path_info
 
 log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
+HEALTH_LOG_S = 60
 
 
 class StallDetector:
@@ -108,6 +110,39 @@ class HealthReporter:
                 "stream": dict(stream, expected_fps=self.expected_fps) if stream else None}
 
 
+class ViewerWatch:
+    """Says when streaming software (OBS, Streamlabs) starts or stops reading the stream."""
+
+    def __init__(self):
+        self.connected = False
+
+    def update(self, info: dict | None) -> str | None:
+        if info is None:                             # the stream server is not answering: no news
+            return None
+        now = any(r.get("type") in STREAMLABS_READER_TYPES for r in info.get("readers") or [])
+        if now == self.connected:
+            return None
+        self.connected = now
+        return "Streaming software connected" if now else "Streaming software disconnected"
+
+
+def health_line(snapshot: dict) -> str:
+    """One line of the box's numbers, logged every minute so a problem can be traced back in time."""
+    s = snapshot.get("stream")
+    stream = (f"camera {s['camera_fps']:g} of {s['expected_fps']:g} fps, {s['repeated']} repeated and "
+              f"{s['dropped']} dropped in {s['seconds']} s") if s and s.get("expected_fps") else "no stream"
+    box = []
+    if snapshot.get("cpu_percent") is not None:
+        box.append(f"CPU {snapshot['cpu_percent']}%")
+    if snapshot.get("temp_c") is not None:
+        box.append(f"{round(snapshot['temp_c'])}°C")
+    if snapshot.get("mem_used_mb") is not None:
+        box.append(f"memory {snapshot['mem_used_mb']} of {snapshot['mem_total_mb']} MB")
+    if snapshot.get("wifi_dbm") is not None:
+        box.append(f"WiFi {snapshot['wifi_dbm']} dBm")
+    return f"Health: {stream}; " + ", ".join(box) if box else f"Health: {stream}"
+
+
 def write_snapshot(snapshot: dict, path=HEALTH_STATE) -> None:
     """Plain write: the file is tiny, lives in memory (/run) and is rewritten every few seconds."""
     try:
@@ -127,21 +162,33 @@ def main() -> int:
     except OSError as e:
         log.warning("Stutter logging is off: %s", e)
         listener = None
+    viewers = ViewerWatch()
+    health_logged = time.monotonic()
     while True:
         state = read_json(PIPELINE_STATE, {})
         camera = state.get("camera")
         info = fetch_path_info()
         received = info.get("bytesReceived") if info else None
+        change = viewers.update(info)
+        if change:
+            event(change)
         if detector.update(time.monotonic(), camera is not None, received):
-            log.warning("No video for over %ss; restarting the stream", detector.stall_s)
+            event(f"No video for over {detector.stall_s}s; restarting the stream", "warning")
             subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
         if listener is None:
             time.sleep(INTERVAL_S)
         else:
             got = listener.wait(INTERVAL_S)          # this is also the pause between checks
             for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
-                log.info(line)
-        write_snapshot(reporter.snapshot(time.time()))
+                if line.startswith("Stutter continues"):
+                    log.info(line)                   # once a minute while it lasts: detail, not timeline
+                else:
+                    event(line, "warning" if line.startswith("Stutter:") else "info")
+        snapshot = reporter.snapshot(time.time())
+        write_snapshot(snapshot)
+        if time.monotonic() - health_logged >= HEALTH_LOG_S:
+            health_logged = time.monotonic()
+            log.info(health_line(snapshot))
 
 
 if __name__ == "__main__":
