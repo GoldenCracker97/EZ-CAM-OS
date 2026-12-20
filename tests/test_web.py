@@ -517,3 +517,10 @@ def test_changes_refused_from_other_names(client, fake, host):
         r = client.post(path, json=body, headers={"Host": host})
         assert r.status_code == 403 and "ezcam.local" in r.json["error"]
     assert not fake.saved.exists() and not getattr(fake, "rebooted", False)
+
+
+def test_page_says_the_preview_has_no_sound(client, fake):
+    note = "The preview has no sound"
+    assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
+    assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)   # protected preview too

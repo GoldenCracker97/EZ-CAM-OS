@@ -80,7 +80,7 @@ You never need a screen or keyboard on the box after the one-time install.
 
 1. Plug the camera (via the Cam Link), the mic and your settings stick into the box.
 2. Turn the camera on and plug in the box's power.
-3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi to see the status page with a live preview.
+3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi to see the status page with a live preview. The preview shows the picture only; the microphone audio is in the stream itself, so check it on the source's audio meter in Streamlabs or OBS.
 
 The box remembers its settings, so you can take the settings stick out once it's running. It keeps using those settings, through restarts, until you plug in a stick with a new `ezcam.conf`.
 
