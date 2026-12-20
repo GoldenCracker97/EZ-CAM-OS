@@ -219,5 +219,9 @@ class System:
     def start_update_install(self) -> None:
         subprocess.run(["systemctl", "--no-block", "start", "ezcam-update.service"])
 
+    def start_go_back(self, version: str) -> None:
+        # The version was checked against the offered list; it becomes the unit's instance name.
+        subprocess.run(["systemctl", "--no-block", "start", f"ezcam-go-back@{version}.service"])
+
     def reboot_soon(self) -> None:
         subprocess.run(["systemd-run", "--on-active=3", "systemctl", "reboot"])

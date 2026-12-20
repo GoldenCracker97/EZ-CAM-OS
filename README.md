@@ -48,7 +48,7 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - **H.264 or HEVC.** HEVC gives a better picture at the same bitrate.
 - **A status page** at `http://ezcam.local` with a live preview, box health, a stability report, settings, updates and logs.
 - **Optional passwords and encryption** for the stream and the page.
-- **Updates itself** from this project's releases, and falls back by itself if an update doesn't start.
+- **Updates itself** from this project's releases, falls back by itself if an update doesn't start, and can go back to any older version.
 - **Logs that survive restarts**, with a plain-language timeline of what happened.
 - **Backup recording** of the last 8 hours on the box's drive, with a space meter and downloads.
 - **Microphone level, gain and mute** on the page, live, without restarting the stream.
@@ -344,6 +344,8 @@ You can also just fix `ezcam.conf` on the stick and plug it in. A network cable 
 **From the status page.** On the **System** tab, the **Update** card shows the installed version and tells you when a newer release is available. Click **Install update** and confirm. The box downloads the new version (about 700 MB), checks it, installs it next to the running one, and restarts. The stream keeps running until the restart, which takes about a minute. Your settings are kept. The box never updates by itself.
 
 If the new version doesn't start properly, the box goes back to the previous version on its own after two attempts, and the Update card says so. If a new version ever hangs without restarting, switch the box off and on twice to trigger the same fallback.
+
+**Going back.** The Update card also offers older versions. **Go back to v0.x.y** returns to the version still kept on the box, without a download. **Install an older version** downloads any older release that has update files (v0.1.3 and later). Either way the older version starts once, and only takes over after it has started properly; if it doesn't, the box comes back to the version you were on by itself. A newer release is then offered again as an update.
 
 **First time only: one more stick install.** Self-updating needs a drive layout with two system slots, which arrived in v0.1.3. A box installed with an older version shows "This box needs one install from a USB stick before it can update itself." Flash the newest installer `.iso` and boot the box from it once, just like the first install. It rearranges the drive and **keeps your saved settings**. After that, updates come from the status page.
 

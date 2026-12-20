@@ -381,3 +381,8 @@ def test_the_startup_ramdisk_stays_small():
 
 def test_a_stuck_stream_is_not_waited_for_at_a_restart():
     assert "TimeoutStopSec=8" in (UNITS / "ezcam-pipeline.service").read_text()
+
+
+def test_go_back_service_runs_the_go_back_command():
+    t = (UNITS / "ezcam-go-back@.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.update go-back %i" in t and "SuccessExitStatus=SIGTERM" in t

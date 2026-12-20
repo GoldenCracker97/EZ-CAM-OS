@@ -24,7 +24,7 @@ from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, health_summary, summarize
-from ..update import BUSY_PHASES, NOT_READY
+from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
@@ -239,7 +239,7 @@ def create_app(system) -> Flask:
     def update_state() -> dict:
         state = {"installed": system.version(), "latest": None, "available": False, "can_install": False,
                  "reason": "", "message": "", "phase": "idle", "percent": None, "failed": None,
-                 "booted": None, "accepted": None, "checked_at": None}
+                 "booted": None, "accepted": None, "checked_at": None, "previous": None, "older": []}
         state.update(system.update_state())
         return state
 
@@ -271,6 +271,23 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": state["reason"] or "There is no update to install."}), 409
         event("Update requested on the status page")
         system.start_update_install()
+        return jsonify({"ok": True})
+
+    @app.post("/api/update/go-back")
+    def api_update_go_back():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        state = update_state()
+        version = data.get("version")
+        if state["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "An update is being installed."}), 409
+        if version != state["previous"] and version not in (state["older"] or []):
+            return jsonify({"ok": False, "error": "That version is not offered. Press Check now and try again."}), 409
+        if state["booted"] and state["accepted"] != state["booted"]:
+            return jsonify({"ok": False, "error": ON_TRIAL}), 409
+        event(f"Going back to {version} requested on the status page")
+        system.start_go_back(version)
         return jsonify({"ok": True})
 
     @app.get("/api/camera/controls")

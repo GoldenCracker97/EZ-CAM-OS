@@ -34,6 +34,8 @@ BUILD_INFO = Path("/usr/lib/ezcam/build.json")
 UPDATE_STATE = RUN_DIR / "update.json"
 BOOT_STATE = RUN_DIR / "update-boot.json"      # written once per start by `bless`
 UPDATE_DIR = SAVED_CONFIG.parent / "update"
+# Kept outside UPDATE_DIR (emptied by every install): what `bless` must finish after going back.
+GOING_BACK = SAVED_CONFIG.parent / "going-back.json"
 ESP_MOUNT = RUN_DIR / "esp"
 ROOT_PARTTYPE = "4f68bce3-e8cd-4db1-96e7-fbcaf984b709"
 ROOT_LABEL_PREFIX = "ezcam-root-"
@@ -144,6 +146,7 @@ class Slots:
     active: str
     inactive: str
     inactive_number: int
+    inactive_label: str | None = None
 
 
 def _partition_number(part: dict) -> int | None:
@@ -176,7 +179,7 @@ def find_slots(lsblk: dict, booted: str | None) -> Slots | None:
         number = _partition_number(inactive)
         if number is None:
             continue
-        return Slots(disk["name"], esp["name"], active["name"], inactive["name"], number)
+        return Slots(disk["name"], esp["name"], active["name"], inactive["name"], number, inactive.get("partlabel"))
     return None
 
 
@@ -378,7 +381,9 @@ def check(env, cfg: Config, build: dict) -> int:
     if read_state().get("phase") in BUSY_PHASES:
         return 0                             # an install is running: leave its progress alone
     found = _look(env, cfg, build)
-    write_state(**_public(found), phase="idle", percent=None)
+    booted = found["booted"]
+    write_state(**_public(found), phase="idle", percent=None, previous=previous_on_box(env, booted),
+                older=older_releases(env, cfg, build, booted))
     return 0 if found["latest"] else 1
 
 
@@ -418,13 +423,25 @@ def install(env, cfg: Config, build: dict) -> int:
     if not found["can_install"]:
         return _fail(found["reason"] or found["message"] or "There is no newer version to install.")
     release, slots, booted = found["release"], found["slots"], found["booted"]
+    if not _download_and_write(env, release, slots, booted, f"Update to {release.version}"):
+        return 1
+    version = release.version
+    write_state(phase="restarting", message=f"Restarting into {version}", percent=None)
+    event(f"Update to {version} installed; restarting")
+    env.run(["systemctl", "reboot"])
+    return 0
+
+
+def _download_and_write(env, release: Release, slots: Slots, booted: str, what: str) -> bool:
+    """Download a release, check it, and write it into the spare slot with its boot file (on
+    trial). The running version is never touched. False (after _fail) when anything goes wrong."""
     version, names = release.version, asset_names(release.version)
     root_file, uki_file = UPDATE_DIR / names["root"], UPDATE_DIR / names["uki"]
 
     try:
         shutil.rmtree(UPDATE_DIR, ignore_errors=True)
         write_state(phase="downloading", percent=0, message=f"Downloading {version}")
-        event(f"Update to {version}: downloading")
+        event(f"{what}: downloading")
         sums_file = UPDATE_DIR / names["sums"]
         env.download(release.assets[names["sums"]], sums_file)
         sums = parse_sha256sums(sums_file.read_text(errors="replace"))
@@ -439,19 +456,22 @@ def install(env, cfg: Config, build: dict) -> int:
 
         env.download(release.assets[names["root"]], root_file, progress)
     except (OSError, ValueError, KeyError) as e:
-        return _fail(f"The download failed ({e}). Nothing was changed.")
+        _fail(f"The download failed ({e}). Nothing was changed.")
+        return False
 
     write_state(phase="verifying", percent=None, message="Checking the download")
-    event(f"Update to {version}: checking the download")
+    event(f"{what}: checking the download")
     for path in (uki_file, root_file):
         if sums.get(path.name) != sha256_file(path):
-            return _fail("The download did not match its checksum. Nothing was changed.")
+            _fail("The download did not match its checksum. Nothing was changed.")
+            return False
 
     write_state(phase="writing", message=f"Installing {version} into the spare slot")
-    event(f"Update to {version}: writing it into the spare slot")
+    event(f"{what}: writing it into the spare slot")
     opened = _open_esp(env, slots.esp, write=True)
     if opened is None:
-        return _fail("The boot partition could not be opened. Nothing was changed.")
+        _fail("The boot partition could not be opened. Nothing was changed.")
+        return False
     esp_dir, close_esp = opened
     try:
         prune_ukis(esp_dir, booted)             # only the running version can be started from here on
@@ -459,23 +479,102 @@ def install(env, cfg: Config, build: dict) -> int:
         write = env.run(["bash", "-c", f"set -o pipefail; zstd -dc '{root_file}' | "
                                       f"dd of={slots.inactive} bs=4M conv=fsync status=none"])
         if write.returncode != 0:
-            return _fail("Writing the new system failed. The running system is untouched.")
+            _fail("Writing the new system failed. The running system is untouched.")
+            return False
         if env.run(["fsck.erofs", slots.inactive], capture_output=True).returncode != 0:
-            return _fail("The new system did not pass its check after writing. The running system is untouched.")
+            _fail("The new system did not pass its check after writing. The running system is untouched.")
+            return False
         label = env.run(["sfdisk", "--no-reread", "--part-label", slots.disk, str(slots.inactive_number),
                          ROOT_LABEL_PREFIX + version], capture_output=True)
         if label.returncode != 0:
-            return _fail("The spare slot could not be labelled. The running system is untouched.")
+            _fail("The spare slot could not be labelled. The running system is untouched.")
+            return False
         install_uki(esp_dir, uki_file, version)
         os.sync()
     except OSError as e:
-        return _fail(f"Installing failed ({e}). The running system is untouched.")
+        _fail(f"Installing failed ({e}). The running system is untouched.")
+        return False
     finally:
         close_esp()
-
     shutil.rmtree(UPDATE_DIR, ignore_errors=True)
+    return True
+
+
+# ---------- going back to an older version ----------
+
+def previous_on_box(env, booted: str | None) -> str | None:
+    """The version in the spare slot, when its boot file is still on the ESP and it has not
+    failed: going back to it needs no download."""
+    slots = find_slots(env.lsblk(), booted)
+    if slots is None or not (slots.inactive_label or "").startswith(ROOT_LABEL_PREFIX):
+        return None
+    version = slots.inactive_label[len(ROOT_LABEL_PREFIX):]
+    if not valid_version(version) or version == booted:
+        return None
+    opened = _open_esp(env, slots.esp, write=False)
+    if opened is None:
+        return None
+    esp_dir, close_esp = opened
+    try:
+        ok = any(u.version == version and u.tries_left != 0 for u in list_ukis(esp_dir))
+    finally:
+        close_esp()
+    return version if ok else None
+
+
+def older_releases(env, cfg: Config, build: dict, booted: str | None, limit: int = 10) -> list[str]:
+    """Releases older than the running one that have their update files, newest first."""
+    now = _release_key(booted or "")
+    if now is None:
+        return []
+    try:
+        data = env.fetch_json(api_base(cfg, build) + "/releases?per_page=30")
+    except (OSError, ValueError) as e:
+        log.warning("Could not list older releases: %s", e)
+        return []
+    found = []
+    for item in data if isinstance(data, list) else []:
+        r = parse_release(item)
+        key = _release_key(r.version) if r else None
+        if key is not None and key < now and valid_version(r.version) and not missing_assets(r):
+            found.append((key, r.version))
+    return [v for _, v in sorted(found, reverse=True)[:limit]]
+
+
+def go_back(env, cfg: Config, build: dict, version: str) -> int:
+    """Start an older version once (one-shot); `bless` keeps it only when it proves healthy,
+    else the box comes back to the running version by itself."""
+    booted = booted_version(env.cmdline())
+    if read_state().get("phase") in BUSY_PHASES:
+        return _fail("An update is already being installed.")
+    if not valid_version(version) or not booted or version == booted:
+        return _fail(f"{version} can't be gone back to from here.")
+    if _on_trial_now(booted):
+        return _fail(ON_TRIAL)
+    slots = find_slots(env.lsblk(), booted)
+    if slots is None:
+        return _fail(NEEDS_STICK)
+    what = f"Going back to {version}"
+    if version != previous_on_box(env, booted):
+        now, then = _release_key(booted), _release_key(version)
+        if now is None or then is None or then >= now:
+            return _fail(f"{version} is not older than the running version.")
+        try:
+            release = parse_release(env.fetch_json(api_base(cfg, build) + f"/releases/tags/{version}"))
+        except (OSError, ValueError):
+            release = None
+        if release is None or release.version != version:
+            return _fail(f"Release {version} could not be found.")
+        if missing_assets(release):
+            return _fail(f"Release {version} has no update files, so it can only be installed from a USB stick.")
+        if not _download_and_write(env, release, slots, booted, what):
+            return 1
+    # Start it once; the running version's boot file stays, so a failure comes back here.
+    if env.run(["bootctl", "set-oneshot", f"ezcam_{version}.efi"], capture_output=True).returncode != 0:
+        return _fail(f"{version} could not be chosen for the next start. The running system is untouched.")
+    write_json_atomic(GOING_BACK, {"target": version, "from": booted})
     write_state(phase="restarting", message=f"Restarting into {version}", percent=None)
-    event(f"Update to {version} installed; restarting")
+    event(f"{what}; restarting")
     env.run(["systemctl", "reboot"])
     return 0
 
@@ -496,9 +595,17 @@ def bless(env) -> int:
         failed = failed_versions(esp_dir)
     finally:
         close_esp()
-    boot = {"booted": booted, "accepted": None if trial else booted, "failed": failed[-1] if failed else None}
+    note = read_json(GOING_BACK, {})
+    target = note.get("target") if isinstance(note, dict) else None
+    going_back = target == booted
+    if target and not going_back:
+        # The one-shot start of the older version did not come up healthy: the box is back here.
+        event(f"Going back to {target} did not work; still on {booted}", "error")
+        GOING_BACK.unlink(missing_ok=True)
+    boot = {"booted": booted, "accepted": None if (trial or going_back) else booted,
+            "failed": failed[-1] if failed else None}
     write_json_atomic(BOOT_STATE, boot)
-    if not trial:
+    if not (trial or going_back):
         return 0
 
     event(f"Version {booted} is on trial; waiting for the box to be healthy")
@@ -517,11 +624,17 @@ def bless(env) -> int:
     esp_dir, close_esp = opened
     try:
         bless_uki(esp_dir, booted)
+        if going_back:
+            prune_ukis(esp_dir, booted)          # normal starts boot the older version from now on
         os.sync()
     finally:
         close_esp()
     write_json_atomic(BOOT_STATE, {**boot, "accepted": booted})
-    event(f"Version {booted} accepted")
+    if going_back:
+        GOING_BACK.unlink(missing_ok=True)
+        event(f"Went back to {booted}; it is now the version that starts")
+    else:
+        event(f"Version {booted} accepted")
     return 0
 
 
@@ -535,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_saved(SAVED_CONFIG).config
     if command == "install":
         return install(env, cfg, build)
+    if command == "go-back" and len(argv) == 2:
+        return go_back(env, cfg, build, argv[1])
     return check(env, cfg, build)
 
 

@@ -315,6 +315,14 @@
       <button id="update_install" type="button" hidden>Install update</button>
       <button id="update_check" type="button" class="quiet">Check now</button>
       <p id="update_result" class="hint"></p>
+      <div id="go_back" hidden>
+        <p><button id="go_back_previous" type="button" class="quiet" hidden></button></p>
+        <p id="go_back_older_row" hidden><label>Install an older version
+          <select id="go_back_older"></select></label>
+          <button id="go_back_install" type="button" class="quiet">Install it</button></p>
+        <p class="hint">Going back stops the stream for about a minute. The older version only takes over once it
+          has started properly; if it doesn't, the box comes back to this version by itself.</p>
+      </div>
     </section>
 
     <section class="card">

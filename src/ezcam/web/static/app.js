@@ -375,7 +375,32 @@ async function refreshUpdate() {
   else if (u.phase === "error") progress = u.message;
   else if (u.available && !u.can_install) progress = u.reason;
   $("update_result").textContent = progress;
+  // Going back: the previous version still on the box (instant), or an older release (download).
+  const older = (u.older || []).filter((v) => v !== u.previous);
+  const settled = !busy && (!u.booted || u.accepted === u.booted);
+  $("go_back").hidden = !settled || !(u.previous || older.length);
+  $("go_back_previous").hidden = !u.previous;
+  if (u.previous) { $("go_back_previous").textContent = `Go back to ${u.previous}`; $("go_back_previous").dataset.version = u.previous; }
+  $("go_back_older_row").hidden = !older.length;
+  const sel = $("go_back_older"), keep = sel.value;
+  if ([...sel.options].map((o) => o.value).join() !== older.join()) {
+    sel.replaceChildren(...older.map((v) => new Option(v, v)));
+    if (older.includes(keep)) sel.value = keep;
+  }
 }
+
+async function goBack(version) {
+  if (!version || !confirm(`Go back to ${version}? The stream stops for about a minute while the box restarts.`)) return;
+  $("update_result").textContent = `Going back to ${version}…`;
+  try {
+    const r = await (await fetch("/api/update/go-back", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({version, confirm: true})})).json();
+    if (!r.ok) $("update_result").textContent = r.error || "Could not go back.";
+  } catch (e) { $("update_result").textContent = "Could not reach the box."; }
+  setTimeout(refreshUpdate, 2000);
+}
+$("go_back_previous").addEventListener("click", (e) => goBack(e.target.dataset.version));
+$("go_back_install").addEventListener("click", () => goBack($("go_back_older").value));
 
 $("update_check").addEventListener("click", async () => {
   $("update_latest").textContent = "Checking…";

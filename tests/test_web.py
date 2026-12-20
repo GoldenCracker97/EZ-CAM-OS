@@ -1159,3 +1159,18 @@ def test_wifi_band_can_be_saved_from_the_page(client, fake):
     assert client.get("/api/status").get_json()["settings"]["wifi_band"] == "auto"
     r = client.post("/api/settings", json={"wifi_band": "5"})
     assert r.get_json()["ok"] and load_saved(fake.saved).config.wifi_band == "5"
+
+
+# ---------- going back to an older version (v0.2.0) ----------
+
+def test_go_back_needs_confirmation_and_a_listed_version(client, fake):
+    fake.update = {"installed": "v0.1.3", "phase": "idle", "previous": "v0.1.2", "older": ["v0.1.2", "v0.1.1"],
+                   "booted": "v0.1.3", "accepted": "v0.1.3"}
+    fake.go_back_calls = []
+    fake.start_go_back = lambda v: fake.go_back_calls.append(v)
+    assert client.post("/api/update/go-back", json={"version": "v0.1.2"}).status_code == 400
+    assert client.post("/api/update/go-back", json={"version": "v0.0.1", "confirm": True}).status_code == 409
+    assert client.post("/api/update/go-back", json={"version": "v0.1.1", "confirm": True}).json["ok"]
+    assert fake.go_back_calls == ["v0.1.1"]
+    fake.update["phase"] = "downloading"
+    assert client.post("/api/update/go-back", json={"version": "v0.1.2", "confirm": True}).status_code == 409
