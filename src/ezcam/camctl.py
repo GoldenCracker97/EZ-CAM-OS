@@ -112,6 +112,26 @@ def save_control(camera_key: str, name: str, value: int, path: Path = STORE) -> 
     _store(data, path)
 
 
+def save_framerate(camera_key: str, value: int | None, path: Path = STORE) -> None:
+    """This camera's own frame rate (None: follow the general setting). Kept beside its picture
+    settings; never sent to the camera as a control."""
+    data = _load(path)
+    entry = data.setdefault(camera_key, {})
+    if not isinstance(entry, dict):
+        entry = data[camera_key] = {}
+    if value is None:
+        entry.pop("framerate", None)
+    else:
+        entry["framerate"] = int(value)
+    _store(data, path)
+
+
+def saved_framerate(camera_key: str, path: Path = STORE) -> int | None:
+    entry = _load(path).get(camera_key)
+    value = entry.get("framerate") if isinstance(entry, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _ordered(values: dict) -> list[tuple[str, int]]:
     order = list(AUTOS) + [n for n, _ in CONTROLS if n not in AUTOS]
     return [(n, values[n]) for n in order if n in values]

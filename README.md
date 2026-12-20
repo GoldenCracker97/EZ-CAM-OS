@@ -222,10 +222,12 @@ The **Microphone** card on the **Live** tab shows the level as you speak (the ba
 **Presets** set gain and brightness for the light you have, worked out from each camera's own ranges:
 
 - **Bright room:** automatic exposure, normal gain.
-- **Dim room:** more gain and brightness, and 30 fps, which lets in twice the light of 60.
-- **Night:** full gain.
+- **Dim room:** more gain and brightness, and 30 fps for this camera, which lets in twice the light of 60.
+- **Night:** full gain, and 30 fps for this camera.
 
-A frame-rate change restarts the stream for a moment.
+**Frame rate for this camera** gives each camera its own frame rate (for example 60 for the BRIO, 30 for a
+webcam in a dim corner); "Same as the general setting" follows **Frame rate** under Video. A frame-rate change
+restarts the stream for a moment.
 
 ### Backup recordings
 

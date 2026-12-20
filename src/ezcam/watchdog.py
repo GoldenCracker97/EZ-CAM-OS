@@ -683,7 +683,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         event(*line)
         mic_was_silent = not mic_was_silent
     safe.run("snapshot", write_snapshot, snapshot)
-    auto = cfg.framerate is None and not FPS_LIMIT.exists()
+    # automatic: neither this camera nor the general setting fixes the frame rate
+    auto = state.get("framerate_auto", cfg.framerate is None) and not FPS_LIMIT.exists()
     step = safe.run("frame rate guard", guard.feed, now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
     if step:
         fps = (camera or {}).get("fps")

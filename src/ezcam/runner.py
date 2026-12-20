@@ -17,7 +17,7 @@ from typing import Callable
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
 from .audio import audio_filter
-from .camctl import apply_saved, camera_key, hold_frame_rate
+from .camctl import apply_saved, camera_key, hold_frame_rate, saved_framerate
 from .graph import DEFAULT_BRB, Extras, png_size
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
@@ -49,6 +49,7 @@ def plan_pipeline(
     want_extras: bool = False,
     brb_on: bool = False,
     hevc_slow: bool = False,
+    camera_framerate: Callable[[str], int | None] = lambda key: None,
 ) -> PipelinePlan:
     """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
     camera, fallback = select_camera(cameras, cfg.camera)
@@ -78,7 +79,11 @@ def plan_pipeline(
     if camera is None:
         return PipelinePlan(None, state)
     modes, interlaced = query_modes(camera.dev)
-    framerate = cfg.framerate
+    own = camera_framerate(camera.id.split("@")[0])      # this camera's own frame rate, if it has one
+    framerate = own if own is not None else cfg.framerate
+    state["framerate_auto"] = framerate is None
+    if own is not None:
+        state["fps_limit"] = None
     if framerate is None and state["fps_limit"]:
         framerate = state["fps_limit"]["limit"]
     if framerate is None and state["emergency"]:
@@ -271,7 +276,7 @@ def main() -> int:
         wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
                              want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")),
-                             hevc_slow=HEVC_SLOW.exists())
+                             hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate)
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:

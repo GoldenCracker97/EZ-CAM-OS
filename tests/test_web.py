@@ -89,6 +89,12 @@ class FakeSystem:
     def reset_camera_controls(self):
         return False
 
+    def camera_framerate(self):
+        return None
+
+    def set_camera_framerate(self, value):
+        return False
+
     def twitch_control(self):
         return getattr(self, "_twitch", {"manual": False, "stop_backup": 0})
 
@@ -941,6 +947,16 @@ def cam(fake):
 
     fake.camera_controls, fake.set_camera_control, fake.reset_camera_controls = (
         camera_controls, set_camera_control, reset_camera_controls)
+    fake.own_fps = None
+
+    def camera_framerate():
+        return fake.own_fps
+
+    def set_camera_framerate(value):
+        fake.own_fps = value
+        return True
+
+    fake.camera_framerate, fake.set_camera_framerate = camera_framerate, set_camera_framerate
     return fake
 
 
@@ -959,7 +975,7 @@ def test_camera_controls_reset_needs_confirmation(client, cam):
     assert cam.set_calls == [("reset", None)]
 
 
-def test_lighting_preset_sets_controls_and_frame_rate(client, cam, caplog):
+def test_lighting_preset_sets_controls_and_this_cameras_frame_rate(client, cam, caplog):
     import logging
 
     save_atomic(cam.saved, to_text(Config(wifi_ssid="Home")))
@@ -967,10 +983,12 @@ def test_lighting_preset_sets_controls_and_frame_rate(client, cam, caplog):
         r = client.post("/api/camera/preset", json={"preset": "night"})
     assert r.json["ok"]
     assert ("gain", 255) in cam.set_calls and ("brightness", 179) in cam.set_calls
-    assert load_saved(cam.saved).config.framerate == 30          # longer exposure per frame in the dark
+    assert cam.own_fps == 30                                     # longer exposure per frame in the dark
+    assert load_saved(cam.saved).config.framerate is None        # other cameras keep theirs
+    assert ["pipeline"] in cam.actions
     assert "Lighting preset: Night" in [rec.message for rec in caplog.records]
     client.post("/api/camera/preset", json={"preset": "bright"})
-    assert load_saved(cam.saved).config.framerate is None
+    assert cam.own_fps is None
     assert client.post("/api/camera/preset", json={"preset": "disco"}).status_code == 400
 
 
@@ -1122,3 +1140,16 @@ def test_every_request_body_is_capped(client, fake):
 def test_status_lists_devices_so_the_page_can_follow_plugging(client):
     d = client.get("/api/status").get_json()["devices"]
     assert d == {"cameras": [WEBCAM.name], "mics": ["AT2020USB+", "Cam Link 4K"]}
+
+
+
+# ---------- frame rate per camera (v0.2.0) ----------
+
+def test_this_cameras_frame_rate_is_listed_and_saved(client, cam):
+    assert client.get("/api/camera/controls").json["framerate"] == "auto"
+    r = client.post("/api/camera/framerate", json={"value": "30"})
+    assert r.json["ok"] and cam.own_fps == 30 and ["pipeline"] in cam.actions
+    assert client.get("/api/camera/controls").json["framerate"] == "30"
+    assert client.post("/api/camera/framerate", json={"value": "auto"}).json["ok"] and cam.own_fps is None
+    for bad in ("7", "x", "", None, True):
+        assert client.post("/api/camera/framerate", json={"value": bad}).status_code == 400

@@ -275,7 +275,25 @@ def create_app(system) -> Flask:
     @app.get("/api/camera/controls")
     def api_camera_controls():
         name, controls = system.camera_controls()
-        return jsonify({"camera": name, "controls": controls})
+        own = system.camera_framerate()
+        return jsonify({"camera": name, "controls": controls, "framerate": "auto" if own is None else str(own)})
+
+    @app.post("/api/camera/framerate")
+    def api_camera_framerate():
+        """This camera's own frame rate ("auto": follow the general setting). Restarts the stream."""
+        data = request.get_json(silent=True)
+        value = data.get("value") if isinstance(data, dict) else None
+        if value == "auto":
+            fps = None
+        elif isinstance(value, str) and value.isascii() and value.isdigit() and 24 <= int(value) <= 60:
+            fps = int(value)
+        else:
+            return jsonify({"ok": False, "error": "Choose Automatic or 24 to 60"}), 400
+        if not system.set_camera_framerate(fps):
+            return jsonify({"ok": False, "error": "No camera is streaming"}), 409
+        system.run_actions(["pipeline"], config())
+        event(f"Frame rate for this camera: {'automatic' if fps is None else f'{fps} fps'}")
+        return jsonify({"ok": True})
 
     @app.post("/api/camera/controls")
     def api_camera_set():
@@ -304,8 +322,10 @@ def create_app(system) -> Flask:
         _name, controls = system.camera_controls()
         for name, value in preset_values(preset, controls).items():
             system.set_camera_control(name, value)
-        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60.
-        save({"framerate": "auto" if preset == "bright" else "30"})
+        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60. For this
+        # camera only; other cameras keep their own.
+        system.set_camera_framerate(None if preset == "bright" else 30)
+        system.run_actions(["pipeline"], config())
         event(f"Lighting preset: {PRESET_NAMES[preset]}")
         return jsonify({"ok": True})
 

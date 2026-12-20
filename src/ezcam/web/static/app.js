@@ -473,6 +473,10 @@ pollMic();
 async function loadCameraControls() {
   let r;
   try { r = await (await fetch("/api/camera/controls")).json(); } catch (e) { return; }
+  const fr = $("camera_framerate");
+  if (![...fr.options].some((o) => o.value === r.framerate)) fr.add(new Option(r.framerate, r.framerate));
+  fr.value = r.framerate || "auto";
+  fr.disabled = !r.camera;
   const box = $("camera_controls");
   if (!r.controls.length) {
     box.replaceChildren(Object.assign(document.createElement("p"), {className: "hint",
@@ -569,4 +573,13 @@ $("brb_toggle").addEventListener("click", async () => {
   } else {
     $("brb_result").textContent = d.error;
   }
+});
+
+$("camera_framerate").addEventListener("change", async (e) => {
+  $("camera_result").textContent = "Saving… the stream restarts for a moment.";
+  try {
+    const r = await (await fetch("/api/camera/framerate", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({value: e.target.value})})).json();
+    $("camera_result").textContent = r.ok ? "Saved for this camera." : (r.error || "Could not be saved.");
+  } catch (err) { $("camera_result").textContent = "Could not reach the box."; }
 });

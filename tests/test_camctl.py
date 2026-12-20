@@ -163,3 +163,17 @@ def test_a_damaged_saved_entry_never_stops_the_stream(tmp_path):
     store = tmp_path / "controls.json"
     store.write_text('{"cam": ["not", "a", "dict"], "other": {"brightness": "x"}}')
     assert apply_saved("/dev/video0", "cam", run=lambda *a, **k: None, path=store) == 0
+
+
+def test_frame_rate_is_kept_per_camera_beside_its_picture_settings(tmp_path):
+    from ezcam.camctl import apply_saved, save_control, save_framerate, saved_framerate
+    store = tmp_path / "controls.json"
+    save_control("046d:085e", "brightness", 150, path=store)
+    save_framerate("046d:085e", 30, path=store)
+    assert saved_framerate("046d:085e", path=store) == 30 and saved_framerate("046d:082d", path=store) is None
+    calls = []
+    apply_saved("/dev/video0", "046d:085e", run=lambda cmd, **k: calls.append(cmd) or type("R", (), {"returncode": 0})(),
+                path=store)
+    assert calls == [["v4l2-ctl", "-d", "/dev/video0", "-c", "brightness=150"]]   # the frame rate is not a control
+    save_framerate("046d:085e", None, path=store)
+    assert saved_framerate("046d:085e", path=store) is None

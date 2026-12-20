@@ -456,3 +456,14 @@ def test_hevc_that_could_not_keep_up_runs_as_h264():
     assert "h264_vaapi" in p.command
     p = plan_pipeline(Config(video_codec="hevc"), [CAMLINK], [], qm_camlink, hevc_chip)
     assert p.state["codec"] == "hevc" and p.state["codec_slow"] is False
+
+
+def test_a_camera_with_its_own_frame_rate_uses_it():
+    def qm(dev):
+        return [Mode("MJPG", 1920, 1080, 60.0), Mode("MJPG", 1920, 1080, 30.0)], False
+    p = plan_pipeline(Config(), [CAMLINK], [], qm, HWDEC, camera_framerate=lambda key: 30)
+    assert p.state["camera"]["fps"] == 30.0 and p.state["framerate_auto"] is False
+    p = plan_pipeline(Config(), [CAMLINK], [], qm, HWDEC, camera_framerate=lambda key: None)
+    assert p.state["camera"]["fps"] == 60.0 and p.state["framerate_auto"] is True
+    p = plan_pipeline(Config(framerate=30), [CAMLINK], [], qm, HWDEC)       # the general setting otherwise
+    assert p.state["camera"]["fps"] == 30.0 and p.state["framerate_auto"] is False

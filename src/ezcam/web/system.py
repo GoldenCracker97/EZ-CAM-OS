@@ -15,7 +15,8 @@ from ..graph import VIDEO_CONTROL_PORT
 from ..sync import SYNC_STATE, run_measurement
 from ..encoder import from_dict
 from ..apply import run_actions
-from ..camctl import camera_key, list_controls, reset_controls, save_control, set_control
+from ..camctl import (camera_key, list_controls, reset_controls, save_control, save_framerate, saved_framerate,
+                      set_control)
 from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
@@ -128,6 +129,17 @@ class System:
         if not cam or not set_control(cam["dev"], name, value):
             return False
         save_control(camera_key(cam), name, value)
+        return True
+
+    def camera_framerate(self) -> int | None:
+        cam = self._camera()
+        return saved_framerate(camera_key(cam)) if cam else None
+
+    def set_camera_framerate(self, value: int | None) -> bool:
+        cam = self._camera()
+        if not cam:
+            return False
+        save_framerate(camera_key(cam), value)
         return True
 
     def reset_camera_controls(self) -> bool:
