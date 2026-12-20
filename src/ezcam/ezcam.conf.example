@@ -17,6 +17,8 @@ camera = auto
 mic = auto
 # auto = use whatever the camera reports
 framerate = auto
+# holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture
+audio_delay_ms = 0
 setup_hotspot_password = ezcamsetup
 # empty = no password on the status page
 web_password =

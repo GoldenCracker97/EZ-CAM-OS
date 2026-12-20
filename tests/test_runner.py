@@ -279,3 +279,45 @@ def test_quick_restarts_without_hw_decode_do_not_count(tmp_path):
         enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
         runner.note_stream_start(False, now=t, path=state)                # e.g. the Cam Link: no JPEG
     assert runner.guard_hw_decode(enc, now=120.0, path=state, cache=cache).mjpeg_hw_decode is True
+
+
+def test_plan_says_how_the_video_is_decoded():
+    from ezcam.devices import Camera
+
+    brio = Camera("046d:085e@2-1", "Logitech BRIO", "/dev/video0", "webcam", "2-1", "046d", "085e")
+
+    def qm(dev):
+        return [Mode("MJPG", 1920, 1080, 60.0)], False
+
+    assert plan_pipeline(Config(), [brio], [], qm, HWDEC).state["decoder"] == "hardware"
+    assert plan_pipeline(Config(), [brio], [], qm, VAAPI).state["decoder"] == "processor"
+    assert plan_pipeline(Config(), [CAMLINK], [], qm_camlink, HWDEC).state["decoder"] is None
+
+
+def test_webcams_are_told_to_hold_their_frame_rate_before_the_stream(monkeypatch, tmp_path, caplog):
+    import logging
+
+    from ezcam.devices import Camera
+
+    brio = Camera("046d:085e@2-1", "Logitech BRIO", "/dev/video0", "webcam", "2-1", "046d", "085e")
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "encoder.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [brio])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "query_modes", lambda dev: ([Mode("MJPG", 1920, 1080, 30.0)], False))
+    held = []
+    monkeypatch.setattr(runner, "hold_frame_rate", lambda dev: held.append(dev) or "exposure_dynamic_framerate")
+    (tmp_path / "encoder.json").write_text('{"kind": "software", "driver": null, "mjpeg_hw_decode": false}')
+
+    class Exec(Exception):
+        pass
+
+    def fake_exec(prog, args):
+        raise Exec
+
+    monkeypatch.setattr(runner.os, "execvp", fake_exec)
+    with caplog.at_level(logging.INFO), pytest.raises(Exec):
+        runner.main()
+    assert held == ["/dev/video0"]
+    assert "Logitech BRIO set to keep its frame rate in dim light" in [r.message for r in caplog.records]

@@ -19,6 +19,7 @@ class Config:
     wifi_country: str = "US"
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
+    audio_delay_ms: int = 0  # holds the sound back to line it up with the picture
     camera: str = "auto"
     mic: str = "auto"  # auto, none, or a microphone name
     framerate: int | None = None  # None means auto
@@ -145,6 +146,13 @@ def parse(text: str) -> ParseResult:
             values["video_bitrate_mbps"] = int(round(v))
         else:
             bad("video_bitrate_mbps", "must be a number from 1 to 50")
+
+    if "audio_delay_ms" in raw:
+        v = raw["audio_delay_ms"]
+        if v.isascii() and v.isdigit() and int(v) <= 2000:
+            values["audio_delay_ms"] = int(v)
+        else:
+            bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
 
     if "camera" in raw:
         v = raw["camera"]
@@ -278,6 +286,8 @@ def to_text(cfg: Config) -> str:
         f"{line('mic')}\n"
         "# auto = use whatever the camera reports\n"
         f"{line('framerate')}\n"
+        "# holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture\n"
+        f"{line('audio_delay_ms')}\n"
         f"{line('setup_hotspot_password')}\n"
         "# empty = no password on the status page\n"
         f"{line('web_password')}\n"

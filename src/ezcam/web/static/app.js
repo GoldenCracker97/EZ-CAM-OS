@@ -45,6 +45,8 @@ async function refresh() {
     $("resolution").textContent = s.resolution || "–";
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
     $("encoder").textContent = s.encoder_label;
+    $("decoding").textContent = s.decode_label || "";
+    $("decoding").hidden = $("decoding_label").hidden = !s.decode_label;
     $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
     $("streamlabs").textContent = s.streamlabs_connected ? "Connected" : "Not connected";
     $("wifi").textContent = s.wifi ? `${s.wifi.ssid} (${s.wifi.signal}%)` : "Not on WiFi";
@@ -73,6 +75,7 @@ async function refresh() {
       form.hostname.value = s.settings.hostname;
       form.wifi_ssid.value = s.settings.wifi_ssid;
       form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
+      form.audio_delay_ms.value = s.settings.audio_delay_ms;
       form.wifi_country.value = s.settings.wifi_country;
       if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
@@ -157,7 +160,8 @@ $("settings").addEventListener("submit", (e) => {
     return;
   }
   // Only what was changed on this page is sent, so nothing else is touched.
-  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "framerate", "theme"]) {
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "framerate",
+                      "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }
   if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;

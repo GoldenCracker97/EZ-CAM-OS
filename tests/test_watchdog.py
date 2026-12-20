@@ -188,3 +188,24 @@ def test_health_line_without_a_stream_or_some_readings():
     snap = {"cpu_percent": None, "temp_c": None, "mem_used_mb": 300, "mem_total_mb": 7091, "wifi_dbm": None,
             "stream": None}
     assert health_line(snap) == "Health: no stream; memory 300 of 7091 MB"
+
+
+# ---------- cameras and microphones coming and going ----------
+
+from ezcam.watchdog import DeviceWatch  # noqa: E402
+
+
+def test_device_watch_reports_plugging_in_and_out():
+    w = DeviceWatch()
+    assert w.update(["Cam Link 4K"], ["AT2020USB+"]) == []                 # what is there at start: no news
+    assert w.update(["Cam Link 4K", "Logitech BRIO"], ["AT2020USB+"]) == ["Camera connected: Logitech BRIO"]
+    assert w.update(["Logitech BRIO"], []) == ["Camera disconnected: Cam Link 4K",
+                                               "Microphone disconnected: AT2020USB+"]
+    assert w.update(["Logitech BRIO"], ["Logitech BRIO"]) == ["Microphone connected: Logitech BRIO"]
+    assert w.update(["Logitech BRIO"], ["Logitech BRIO"]) == []
+
+
+def test_device_watch_counts_two_of_the_same_camera():
+    w = DeviceWatch()
+    w.update(["HD Pro Webcam C920"], [])
+    assert w.update(["HD Pro Webcam C920", "HD Pro Webcam C920"], []) == ["Camera connected: HD Pro Webcam C920"]

@@ -124,6 +124,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "audio_fallback_note": "Chosen microphone not found, using automatic choice"
         if pipeline.get("audio_fallback") else None,
         "encoder_label": "Hardware (Intel)" if pipeline.get("encoder") == "vaapi" else "Software",
+        "decode_label": {"hardware": "Hardware (Intel)", "processor": "Processor"}.get(
+            pipeline.get("decoder")) if pipeline.get("camera") else None,
         "bitrate_mbps": round(bitrate, 1) if bitrate is not None else None,
         "streamlabs_connected": any(r.get("type") in STREAMLABS_READER_TYPES for r in readers),
         "wifi": wifi,

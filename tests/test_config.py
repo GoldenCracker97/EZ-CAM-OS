@@ -251,3 +251,24 @@ def test_theme_is_written_with_its_choices():
     assert "theme = orange-black\n" in text
     assert "# look of the status page: default, christmas, purple-green or orange-black\n" in text
     assert parse(text).config.theme == "orange-black"
+
+
+# ---------- sound delay ----------
+
+def test_sound_delay_defaults_to_none_and_accepts_milliseconds():
+    assert parse("").config.audio_delay_ms == 0
+    assert parse("audio_delay_ms = 150").config.audio_delay_ms == 150
+    assert parse("audio_delay_ms = 2000").config.audio_delay_ms == 2000
+
+
+def test_sound_delay_out_of_range_is_refused():
+    for bad in ("-50", "2001", "lots"):
+        r = parse(f"audio_delay_ms = {bad}")
+        assert r.config.audio_delay_ms == 0 and any("audio_delay_ms" in w for w in r.warnings), bad
+
+
+def test_sound_delay_is_written_and_restarts_the_stream():
+    from ezcam.apply import actions_for
+
+    assert "audio_delay_ms = 150" in to_text(Config(audio_delay_ms=150))
+    assert actions_for({"audio_delay_ms"}) == ["pipeline"]

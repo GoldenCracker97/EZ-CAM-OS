@@ -155,3 +155,13 @@ def test_no_stutter_warning_when_smooth_or_unknown():
     smooth = dict(SNAP, stream={**SNAP["stream"], "stutter": False})
     assert summary(health=health_summary(smooth, now=1000.0))["warnings"] == ["w1"]
     assert summary()["warnings"] == ["w1"] and summary()["health"] is None
+
+
+# ---------- how the camera's video is decoded ----------
+
+def test_decode_label():
+    assert summary()["decode_label"] is None                                   # NV12: nothing to decode
+    mjpg = dict(PIPE_CAMLINK, camera=dict(PIPE_CAMLINK["camera"], pixfmt="MJPG"))
+    assert summary(dict(mjpg, decoder="hardware"))["decode_label"] == "Hardware (Intel)"
+    assert summary(dict(mjpg, decoder="processor"))["decode_label"] == "Processor"
+    assert summary({"status": "no_camera", "camera": None})["decode_label"] is None

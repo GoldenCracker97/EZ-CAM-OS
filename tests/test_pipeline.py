@@ -113,3 +113,18 @@ def test_frames_keep_the_time_the_camera_captured_them():
         assert "-use_wallclock_as_timestamps" not in cmd
         camera_input = cmd[cmd.index("v4l2"):cmd.index("/dev/video0")]
         assert camera_input[camera_input.index("-ts") + 1] == "mono2abs"
+
+
+# ---------- sound delay ----------
+
+def test_sound_delay_shifts_the_microphone_later():
+    cmd = build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("usb-mic", MIC), VAAPI, 12, audio_delay_ms=150)
+    alsa = cmd.index("alsa")
+    assert cmd[alsa - 3:alsa - 1] == ["-itsoffset", "0.150"]          # applies to the next input: the mic
+    assert cmd.index("-itsoffset") > cmd.index("/dev/video0")
+
+
+def test_no_delay_by_default_and_none_for_silence():
+    assert "-itsoffset" not in build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("usb-mic", MIC), VAAPI, 12)
+    assert "-itsoffset" not in build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("silent", None), VAAPI, 12,
+                                                    audio_delay_ms=150)

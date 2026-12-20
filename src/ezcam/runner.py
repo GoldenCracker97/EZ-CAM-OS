@@ -15,6 +15,7 @@ from typing import Callable
 
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
+from .camctl import hold_frame_rate
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
 from .mediamtx import publish_url
@@ -51,6 +52,7 @@ def plan_pipeline(
         "audio_fallback": audio_fallback,
         "audio_setting": cfg.mic,
         "encoder": enc.kind,
+        "decoder": None,
         "status": "no_camera",
         "updated_at": time.time(),
     }
@@ -58,7 +60,7 @@ def plan_pipeline(
         return PipelinePlan(None, state)
     modes, interlaced = query_modes(camera.dev)
     mode = choose_mode(modes, cfg.framerate)
-    state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind}
+    state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind, "dev": camera.dev}
     if mode is None:
         state["status"] = "no_mode"
         return PipelinePlan(None, state)
@@ -66,8 +68,10 @@ def plan_pipeline(
         width=mode.width, height=mode.height, fps=mode.fps, pixfmt=mode.pixfmt, interlaced=interlaced
     )
     state["status"] = "starting"
+    if mode.pixfmt == "MJPG":
+        state["decoder"] = "hardware" if enc.kind == "vaapi" and enc.mjpeg_hw_decode else "processor"
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
-                               url=publish_url(cfg))
+                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms)
     return PipelinePlan(cmd, state)
 
 
@@ -169,6 +173,9 @@ def main() -> int:
         if plan.command is not None:
             if enc.driver:
                 os.environ["LIBVA_DRIVER_NAME"] = enc.driver
+            camera = plan.state["camera"]
+            if camera.get("kind") == "webcam" and hold_frame_rate(camera["dev"]):
+                event(f"{camera['name']} set to keep its frame rate in dim light")
             event(start_line(plan.state, enc))
             note_stream_start("-hwaccel" in plan.command)
             log.info("Starting stream: %s", " ".join(plan.command))
