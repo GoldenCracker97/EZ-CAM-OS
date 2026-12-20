@@ -14,12 +14,14 @@ only). The pick-lists keep the current choice. No polling beyond the existing st
 ## 2. Picture-in-picture: both cameras on Status and Box health
 
 Why: with a second camera only the main one was measured.
-How: the second camera's branch in the filter graph gets
+What the owner sees: on the Live tab, the Status and Box health cards list the second camera
+next to the main one, with its own frames per second ("Second camera: 29.9 of 30 fps"), the
+same way as the main camera. Nothing is drawn in the video itself.
+How (measuring only): the second camera's branch in the filter graph gets
 `metadata=mode=add:key=ezcam.pip:value=1,metadata=mode=print:key=ezcam.pip:file=udp\://127.0.0.1\:9994?pkt_size=64`
 (metadata only: works on graphics-chip frames). The watchdog counts those packets every 5 s
-as the second camera's frames per second, the way it counts mic levels. Status shows the
-second camera's name and mode; Box health shows "Second camera: 29.9 of 30 fps"; a shortfall
-is a stutter warning naming that camera.
+as the second camera's frames per second, the way it counts mic levels. A shortfall is a
+stutter warning naming that camera.
 
 ## 3. Frame rate per camera
 
