@@ -25,7 +25,7 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - [Quick start](#quick-start)
 - [Hardware](#hardware)
 - [Install](#install): [flash](#1-flash-the-installer) · [install](#2-install-one-time-with-a-screen) · [settings](#3-make-your-settings-stick) · [plug in](#4-plug-in-and-go) · [Streamlabs and OBS](#5-add-it-to-streamlabs-or-obs)
-- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [the status page](#the-status-page)
+- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [camera picture](#camera-picture-and-lighting-presets) · [recordings](#backup-recordings) · [picture extras](#picture-extras) · [straight to Twitch](#straight-to-twitch) · [the status page](#the-status-page)
 - [Built for stable streaming](#built-for-stable-streaming)
 - [Security](#security)
 - [If the box can't join your WiFi](#if-the-box-cant-join-your-wifi)
@@ -50,6 +50,14 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - **Optional passwords and encryption** for the stream and the page.
 - **Updates itself** from this project's releases, and falls back by itself if an update doesn't start.
 - **Logs that survive restarts**, with a plain-language timeline of what happened.
+- **Backup recording** of the last 8 hours on the box's drive, with a space meter and downloads.
+- **Microphone level, gain and mute** on the page, live, without restarting the stream.
+- **Camera picture controls** (brightness, gain, white balance, exposure, focus, zoom) and **lighting presets**.
+- **A lip-sync test** with your phone, which sets the sound delay for you.
+- **Picture extras:** a second camera in a corner, your logo, and a **Be right back** card at the press of a button.
+- **Straight to Twitch** from the box, by hand or as an automatic backup if your streaming PC drops out.
+
+Everything beyond streaming is optional and can be switched off under **Settings**.
 
 ## Quick start
 
@@ -201,15 +209,66 @@ If the chosen microphone is unplugged, the box switches back to the automatic ch
 
 ### Sound and picture in sync
 
-A webcam needs a moment to capture and compress each picture, while a USB mic delivers sound almost at once, so the sound can come slightly **before** the picture. The box times every picture from the moment the camera took it, which keeps the gap small. If you still see it, set **Sound delay** under **Settings → Video** (or `audio_delay_ms` in `ezcam.conf`): start around 100 ms and adjust until lips match.
+A webcam needs a moment to capture and compress each picture, while a USB mic delivers sound almost at once, so the sound can come slightly **before** the picture. The box times every picture from the moment the camera took it, and since v0.1.9 the stream server passes the box's own timing on to Streamlabs and OBS unchanged. Before, it stamped packets on arrival, which could shift the sound by about a fifth of a second.
+
+**Let the box measure it:** open **http://ezcam.local/sync** on your phone, turn its sound up, hold the screen toward the camera close to the mic, and press **Start**. The phone flashes and beeps for about 25 seconds. The box watches its own stream for the flashes, listens for the beeps, and offers the matching **Sound delay**. It's good to a few tens of milliseconds. You can also set it by hand under **Settings → Video** (`audio_delay_ms`).
+
+The **Microphone** card on the **Live** tab shows the level as you speak (the bar turns red when it's too loud), with **Mute** and a **Gain** slider. Both change the stream at once, without a restart. If an unmuted microphone stays silent for a minute while streaming, the Status card and the timeline say so.
+
+### Camera picture and lighting presets
+
+**Settings → Camera picture** lists the picture controls your camera offers: brightness, contrast, gain, white balance, exposure, focus, zoom and flicker. Changes show at once and are saved for that camera model, then put back every time it streams. **Reset** returns to the camera's own defaults. Settings the camera handles itself while an automatic mode is on are greyed out.
+
+**Presets** set gain and brightness for the light you have, worked out from each camera's own ranges:
+
+- **Bright room:** automatic exposure, normal gain.
+- **Dim room:** more gain and brightness, and 30 fps, which lets in twice the light of 60.
+- **Night:** full gain.
+
+A frame-rate change restarts the stream for a moment.
+
+### Backup recordings
+
+The box keeps the stream on its own drive, so nothing is lost if the network or the streaming PC fails. By default it records **while Streamlabs or OBS is connected**, sparing the drive, in 10-minute files, and keeps the **last 8 hours**. **Settings → Backup recording** changes:
+
+- when it records (or **always**),
+- how many hours it keeps,
+- how long each file is,
+- a space limit.
+
+A tenth of the drive is always left free, oldest files first.
+
+**System → Recordings** shows a meter of the drive's space (recordings, other, free) and lists the files with **Download** links; they play in VLC or any video player. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
+
+### Picture extras
+
+All off by default, under **Settings → Picture extras**:
+
+- **Second camera in a corner:** any other connected camera, in the corner and at the width you choose (720p at 30 fps at most, to save USB bandwidth and work). It needs its own USB port. This is the heaviest extra, so try it with your cameras and watch **Box health**.
+- **Logo:** upload a PNG (see-through parts stay see-through), pick a corner and a width.
+- **Be right back:** adds a button to the **Live** tab that switches the picture to a card and back at once, without restarting the stream. Upload your own card (PNG or JPEG) or use the plain one. The microphone stays on; mute it on the Live tab if you like.
+
+They're drawn on the graphics chip. If they keep stopping the stream, the box turns them off until it restarts and says so on the timeline. Clocks and alerts belong in Streamlabs or OBS, which do them well.
+
+### Straight to Twitch
+
+The box can stream to your Twitch channel itself, without Streamlabs or OBS (no overlays or scenes). Add your **stream key** under **Settings → Straight to Twitch** (Twitch: Creator Dashboard → Settings → Stream). It's never shown on the page and is hidden in the logs. Then choose a mode:
+
+- **Manual:** **Go live** and **Stop** buttons on the Live tab.
+- **Backup:** if Streamlabs or OBS drops out after streaming for at least 5 minutes, the box takes over until it comes back, for at most 10 minutes by default.
+  - Closing Streamlabs at the end of a stream looks the same as a crash, so the box may go live for that time; press **Stop** on the Live tab to end it.
+  - Don't use Backup if you sometimes close Streamlabs before ending the stream on Twitch.
+- **Always:** the box is your streamer.
+
+It sends 6 Mbps by default (Twitch's usual limit), re-encoded on the graphics chip.
 
 ### The status page
 
 The installed version is shown next to the name at the top of every tab.
 
-- **Live:** the preview, the stream address, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**: the frames the camera really delivers, CPU, temperature and memory, refreshed every few seconds.
-- **Settings:** security notes, the camera and microphone choosers, and every setting in `ezcam.conf` except remote login. Pick a **Page theme** here too.
-- **System:** **Update**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter (count, total time and share of streaming time), stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes. Leave the box running between releases and compare these numbers.
+- **Live:** the preview, the stream addresses, the Microphone card (level, mute, gain), the Be right back and Twitch buttons when turned on, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**: the frames the camera really delivers, CPU, temperature and memory, refreshed every few seconds.
+- **Settings:** the camera picture controls and lighting presets, security notes, the camera and microphone choosers, and every setting in `ezcam.conf` except remote login. Pick a **Page theme** here too.
+- **System:** **Update**, **Restart the box**, **Recordings** (with the drive space meter), **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter (count, total time and share of streaming time), stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes. Leave the box running between releases and compare these numbers.
 
 **Logs** are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the status, the connected devices and their drivers, the timeline and the logs. It contains no passwords.
 
@@ -361,6 +420,19 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `web_password` | (none) | Password for the status page. Any user name works. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`). 8+ letters, numbers or `. _ -`. |
 | `protocol` | `both` | What Streamlabs or OBS can use: `both`, `rtsp` or `srt`. The other one's port is then closed. If `srt` is chosen but SRT can't be encrypted (see `stream_password`), RTSP stays on. |
+| `mic_gain_db` / `mic_muted` | `0` / `false` | Microphone gain (-20 to 20 dB) and mute; both change live. |
+| `recording` | `true` | Keep the stream on the box's drive as a backup. |
+| `recording_mode` | `streaming` | `streaming`: only while Streamlabs or OBS is connected; `always`. |
+| `recording_keep_hours` | `8` | Hours of recordings kept (1–168). |
+| `recording_file_minutes` | `10` | Length of each recording file (1–60 minutes). |
+| `recording_max_gb` | `0` | Space limit for recordings in GB (0: none beyond keeping a tenth of the drive free). |
+| `pip_camera` / `pip_corner` / `pip_size_pct` | (none) / `bottom-right` / `25` | A second camera in a corner: its name, which corner, its width in percent (10–50). |
+| `logo_enabled` / `logo_corner` / `logo_size_pct` | `false` / `top-right` / `12` | Show the logo uploaded on the page, where, how wide (3–40 percent). |
+| `brb_enabled` | `false` | A Be right back button on the Live tab. |
+| `twitch_mode` | `off` | Straight to Twitch: `off`, `manual`, `backup` or `always`. |
+| `twitch_stream_key` | (none) | Your Twitch stream key; never shown on the page. |
+| `twitch_bitrate_mbps` / `twitch_backup_minutes` | `6` / `10` | Bitrate sent to Twitch (1–10); how long a backup lasts at most (1–120 minutes). |
+| `twitch_server` | `rtmps://live.twitch.tv/app` | Twitch's ingest address (leave as is unless Twitch tells you otherwise). |
 | `srt_latency_ms` | `300` | How long SRT may resend lost packets, 120–2000 ms. Raise it if the timeline says an SRT viewer lost packets; it adds that much delay. |
 | `stream_encryption` | `false` | `true` encrypts the stream; the address becomes `rtsps://…:8322/camera`. |
 | `theme` | `default` | Look of the status page: `default` (light or dark, like your device), `christmas`, `purple-green` or `orange-black`. Also under **Settings → Box → Page theme**, where picking one previews it before you save. |

@@ -357,3 +357,9 @@ def test_twitch_output_unit_is_started_only_by_the_watchdog():
     assert "ExecStart=/usr/bin/python3 -m ezcam.twitch" in t and "Restart=always" in t
     assert "StartLimitIntervalSec=0" in t and "[Install]" not in t        # never started at boot by itself
     assert "ezcam-twitch" not in (EXTRA / "usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
+
+
+def test_vm_test_checks_recording_and_the_live_card():
+    smoke = (ROOT / "tests/vm/smoke.sh").read_text()
+    assert "/api/recordings" in smoke and "/api/brb" in smoke
+    assert "brb_enabled = true" in (ROOT / "tests/vm/ezcam-test.conf").read_text()

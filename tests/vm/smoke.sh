@@ -140,6 +140,16 @@ srt_frames=${srt_frames:-0}
 srt_need=$(python3 -c "print(int(0.8 * $fps * $srt_s))")
 echo "    over SRT the viewer got $srt_frames frames (needs at least $srt_need)"
 (( srt_frames >= srt_need )) || { echo "FAIL: the stream could not be watched over SRT"; exit 1; }
+# A viewer was connected for 15 minutes, so the backup recording ran.
+recs=$(curl -s -m 10 http://127.0.0.1:18080/api/recordings | jq '[.files[] | select(.size > 0)] | length')
+echo "    backup recordings on the box: $recs"
+(( recs >= 1 )) || { echo "FAIL: nothing was recorded while a viewer watched"; curl -s -m 10 http://127.0.0.1:18080/api/recordings; exit 1; }
+# The Be Right Back card switches live through the stream's control socket, and the stream carries on.
+brb=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": true}' http://127.0.0.1:18080/api/brb)
+[[ "$(jq -r .live <<<"$brb")" == true ]] || { echo "FAIL: the Be Right Back card did not switch live ($brb)"; exit 1; }
+sleep 10
+[[ "$(curl -s -m 5 http://127.0.0.1:18080/api/status | jq -r .camera_status)" == streaming ]] || { echo "FAIL: the stream stopped after showing the card"; exit 1; }
+curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": false}' http://127.0.0.1:18080/api/brb >/dev/null
 
 echo "==> 4/6 Updating over the existing install, then booting without the stick"
 pkill -f "ezcam-smoke-$$" || true
