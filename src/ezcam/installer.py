@@ -7,15 +7,21 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .configsource import emmc_disks, sd_card_disks
+from .configsource import SystemMounter, emmc_disks, sd_card_disks
+from .update import ROOT_LABEL_PREFIX, valid_version
 
-MIN_DISK = 8 * 1024**3
+MIN_DISK = 12 * 1024**3
+KEPT_SETTINGS = ("ezcam.conf", "ssh", "tls")     # what survives a move to the two-slot layout
+BACKUP_DIR = Path("/run/ezcam-installer/settings")
+MOUNT_DIR = Path("/run/ezcam-installer/mnt")
+BACKUP_STEP, RESTORE_STEP = "<backup-settings>", "<restore-settings>"
 WIPE_COUNTDOWN_S = 15
 IMAGE_DIRS = [Path("/run/live/medium/ezcam"), Path("/usr/share/ezcam/system")]
 SFDISK_SENTINEL = "<sfdisk-script>"
@@ -33,6 +39,7 @@ class Disk:
     has_ezcam_data: bool
     model: str = ""
     partitions: int = 0
+    layout: str = "blank"      # blank, old (one system slot) or ab (two system slots)
 
 
 def _flag(value) -> bool:
@@ -52,8 +59,10 @@ def choose_target_disk(lsblk: dict, sd_disks: set[str] = frozenset(),
             continue
         children = d.get("children") or []
         has_data = any(c.get("partlabel") == "ezcam-data" for c in children)
+        roots = sum(1 for c in children if (c.get("partlabel") or "").startswith("ezcam-root"))
+        layout = "blank" if not has_data else ("ab" if roots == 2 else "old")
         (emmc if is_emmc else candidates).append(Disk(name, int(d.get("size") or 0), has_data,
-                                                      (d.get("model") or "").strip(), len(children)))
+                                                      (d.get("model") or "").strip(), len(children), layout))
     candidates = candidates or emmc  # built-in eMMC is used only when it is the only drive
     if not candidates:
         raise InstallError("No internal drive found. Check that a drive is installed in the Beelink.")
@@ -62,7 +71,7 @@ def choose_target_disk(lsblk: dict, sd_disks: set[str] = frozenset(),
         raise InstallError(f"More than one internal drive found ({names}). Remove the extra drive and try again.")
     disk = candidates[0]
     if disk.size < MIN_DISK:
-        raise InstallError(f"The internal drive {disk.path} is too small; it needs at least 8 GB.")
+        raise InstallError(f"The internal drive {disk.path} is too small; it needs at least 12 GB.")
     return disk
 
 
@@ -91,11 +100,14 @@ def boot_mode_notice(efi: bool) -> str | None:
             "in UEFI mode: after installing, enable UEFI boot in the BIOS settings (F2 or Del).")
 
 
-def sfdisk_script() -> str:
+def sfdisk_script(version: str) -> str:
+    """Two system slots: updates are written to the one that is not running."""
+    root = "type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"
     return (
         "label: gpt\n"
         'size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="ezcam-esp"\n'
-        'size=4GiB, type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="ezcam-root"\n'
+        f'size=4GiB, {root}, name="{ROOT_LABEL_PREFIX}{version}"\n'
+        f'size=4GiB, {root}, name="{ROOT_LABEL_PREFIX}empty"\n'
         'type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="ezcam-data"\n'
     )
 
@@ -104,7 +116,7 @@ def partition_path(disk: str, n: int) -> str:
     return f"{disk}p{n}" if disk[-1].isdigit() else f"{disk}{n}"
 
 
-def install_steps(disk: Disk, esp_img: str, root_img: str) -> list[list[str]]:
+def install_steps(disk: Disk, esp_img: str, root_img: str, version: str) -> list[list[str]]:
     p = lambda n: partition_path(disk.path, n)  # noqa: E731
 
     def dd(src: str, dst: str) -> list[str]:
@@ -112,29 +124,93 @@ def install_steps(disk: Disk, esp_img: str, root_img: str) -> list[list[str]]:
             return ["bash", "-c", f"set -o pipefail; zstd -dc '{src}' | dd of={dst} bs=4M conv=fsync status=progress"]
         return ["dd", f"if={src}", f"of={dst}", "bs=4M", "conv=fsync", "status=progress"]
 
+    write = [dd(esp_img, p(1)), dd(root_img, p(2))]
+    if disk.layout == "ab":
+        # Same layout: rewrite the boot partition and the first slot, keep the data partition.
+        return write + [["sfdisk", "--part-label", disk.path, "2", ROOT_LABEL_PREFIX + version],
+                        ["sfdisk", "--part-label", disk.path, "3", ROOT_LABEL_PREFIX + "empty"],
+                        ["sync"]]
     steps: list[list[str]] = []
-    if not disk.has_ezcam_data:
-        steps += [["wipefs", "-a", disk.path], ["sfdisk", disk.path, SFDISK_SENTINEL], ["udevadm", "settle"]]
-    steps += [dd(esp_img, p(1)), dd(root_img, p(2))]
-    if not disk.has_ezcam_data:
-        steps.append(["mkfs.ext4", "-F", "-L", "ezcam-data", p(3)])
+    if disk.layout == "old":
+        steps.append([BACKUP_STEP, p(3)])          # the old layout has data as the third partition
+    steps += [["wipefs", "-a", disk.path], ["sfdisk", disk.path, SFDISK_SENTINEL], ["udevadm", "settle"]]
+    steps += write
+    steps.append(["mkfs.ext4", "-F", "-L", "ezcam-data", p(4)])
+    if disk.layout == "old":
+        steps.append([RESTORE_STEP, p(4)])
     steps.append(["sync"])
     return steps
 
 
-def _find_images() -> tuple[str, str]:
+def backup_settings(device: str, backup_dir: Path, mounter, mount_dir: Path = MOUNT_DIR) -> list[str]:
+    """Copy the saved settings off the old data partition (into memory). Returns what was kept."""
+    kept = []
+    if not mounter.mount(device, mount_dir, True):
+        return kept
+    try:
+        Path(backup_dir).mkdir(parents=True, exist_ok=True)
+        for name in KEPT_SETTINGS:
+            src = Path(mount_dir) / name
+            try:
+                if src.is_dir():
+                    shutil.copytree(src, Path(backup_dir) / name, dirs_exist_ok=True)
+                elif src.is_file():
+                    shutil.copy2(src, Path(backup_dir) / name)
+                else:
+                    continue
+                kept.append(name)
+            except OSError:
+                continue
+    finally:
+        mounter.unmount(mount_dir)
+    return kept
+
+
+def restore_settings(device: str, backup_dir: Path, mounter, mount_dir: Path = MOUNT_DIR) -> None:
+    if not Path(backup_dir).is_dir():
+        return
+    if not mounter.mount(device, mount_dir, False):
+        raise InstallError("The saved settings could not be put back on the new data partition.")
+    try:
+        for src in Path(backup_dir).iterdir():
+            if src.is_dir():
+                shutil.copytree(src, Path(mount_dir) / src.name, dirs_exist_ok=True)
+            else:
+                shutil.copy2(src, Path(mount_dir) / src.name)
+    finally:
+        mounter.unmount(mount_dir)
+
+
+def read_version(image_dir: Path) -> str:
+    try:
+        version = (Path(image_dir) / "VERSION").read_text().strip()
+    except OSError:
+        raise InstallError("The installer files are incomplete. Re-flash the stick and try again.") from None
+    if not valid_version(version):
+        raise InstallError("The installer files have a version name this box can't use.")
+    return version
+
+
+def _find_images() -> tuple[str, str, Path]:
     for d in IMAGE_DIRS:
         for suffix in (".raw.zst", ".raw"):
             esp, root = d / f"esp{suffix}", d / f"root{suffix}"
             if esp.exists() and root.exists():
-                return str(esp), str(root)
+                return str(esp), str(root), d
     raise InstallError("The installer files are missing from this USB stick. Re-flash the stick and try again.")
 
 
-def _run_step(step: list[str]) -> None:
+def _run_step(step: list[str], version: str) -> None:
     print("  $ " + " ".join(step), flush=True)
-    if step[0] == "sfdisk":
-        result = subprocess.run(step[:2], input=sfdisk_script(), text=True)
+    if step[0] == BACKUP_STEP:
+        kept = backup_settings(step[1], BACKUP_DIR, SystemMounter())
+        print("    kept: " + (", ".join(kept) or "nothing found"), flush=True)
+        return
+    if step[0] == RESTORE_STEP:
+        restore_settings(step[1], BACKUP_DIR, SystemMounter())
+        return
+    if step[0] == "sfdisk" and step[-1] == SFDISK_SENTINEL:
+        result = subprocess.run(step[:2], input=sfdisk_script(version), text=True)
     else:
         result = subprocess.run(step)
     if result.returncode != 0:
@@ -151,12 +227,16 @@ def main() -> int:
                                 capture_output=True, text=True).stdout.strip()
         boot_disk = parent_disk(lsblk, medium) if medium else None
         disk = choose_target_disk(lsblk, sd_card_disks(), {boot_disk} if boot_disk else set(), emmc_disks())
-        esp, root = _find_images()
+        esp, root, image_dir = _find_images()
+        version = read_version(image_dir)
         notice = boot_mode_notice(Path("/sys/firmware/efi").exists())
         if notice:
             print(notice + "\n", flush=True)
-        if disk.has_ezcam_data:
-            print(f"Updating EZ-RTSP-OS on {describe_disk(disk)}. Saved settings are kept.\n", flush=True)
+        if disk.layout == "ab":
+            print(f"Updating EZ-RTSP-OS on {describe_disk(disk)} to {version}. Saved settings are kept.\n", flush=True)
+        elif disk.layout == "old":
+            print(f"Updating EZ-RTSP-OS on {describe_disk(disk)} to {version}.", flush=True)
+            print("The drive is rearranged so the box can update itself later. Saved settings are kept.\n", flush=True)
         else:
             print(f"Installing onto {describe_disk(disk)}.", flush=True)
             print("EVERYTHING ON THIS DRIVE WILL BE ERASED.", flush=True)
@@ -165,9 +245,9 @@ def main() -> int:
                 print(f"\r  Starting in {left:2d} s ", end="", flush=True)
                 time.sleep(1)
             print("\n", flush=True)
-        for step in install_steps(disk, esp, root):
-            _run_step(step)
-    except (InstallError, subprocess.CalledProcessError, ValueError) as e:
+        for step in install_steps(disk, esp, root, version):
+            _run_step(step, version)
+    except (InstallError, subprocess.CalledProcessError, ValueError, OSError) as e:
         print(f"\nInstall stopped: {e}", flush=True)
         print("Nothing more will happen; you can switch the box off.", flush=True)
         while True:
