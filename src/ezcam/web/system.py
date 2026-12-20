@@ -10,6 +10,7 @@ from ..hwreport import devices_report, format_timeline, journal_args
 from ..recordings import RECORDINGS_DIR, disk_usage, list_recordings
 from ..report import build_report
 from ..apply import run_actions
+from ..camctl import camera_key, list_controls, reset_controls, save_control, set_control
 from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
@@ -105,6 +106,28 @@ class System:
         health = _out(["journalctl", "--merge", "-u", "ezcam-watchdog", "--since", "-7d", *fields], timeout=60)
         self._report = (now, build_report(timeline, health, now))
         return self._report[1]
+
+    def _camera(self) -> dict | None:
+        cam = self.pipeline_state().get("camera")
+        return cam if cam and cam.get("dev") else None
+
+    def camera_controls(self):
+        cam = self._camera()
+        return (cam["name"], list_controls(cam["dev"])) if cam else (None, [])
+
+    def set_camera_control(self, name: str, value: int) -> bool:
+        cam = self._camera()
+        if not cam or not set_control(cam["dev"], name, value):
+            return False
+        save_control(camera_key(cam), name, value)
+        return True
+
+    def reset_camera_controls(self) -> bool:
+        cam = self._camera()
+        if not cam:
+            return False
+        reset_controls(cam["dev"], camera_key(cam))
+        return True
 
     def audio_state(self) -> dict:
         return read_json(AUDIO_STATE, {})

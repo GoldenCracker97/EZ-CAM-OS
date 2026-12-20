@@ -16,7 +16,7 @@ from typing import Callable
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
 from .audio import audio_filter
-from .camctl import hold_frame_rate
+from .camctl import apply_saved, camera_key, hold_frame_rate
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
 from .mediamtx import publish_url
@@ -208,6 +208,8 @@ def main() -> int:
             camera = plan.state["camera"]
             if camera.get("kind") == "webcam" and hold_frame_rate(camera["dev"]):
                 event(f"{camera['name']} set to keep its frame rate in dim light")
+            if apply_saved(camera["dev"], camera_key(camera)):
+                log.info("%s: saved picture settings applied", camera["name"])
             event(start_line(plan.state, enc))
             note_stream_start("-hwaccel" in plan.command)
             log.info("Starting stream: %s", " ".join(plan.command))

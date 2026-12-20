@@ -395,3 +395,62 @@ async function pollMic() {
   setTimeout(pollMic, 250);
 }
 pollMic();
+
+
+// ---------- Camera picture: controls and lighting presets ----------
+async function loadCameraControls() {
+  let r;
+  try { r = await (await fetch("/api/camera/controls")).json(); } catch (e) { return; }
+  const box = $("camera_controls");
+  if (!r.controls.length) {
+    box.replaceChildren(Object.assign(document.createElement("p"), {className: "hint",
+      textContent: r.camera ? "This camera has no picture settings the box can change." : "No camera connected."}));
+    return;
+  }
+  box.replaceChildren(...r.controls.map((c) => {
+    const label = Object.assign(document.createElement("label"), {textContent: c.label + " "});
+    let input;
+    if (c.type === "menu") {
+      input = document.createElement("select");
+      for (const [k, v] of Object.entries(c.menu)) input.add(new Option(v, k));
+      input.value = String(c.value);
+    } else if (c.type === "bool") {
+      input = Object.assign(document.createElement("input"), {type: "checkbox", checked: c.value === 1});
+      label.classList.add("check");
+    } else {
+      input = Object.assign(document.createElement("input"), {type: "range", min: c.min, max: c.max, step: c.step,
+                                                              value: c.value});
+      const shown = Object.assign(document.createElement("span"), {className: "hint", textContent: " " + c.value});
+      input.addEventListener("input", () => (shown.textContent = " " + input.value));
+      label.appendChild(shown);
+    }
+    input.disabled = c.inactive;
+    input.title = c.inactive ? "Set by the camera while its automatic mode is on" : "";
+    input.addEventListener("change", async () => {
+      const value = c.type === "bool" ? (input.checked ? 1 : 0) : Number(input.value);
+      const res = await fetch("/api/camera/controls", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                       body: JSON.stringify({name: c.name, value})});
+      $("camera_result").textContent = (await res.json()).ok ? "Saved for this camera." : "The camera did not take that.";
+      loadCameraControls();                // an automatic mode switch changes which others can be set
+    });
+    label.appendChild(input);
+    return label;
+  }));
+}
+for (const b of document.querySelectorAll("[data-preset]")) {
+  b.addEventListener("click", async () => {
+    const res = await fetch("/api/camera/preset", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                   body: JSON.stringify({preset: b.dataset.preset})});
+    $("camera_result").textContent = (await res.json()).ok ? b.textContent + " set." : "Not set.";
+    setTimeout(loadCameraControls, 500);
+  });
+}
+$("camera_reset").addEventListener("click", async () => {
+  if (!confirm("Put back the camera's own picture settings?")) return;
+  await fetch("/api/camera/controls/reset", {method: "POST", headers: {"Content-Type": "application/json"},
+                                             body: JSON.stringify({confirm: true})});
+  $("camera_result").textContent = "Back to the camera's defaults.";
+  loadCameraControls();
+});
+$("tab-settings").addEventListener("click", loadCameraControls);
+loadCameraControls();

@@ -76,6 +76,15 @@ class FakeSystem:
                          "viewer_frames_lost": 2442, "srt_packets_lost": 0, "unclean_shutdowns": 0,
                          "automatic_changes": 0}}
 
+    def camera_controls(self):
+        return None, []
+
+    def set_camera_control(self, name, value):
+        return False
+
+    def reset_camera_controls(self):
+        return False
+
     def audio_state(self):
         return getattr(self, "audio", {})
 
@@ -861,3 +870,74 @@ def test_mute_and_gain_from_the_live_tab(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"mic_muted": True}).json["ok"]
     assert load_saved(fake.saved).config.mic_muted is True and fake.actions[-1] == ["mic"]
+
+
+# ---------- camera controls and lighting presets (v0.1.9) ----------
+
+CTRLS = [{"name": "brightness", "label": "Brightness", "type": "int", "min": 0, "max": 255, "step": 1, "default": 128,
+          "value": 128, "inactive": False, "menu": {}},
+         {"name": "gain", "label": "Gain", "type": "int", "min": 0, "max": 255, "step": 1, "default": 0, "value": 0,
+          "inactive": False, "menu": {}},
+         {"name": "auto_exposure", "label": "Exposure mode", "type": "menu", "min": 0, "max": 3, "step": 1,
+          "default": 3, "value": 3, "inactive": False, "menu": {"1": "Manual Mode", "3": "Aperture Priority Mode"}}]
+
+
+@pytest.fixture
+def cam(fake):
+    fake.controls = {c["name"]: dict(c) for c in CTRLS}
+    fake.set_calls = []
+    fake.camera_name = "Logitech BRIO"
+
+    def camera_controls():
+        return fake.camera_name, [dict(c) for c in fake.controls.values()]
+
+    def set_camera_control(name, value):
+        fake.set_calls.append((name, value))
+        if name not in fake.controls:
+            return False
+        fake.controls[name]["value"] = int(value)
+        return True
+
+    def reset_camera_controls():
+        fake.set_calls.append(("reset", None))
+        return True
+
+    fake.camera_controls, fake.set_camera_control, fake.reset_camera_controls = (
+        camera_controls, set_camera_control, reset_camera_controls)
+    return fake
+
+
+def test_camera_controls_are_listed_and_set_live(client, cam):
+    r = client.get("/api/camera/controls").json
+    assert r["camera"] == "Logitech BRIO" and [c["name"] for c in r["controls"]] == ["brightness", "gain", "auto_exposure"]
+    r = client.post("/api/camera/controls", json={"name": "brightness", "value": 150})
+    assert r.status_code == 200 and r.json["ok"] and cam.set_calls == [("brightness", 150)]
+    assert client.post("/api/camera/controls", json={"name": "led1_mode", "value": 1}).status_code == 400
+    assert client.post("/api/camera/controls", json={"name": "brightness", "value": "x"}).status_code == 400
+
+
+def test_camera_controls_reset_needs_confirmation(client, cam):
+    assert client.post("/api/camera/controls/reset", json={}).status_code == 400
+    assert client.post("/api/camera/controls/reset", json={"confirm": True}).json["ok"]
+    assert cam.set_calls == [("reset", None)]
+
+
+def test_lighting_preset_sets_controls_and_frame_rate(client, cam, caplog):
+    import logging
+
+    save_atomic(cam.saved, to_text(Config(wifi_ssid="Home")))
+    with caplog.at_level(logging.INFO):
+        r = client.post("/api/camera/preset", json={"preset": "night"})
+    assert r.json["ok"]
+    assert ("gain", 255) in cam.set_calls and ("brightness", 179) in cam.set_calls
+    assert load_saved(cam.saved).config.framerate == 30          # longer exposure per frame in the dark
+    assert "Lighting preset: Night" in [rec.message for rec in caplog.records]
+    client.post("/api/camera/preset", json={"preset": "bright"})
+    assert load_saved(cam.saved).config.framerate is None
+    assert client.post("/api/camera/preset", json={"preset": "disco"}).status_code == 400
+
+
+def test_camera_card_on_the_settings_tab(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    settings = page[page.index('id="panel-settings"'):page.index('id="panel-system"')]
+    assert 'id="camera_controls"' in settings and 'data-preset="dim"' in settings and 'id="camera_reset"' in settings

@@ -16,6 +16,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from ..apply import actions_for
 from ..config import THEMES, Config, load_saved, parse, to_text
 from ..configsource import apply_text
+from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
 from ..report import ROWS as REPORT_ROWS, format_report
@@ -27,6 +28,7 @@ from ..update import BUSY_PHASES, NOT_READY
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
+PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
                  "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted",
@@ -252,6 +254,43 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": state["reason"] or "There is no update to install."}), 409
         event("Update requested on the status page")
         system.start_update_install()
+        return jsonify({"ok": True})
+
+    @app.get("/api/camera/controls")
+    def api_camera_controls():
+        name, controls = system.camera_controls()
+        return jsonify({"camera": name, "controls": controls})
+
+    @app.post("/api/camera/controls")
+    def api_camera_set():
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+        name, value = data.get("name"), data.get("value")
+        if name not in CAMERA_LABELS or isinstance(value, bool) or not re.fullmatch(r"-?\d+", str(value)):
+            return jsonify({"ok": False, "error": "Unknown control or value"}), 400
+        if not system.set_camera_control(name, int(value)):
+            return jsonify({"ok": False, "error": "The camera did not take that value"}), 409
+        return jsonify({"ok": True})
+
+    @app.post("/api/camera/controls/reset")
+    def api_camera_reset():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        return jsonify({"ok": bool(system.reset_camera_controls())})
+
+    @app.post("/api/camera/preset")
+    def api_camera_preset():
+        data = request.get_json(silent=True)
+        preset = data.get("preset") if isinstance(data, dict) else None
+        if preset not in PRESET_NAMES:
+            return jsonify({"ok": False, "error": "Unknown preset"}), 400
+        _name, controls = system.camera_controls()
+        for name, value in preset_values(preset, controls).items():
+            system.set_camera_control(name, value)
+        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60.
+        save({"framerate": "auto" if preset == "bright" else "30"})
+        event(f"Lighting preset: {PRESET_NAMES[preset]}")
         return jsonify({"ok": True})
 
     @app.get("/api/audio")

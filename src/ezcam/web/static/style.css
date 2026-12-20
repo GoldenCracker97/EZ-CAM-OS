@@ -113,3 +113,9 @@ table.report thead th { font-size: .75rem; color: var(--muted); font-weight: 600
 .mic-row .grow { flex: 1; min-width: 12rem; }
 button.on { background: var(--warn); color: #fff; border-color: var(--warn); }
 input[type=range] { accent-color: var(--accent); width: 100%; }
+
+/* Camera picture controls */
+.controls { display: grid; gap: .6rem 1.2rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); margin: .6rem 0; }
+.controls label { display: block; }
+.controls label.check { display: flex; }
+.presets { display: flex; gap: .5rem; flex-wrap: wrap; }

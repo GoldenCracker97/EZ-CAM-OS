@@ -108,6 +108,20 @@
 
    <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" class="panel" hidden>
     <section class="card">
+      <h2>Camera picture</h2>
+      <p class="presets">
+        <button type="button" class="quiet" data-preset="bright">Bright room</button>
+        <button type="button" class="quiet" data-preset="dim">Dim room</button>
+        <button type="button" class="quiet" data-preset="night">Night</button>
+      </p>
+      <p class="hint">Presets set the camera's gain and brightness for the light you have. Dim room and Night
+        also choose 30 fps, which lets in twice the light of 60 (the stream restarts for a moment).</p>
+      <div id="camera_controls" class="controls"><p class="hint">Loading…</p></div>
+      <p><button id="camera_reset" type="button" class="quiet">Reset to the camera's defaults</button>
+        <span id="camera_result" class="hint"></span></p>
+    </section>
+
+    <section class="card">
       <h2>Security</h2>
       <ul id="security" class="warnings"></ul>
       <p id="security_ok" class="hint" hidden>All protections are on.</p>
