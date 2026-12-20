@@ -52,3 +52,7 @@ def test_stream_action_restarts_mediamtx_only_if_running():
     calls = []
     run_actions(["stream"], Config(), run=recorder(calls))
     assert [c[0] for c in calls] == [["systemctl", "--no-block", "try-restart", "mediamtx.service"]]
+
+
+def test_theme_change_restarts_nothing():
+    assert actions_for({"theme"}) == []

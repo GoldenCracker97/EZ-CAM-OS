@@ -23,6 +23,7 @@ class FakeSystem:
         self.update = {}
         self.update_checks = 0
         self.update_installs = 0
+        self.health = {}
 
     def saved_config_path(self):
         return self.saved
@@ -41,6 +42,9 @@ class FakeSystem:
 
     def uptime_s(self):
         return 5.0
+
+    def health_state(self):
+        return self.health
 
     def cameras(self):
         return [WEBCAM]
@@ -208,7 +212,7 @@ def test_status_includes_saved_settings(client, fake):
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
                  "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
-                 "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
+                 "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
 def test_control_characters_rejected(client, fake):
@@ -553,3 +557,77 @@ def test_release_whose_files_are_not_ready_is_checked_again_soon(client, fake):
     fake.update["checked_at"] = time.time() - 60
     client.get("/api/update")
     assert fake.update_checks == 1
+
+
+# ---------- box health ----------
+
+def test_status_has_box_health_when_the_watchdog_reports(client, fake):
+    assert client.get("/api/status").get_json()["health"] is None
+    fake.health = {"at": time.time(), "cpu_percent": 55.2, "temp_c": 44.4, "mem_used_mb": 2000, "mem_total_mb": 8000,
+                   "wifi_dbm": -40, "stream": {"camera_fps": 24.0, "encode_fps": 30.0, "repeated": 30, "dropped": 0,
+                                               "seconds": 5, "stutter": True, "expected_fps": 30}}
+    s = client.get("/api/status").get_json()
+    assert s["health"]["cpu_percent"] == 55 and s["health"]["camera_fps"] == 24.0
+    assert any("stuttering" in w for w in s["warnings"])
+
+
+def test_page_has_a_box_health_card(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    for needle in ("Box health", 'id="health_frames"', 'id="health_cpu"', 'id="health_temp"', 'id="health_mem"'):
+        assert needle in page
+
+
+# ---------- tabs ----------
+
+def test_page_is_split_into_three_tabs(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert 'role="tablist"' in page
+    for name in ("live", "settings", "system"):
+        assert f'id="tab-{name}"' in page and f'aria-controls="panel-{name}"' in page
+        assert f'id="panel-{name}" role="tabpanel" aria-labelledby="tab-{name}"' in page
+    # what lives on which tab, in page order
+    order = [page.index(x) for x in (
+        'id="panel-live"', 'id="stream_url"', 'id="camera"', 'id="health_frames"',
+        'id="panel-settings"', 'id="security"', 'id="camera_select"', 'id="mic_select"', 'id="settings"',
+        'id="panel-system"', 'id="update_check"', 'id="reboot"', 'id="logs_box"')]
+    assert order == sorted(order)
+
+
+# ---------- themes ----------
+
+def test_page_uses_the_saved_theme_and_offers_all_of_them(client, fake):
+    from ezcam.config import THEMES
+
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert '<html lang="en" data-theme="default">' in page
+    for key, label in THEMES.items():
+        assert f'<option value="{key}"' in page and label in page
+    assert client.post("/api/settings", json={"theme": "christmas"}).status_code == 200
+    assert "theme = christmas" in fake.saved.read_text() and fake.actions == []
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert '<html lang="en" data-theme="christmas">' in page
+    assert client.get("/api/status").get_json()["settings"]["theme"] == "christmas"
+
+
+def test_unknown_theme_is_refused(client, fake):
+    r = client.post("/api/settings", json={"theme": "neon"})
+    assert r.status_code == 400 and r.get_json()["error"].startswith("Not saved.")
+    assert not fake.saved.exists() or "neon" not in fake.saved.read_text()
+
+
+def test_setup_page_uses_the_theme_too(client, fake):
+    client.post("/api/settings", json={"theme": "purple-green"})
+    fake.hotspot = True
+    assert b'data-theme="purple-green"' in client.get("/", headers={"Host": "example.com"}).data
+
+
+def test_stylesheet_has_every_theme():
+    from pathlib import Path
+
+    import ezcam
+    from ezcam.config import THEMES
+
+    css = (Path(ezcam.__file__).parent / "web/static/style.css").read_text()
+    for key in THEMES:
+        if key != "default":
+            assert f':root[data-theme="{key}"]' in css

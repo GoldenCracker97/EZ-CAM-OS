@@ -16,11 +16,14 @@ You never need a screen or keyboard on the box after the one-time install.
 - **Settings:** one file, `ezcam.conf`, on any USB stick or SD card, or the status page
 
 <p>
-  <img src="docs/images/status-page.png" alt="Top of the EZCam status page: live preview, stream address, status, security notes, camera and microphone choosers" width="380" align="top">
-  <img src="docs/images/status-page-settings.png" alt="Bottom of the EZCam status page: settings for WiFi, video, box name and protection, then update, restart and logs" width="380" align="top">
+  <img src="docs/images/status-page.png" alt="The Live tab of the EZCam status page: live preview and stream address on the left, status and box health on the right" width="760">
+</p>
+<p>
+  <img src="docs/images/status-page-settings.png" alt="The Settings tab: security notes, camera and microphone choosers, and settings for WiFi, video, box name and protection" width="376" align="top">
+  <img src="docs/images/status-page-system.png" alt="The System tab: update, restart and logs" width="376" align="top">
 </p>
 
-*The status page, top and bottom halves (shown with sample data).*
+*The status page's three tabs: Live, Settings and System (shown with sample data).*
 
 ---
 
@@ -103,11 +106,11 @@ OBS works the same way (Media Source, untick Local File).
 Either:
 
 - **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. A new file **replaces** all the old settings, and anything you leave out goes back to its default.
-- **Use the status page:** `http://ezcam.local` → Settings. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
+- **Use the status page:** `http://ezcam.local` → **Settings** tab. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
 
 ## Choosing the camera
 
-With both a Cam Link and a webcam plugged in, the box uses the **Cam Link**. To use the webcam instead, pick it from the **Camera** dropdown on the status page, or put its name in `ezcam.conf`:
+With both a Cam Link and a webcam plugged in, the box uses the **Cam Link**. To use the webcam instead, pick it from the camera dropdown on the status page's **Settings** tab, or put its name in `ezcam.conf`:
 
 ```
 camera = HD Pro Webcam C920
@@ -117,7 +120,7 @@ If the chosen camera is unplugged, the box switches back to the automatic choice
 
 ## Choosing the microphone
 
-By default the box picks the microphone itself: a dedicated **USB mic** if one is plugged in, otherwise the **webcam's built-in mic**, otherwise silent audio. To override that, use the **Microphone** dropdown on the status page, or set it in `ezcam.conf`:
+By default the box picks the microphone itself: a dedicated **USB mic** if one is plugged in, otherwise the **webcam's built-in mic**, otherwise silent audio. To override that, use the microphone dropdown on the status page's **Settings** tab, or set it in `ezcam.conf`:
 
 ```
 mic = HD Pro Webcam C920
@@ -160,7 +163,7 @@ Replace `PASSWORD` with your stream password. Keep `rtsp_transport=tcp` in the F
 
 With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. With encryption, the browser warns once about the box's own certificate; that is expected, because the box makes its certificate itself.
 
-The **Security** card on the status page lists which of these are still open.
+The **Security** card on the **Settings** tab lists which of these are still open, and a dot on the tab shows that something is.
 
 What this does not cover: the status page itself is not encrypted, and `ezcam.conf` (with your WiFi password) is stored as plain text on the stick and on the box.
 
@@ -177,7 +180,7 @@ You can also just fix `ezcam.conf` on the stick and plug it in. A network cable 
 
 ## Updating
 
-**From the status page.** The **Update** card shows the installed version and tells you when a newer release is available. Click **Install update** and confirm. The box downloads the new version (about 700 MB), checks it, installs it next to the running one, and restarts. The stream keeps running until the restart, which takes about a minute. Your settings are kept. The box never updates by itself.
+**From the status page.** On the **System** tab, the **Update** card shows the installed version and tells you when a newer release is available. Click **Install update** and confirm. The box downloads the new version (about 700 MB), checks it, installs it next to the running one, and restarts. The stream keeps running until the restart, which takes about a minute. Your settings are kept. The box never updates by itself.
 
 If the new version doesn't start properly, the box goes back to the previous version on its own after two attempts, and the Update card says so. If a new version ever hangs without restarting, switch the box off and on twice to trigger the same fallback.
 
@@ -208,7 +211,9 @@ Open **http://ezcam.local**:
 | Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |
 | Streamlabs: Not connected | Check the address in your Media Source (see step 5). |
 
-**Recent logs** at the bottom of the status page show what the box is doing. **Download logs** under it saves everything since the box started, plus its status, as one text file with no passwords in it: handy for attaching to a bug report. **Restart the box**, just above them, reboots it without pulling the power.
+**Recent logs** on the status page's **System** tab show what the box is doing. **Download logs** under it saves everything since the box started, plus its status, as one text file with no passwords in it: handy for attaching to a bug report. **Restart the box**, on the same tab, reboots it without pulling the power.
+
+**Box health** on the **Live** tab shows the frames the camera really delivers each second, CPU load, temperature and memory, refreshed every few seconds. When the camera falls short of its frame rate, that row turns red and the Status card says the picture is stuttering.
 
 **If the picture stutters**, the logs say when and what the box was doing. A line starting with `Stutter:` appears when frames had to be repeated or dropped, with the camera's real frame rate, CPU load, temperature and WiFi signal at that moment; `Stream is smooth again` marks the end. Every five minutes a `Stream health` line sums up the same numbers. Stutter on the viewer's side of the network shows up as the stream server's own `reader is too slow` lines.
 
@@ -228,6 +233,7 @@ Open **http://ezcam.local**:
 | `web_password` | (none) | Password for the status page. Any user name works. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`). 8+ letters, numbers or `. _ -`. |
 | `stream_encryption` | `false` | `true` encrypts the stream; the address becomes `rtsps://…:8322/camera`. |
+| `theme` | `default` | Look of the status page: `default` (light or dark, like your device), `christmas`, `purple-green` or `orange-black`. Also under **Settings → Box → Page theme**, where picking one previews it before you save. |
 | `ssh_enabled` / `ssh_password` | `false` | Remote login for troubleshooting (user `ezcam`). |
 
 The box also reads `ezcam.conf.txt`, uppercase `EZCAM.CONF`, Windows (CRLF) line endings and files saved by Notepad.

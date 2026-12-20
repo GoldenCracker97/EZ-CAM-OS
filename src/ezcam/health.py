@@ -86,6 +86,19 @@ def wifi_level_dbm(text: str) -> int | None:
     return None
 
 
+def mem_used_mb(text: str) -> tuple[int, int] | None:
+    """(used, total) in MB from /proc/meminfo; used is what programs could not get back."""
+    fields = {}
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        fields[name] = rest.split()[0] if rest.split() else ""
+    try:
+        total, available = int(fields["MemTotal"]), int(fields["MemAvailable"])
+    except (KeyError, ValueError):
+        return None
+    return (total - available) // 1024, total // 1024
+
+
 def max_temp_c(root: Path = Path("/sys/class/thermal")) -> float | None:
     temps = []
     for zone in Path(root).glob("thermal_zone*/temp"):
@@ -124,6 +137,7 @@ class HealthMonitor:
         self._clear_summary()
 
     def _rebaseline(self) -> None:
+        self.latest: dict | None = None       # the newest interval, for the status page
         self.prev: tuple[float, dict] | None = None
         self.started: float | None = None
         self._clear_episode()
@@ -167,6 +181,9 @@ class HealthMonitor:
         out = []
         if now - self.started >= self.warmup_s:
             out += self._judge(now, dt, frames, dup, drop, camera_frames, expected_fps, cpu, temp, wifi)
+        if dt >= 1:                                   # shorter than that is too little to measure a rate
+            self.latest = {"camera_fps": round(camera_frames / dt, 1), "encode_fps": round(frames / dt, 1),
+                           "repeated": dup, "dropped": drop, "seconds": round(dt), "stutter": self.in_stutter}
         if now - self.sum_start >= self.summary_s:
             avg_cpu = s["cpu"] / s["cpu_n"] if s["cpu_n"] else None
             out.append(f"Stream health, last {round(s['dt'] / 60)} min: camera {s['camera_frames'] / s['dt']:.1f} fps, "

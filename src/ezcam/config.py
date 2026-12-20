@@ -26,9 +26,19 @@ class Config:
     web_password: str = ""
     stream_password: str = ""
     stream_encryption: bool = False
+    theme: str = "default"  # the look of the status page, one of THEMES
     ssh_enabled: bool = False
     ssh_password: str = ""
     update_url: str = ""  # for testing: another server speaking the GitHub releases API
+
+
+# The looks the status page can have (style.css has the colours), with the name shown in its settings.
+THEMES = {
+    "default": "Default (light or dark, like your device)",
+    "christmas": "Christmas",
+    "purple-green": "Purple and green",
+    "orange-black": "Orange and black",
+}
 
 
 @dataclass
@@ -150,6 +160,13 @@ def parse(text: str) -> ParseResult:
         else:
             values["mic"] = v.lower() if v.lower() in ("auto", "none") else v
 
+    if "theme" in raw:
+        v = "-".join(raw["theme"].lower().replace("_", " ").replace("-", " ").split())
+        if v in THEMES:
+            values["theme"] = v
+        else:
+            bad("theme", "must be one of " + ", ".join(THEMES))
+
     if "framerate" in raw:
         v = raw["framerate"]
         if v.lower() == "auto":
@@ -269,6 +286,8 @@ def to_text(cfg: Config) -> str:
         f"{line('stream_password')}\n"
         "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
         f"{line('stream_encryption')}\n"
+        "# look of the status page: " + ", ".join(list(THEMES)[:-1]) + " or " + list(THEMES)[-1] + "\n"
+        f"{line('theme')}\n"
         f"{line('ssh_enabled')}\n"
         "# needed (8+ characters) when ssh_enabled = true; user name is ezcam\n"
         f"{line('ssh_password')}\n"

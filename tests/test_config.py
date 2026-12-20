@@ -226,3 +226,28 @@ def test_update_url_is_optional_and_hidden_unless_set():
 def test_bad_update_url_is_ignored():
     r = parse("wifi_ssid=x\nupdate_url = ftp://nope\n")
     assert r.config.update_url == "" and any("update_url" in w for w in r.warnings)
+
+
+# ---------- page theme ----------
+
+def test_theme_defaults_and_is_read_forgivingly():
+    from ezcam.config import THEMES
+
+    assert list(THEMES) == ["default", "christmas", "purple-green", "orange-black"]
+    assert parse("wifi_ssid=x\n").config.theme == "default"
+    assert parse("theme = Christmas\n").config.theme == "christmas"
+    assert parse("theme = Purple Green\n").config.theme == "purple-green"
+    assert parse("theme = orange_black\n").config.theme == "orange-black"
+
+
+def test_unknown_theme_falls_back_with_a_warning():
+    r = parse("theme = neon\n")
+    assert r.config.theme == "default"
+    assert any("theme" in w and "christmas" in w for w in r.warnings)
+
+
+def test_theme_is_written_with_its_choices():
+    text = to_text(Config(theme="orange-black"))
+    assert "theme = orange-black\n" in text
+    assert "# look of the status page: default, christmas, purple-green or orange-black\n" in text
+    assert parse(text).config.theme == "orange-black"

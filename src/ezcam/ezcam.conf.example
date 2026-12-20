@@ -25,6 +25,8 @@ web_password =
 stream_password =
 # true = encrypt the stream on your network (the address changes to rtsps://...:8322)
 stream_encryption = false
+# look of the status page: default, christmas, purple-green or orange-black
+theme = default
 ssh_enabled = false
 # needed (8+ characters) when ssh_enabled = true; user name is ezcam
 ssh_password =

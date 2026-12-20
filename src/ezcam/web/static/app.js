@@ -3,6 +3,31 @@ const $ = (id) => document.getElementById(id);
 let settingsLoaded = false;
 let loadedSettings = null;   // what the box had saved when the form was filled in
 
+// ---------- tabs ----------
+const TABS = ["live", "settings", "system"];
+
+function showTab(name, remember = true) {
+  if (!TABS.includes(name)) name = TABS[0];
+  for (const t of TABS) {
+    $("tab-" + t).setAttribute("aria-selected", String(t === name));
+    $("tab-" + t).tabIndex = t === name ? 0 : -1;
+    $("panel-" + t).hidden = t !== name;
+  }
+  // Keep the tab across the reloads that follow some saves; replaceState adds no history entry.
+  if (remember) history.replaceState(null, "", "#" + name);
+}
+
+for (const t of TABS) $("tab-" + t).addEventListener("click", () => showTab(t));
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  if (!step) return;
+  const now = TABS.findIndex((t) => $("tab-" + t).getAttribute("aria-selected") === "true");
+  const next = TABS[(now + step + TABS.length) % TABS.length];
+  showTab(next);
+  $("tab-" + next).focus();
+});
+showTab(location.hash.slice(1), false);
+
 function fmtUptime(s) {
   s = Math.floor(s);
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
@@ -29,9 +54,19 @@ async function refresh() {
     $("uptime").textContent = fmtUptime(s.uptime_s);
     const w = $("warnings");
     w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+    const h = s.health || {};
+    const frames = $("health_frames");
+    frames.textContent = h.camera_fps == null ? "–"
+      : `${h.camera_fps}${h.expected_fps ? " of " + h.expected_fps : ""} per second` + (h.stutter ? " (stuttering)" : "");
+    frames.className = h.stutter ? "bad" : "";
+    $("health_cpu").textContent = h.cpu_percent == null ? "–" : `${h.cpu_percent}%`;
+    $("health_temp").textContent = h.temp_c == null ? "–" : `${h.temp_c} °C`;
+    $("health_mem").textContent = h.mem_used_mb == null ? "–"
+      : `${(h.mem_used_mb / 1024).toFixed(1)} of ${(h.mem_total_mb / 1024).toFixed(1)} GB`;
     const notes = s.security_notes || [];
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
+    $("tab-settings").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       const form = $("settings"), sel = $("camera_select");
@@ -122,7 +157,7 @@ $("settings").addEventListener("submit", (e) => {
     return;
   }
   // Only what was changed on this page is sent, so nothing else is touched.
-  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "framerate"]) {
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "framerate", "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }
   if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;
@@ -147,6 +182,9 @@ $("settings").addEventListener("submit", (e) => {
     else { settingsLoaded = false; refresh(); }
   }).catch(() => { $("save_result").textContent = "Could not reach the box."; });
 });
+
+// Try a theme straight away; it is only kept once Save is pressed.
+$("settings").theme.addEventListener("change", (e) => { document.documentElement.dataset.theme = e.target.value; });
 
 $("reboot").addEventListener("click", async () => {
   if (!confirm("Restart the box now? The stream stops for about a minute.")) return;
@@ -176,6 +214,7 @@ async function refreshUpdate() {
   if (u.failed) latest += ` The update to ${u.failed} did not start properly, so the box went back to this version.`;
   $("update_latest").textContent = latest;
   $("update_install").hidden = !(u.available && u.can_install) || busy;
+  $("tab-system").classList.toggle("attn", Boolean(u.available || busy || u.failed));
   $("update_check").hidden = busy;
   let progress = "";
   if (busy) progress = (u.message || "Working") + (u.percent != null ? ` (${u.percent}%)` : "") +

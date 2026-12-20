@@ -5,6 +5,7 @@ from ezcam.health import (
     ProgressListener,
     cpu_percent,
     max_temp_c,
+    mem_used_mb,
     parse_progress,
     read_cpu_times,
     wifi_level_dbm,
@@ -201,3 +202,40 @@ def test_listener_returns_the_newest_report_with_its_arrival_time():
         assert listener.wait(0.05) is None                 # nothing new since
     finally:
         listener.close()
+
+
+# ---------- numbers for the status page ----------
+
+MEMINFO = "MemTotal:        7985432 kB\nMemFree:          512000 kB\nMemAvailable:    6961432 kB\nBuffers: 1 kB\n"
+
+
+def test_mem_used_mb_counts_what_is_not_available():
+    assert mem_used_mb(MEMINFO) == (1000, 7798)
+    assert mem_used_mb("") is None
+    assert mem_used_mb("MemTotal: x kB\nMemAvailable: 5 kB\n") is None
+
+
+def test_monitor_keeps_the_latest_interval_for_the_status_page():
+    m = HealthMonitor()
+    assert m.latest is None
+    m.feed(0.0, {"frame": 0, "dup": 0, "drop": 0}, 30)
+    assert m.latest is None                               # one report is not an interval yet
+    m.feed(5.0, {"frame": 150, "dup": 0, "drop": 0}, 30)
+    assert m.latest == {"camera_fps": 30.0, "encode_fps": 30.0, "repeated": 0, "dropped": 0,
+                        "seconds": 5, "stutter": False}
+    for t in (10.0, 15.0):
+        m.feed(t, {"frame": int(t * 30), "dup": int((t - 5) * 6), "drop": 0}, 30)
+    assert m.latest == {"camera_fps": 24.0, "encode_fps": 30.0, "repeated": 30, "dropped": 0,
+                        "seconds": 5, "stutter": True}
+    m.reset()
+    assert m.latest is None
+
+
+def test_latest_ignores_a_report_that_follows_too_closely():
+    # FFmpeg sends one last report right after the previous one when it stops: too short to measure a rate.
+    m = HealthMonitor()
+    m.feed(0.0, {"frame": 0, "dup": 0, "drop": 0}, 30)
+    m.feed(5.0, {"frame": 150, "dup": 0, "drop": 0}, 30)
+    before = dict(m.latest)
+    m.feed(5.3, {"frame": 163, "dup": 2, "drop": 0}, 30)
+    assert m.latest == before
