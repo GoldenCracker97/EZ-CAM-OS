@@ -156,3 +156,10 @@ def test_lighting_presets_scale_to_each_cameras_range():
     night = preset_values("night", c)
     assert night["gain"] == 255 and night["brightness"] == 179
     assert preset_values("nonsense", c) == {}
+
+
+def test_a_damaged_saved_entry_never_stops_the_stream(tmp_path):
+    from ezcam.camctl import apply_saved
+    store = tmp_path / "controls.json"
+    store.write_text('{"cam": ["not", "a", "dict"], "other": {"brightness": "x"}}')
+    assert apply_saved("/dev/video0", "cam", run=lambda *a, **k: None, path=store) == 0

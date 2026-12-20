@@ -119,7 +119,10 @@ def _ordered(values: dict) -> list[tuple[str, int]]:
 
 def apply_saved(dev: str, camera_key: str, run=subprocess.run, path: Path = STORE) -> int:
     """Put back this camera's saved settings (at each stream start). Returns how many were set."""
-    return sum(set_control(dev, n, v, run=run) for n, v in _ordered(_load(path).get(camera_key, {})))
+    saved = _load(path).get(camera_key)
+    if not isinstance(saved, dict):              # nothing saved, or a damaged file: never stop the stream
+        return 0
+    return sum(set_control(dev, n, v, run=run) for n, v in _ordered(saved))
 
 
 def reset_controls(dev: str, camera_key: str, run=subprocess.run, path: Path = STORE) -> None:

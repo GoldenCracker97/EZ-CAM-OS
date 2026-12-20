@@ -109,13 +109,18 @@ def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, st
                     run=subprocess.run) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     write_state({"state": "measuring"}, state)
+    for name in ("video.txt", "audio.txt"):          # never measure the last run's files
+        (folder / name).unlink(missing_ok=True)
     try:
         run(measure_command(cfg, enc, folder), capture_output=True, timeout=CAPTURE_S + 30)
         video = parse_metadata((folder / "video.txt").read_text())
         audio = parse_metadata((folder / "audio.txt").read_text())
         result = analyse(video, audio, settle_s=SETTLE_S)
-    except (OSError, subprocess.SubprocessError) as e:
-        result = {"offset_ms": None, "pairs": 0, "error": f"The stream could not be read ({e})."}
+    except subprocess.TimeoutExpired:                # its text holds the command, password included
+        result = {"offset_ms": None, "pairs": 0, "error": "The stream could not be read (it took too long)."}
+    except (OSError, subprocess.SubprocessError):
+        result = {"offset_ms": None, "pairs": 0,
+                  "error": "The stream could not be read. Check the camera and mic are streaming, then try again."}
     if result["offset_ms"] is None:
         out = {"state": "failed", **result}
     else:
