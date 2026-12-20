@@ -240,3 +240,24 @@ def test_save_mic_setting(client, fake):
 
 def test_status_page_has_mic_dropdown(client):
     assert b'id="mic_select"' in client.get("/", headers={"Host": "192.168.1.50"}).data
+
+
+def test_reboot_needs_confirmation(client, fake):
+    assert client.post("/api/reboot", json={}).status_code == 400
+    assert client.post("/api/reboot", data="confirm=true").status_code == 400   # plain form posts are refused
+    assert not fake.rebooted
+
+
+def test_reboot_restarts_the_box(client, fake):
+    r = client.post("/api/reboot", json={"confirm": True})
+    assert r.json == {"ok": True} and fake.rebooted
+
+
+def test_reboot_respects_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.post("/api/reboot", json={"confirm": True}).status_code == 401
+    assert not fake.rebooted
+
+
+def test_status_page_has_restart_button(client):
+    assert b'id="reboot"' in client.get("/", headers={"Host": "192.168.1.50"}).data

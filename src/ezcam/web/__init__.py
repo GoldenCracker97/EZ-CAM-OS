@@ -127,6 +127,16 @@ def create_app(system) -> Flask:
         system.reboot_soon()
         return jsonify(out)
 
+    @app.post("/api/reboot")
+    def api_reboot():
+        # Only a JSON request with an explicit confirmation: a link or a plain form on
+        # some other web page must not be able to restart the box.
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        system.reboot_soon()
+        return jsonify({"ok": True})
+
     @app.get("/api/logs")
     def api_logs():
         return Response(system.logs(200), mimetype="text/plain")

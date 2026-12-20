@@ -108,6 +108,20 @@ $("settings").addEventListener("submit", (e) => {
   f.wifi_password.value = "";
 });
 
+$("reboot").addEventListener("click", async () => {
+  if (!confirm("Restart the box now? The stream stops for about a minute.")) return;
+  const out = $("reboot_result");
+  try {
+    const r = await fetch("/api/reboot", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({confirm: true})});
+    const data = await r.json();
+    out.textContent = data.ok ? "Restarting… this page reconnects by itself in about a minute."
+      : (data.error || "Could not restart.");
+  } catch (e) {
+    out.textContent = "Could not reach the box.";
+  }
+});
+
 $("logs_box").addEventListener("toggle", async (e) => {
   if (e.target.open) $("logs").textContent = await (await fetch("/api/logs")).text();
 });
