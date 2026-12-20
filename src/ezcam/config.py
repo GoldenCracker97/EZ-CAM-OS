@@ -28,6 +28,7 @@ class Config:
     stream_encryption: bool = False
     ssh_enabled: bool = False
     ssh_password: str = ""
+    update_url: str = ""  # for testing: another server speaking the GitHub releases API
 
 
 @dataclass
@@ -197,6 +198,13 @@ def parse(text: str) -> ParseResult:
         else:
             bad("ssh_enabled", "must be true or false")
 
+    if raw.get("update_url"):
+        v = raw["update_url"]
+        if re.match(r"^https?://[^\s]+$", v):
+            values["update_url"] = v
+        else:
+            bad("update_url", "must start with http:// or https://")
+
     if values.get("ssh_enabled") and len(str(values.get("ssh_password", ""))) < 8:
         warnings.append("ssh_password must be at least 8 characters to enable SSH; SSH stays off")
         values["ssh_enabled"] = False
@@ -264,7 +272,7 @@ def to_text(cfg: Config) -> str:
         f"{line('ssh_enabled')}\n"
         "# needed (8+ characters) when ssh_enabled = true; user name is ezcam\n"
         f"{line('ssh_password')}\n"
-    )
+    ) + (f"# for testing: another server to get updates from\n{line('update_url')}\n" if cfg.update_url else "")
 
 
 def changed_keys(old: Config, new: Config) -> set[str]:

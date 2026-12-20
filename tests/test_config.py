@@ -213,3 +213,16 @@ def test_invalid_stream_password_is_ignored_with_clear_warning():
 def test_bad_stream_encryption_value_falls_back():
     r = parse("wifi_ssid=x\nstream_encryption = maybe\n")
     assert r.config.stream_encryption is False and any("stream_encryption" in w for w in r.warnings)
+
+
+def test_update_url_is_optional_and_hidden_unless_set():
+    assert parse("wifi_ssid=x\n").config.update_url == ""
+    assert "update_url" not in to_text(Config())
+    c = Config(wifi_ssid="x", update_url="http://10.0.2.2:18999/current")
+    assert "update_url = http://10.0.2.2:18999/current" in to_text(c)
+    assert parse(to_text(c)).config == c
+
+
+def test_bad_update_url_is_ignored():
+    r = parse("wifi_ssid=x\nupdate_url = ftp://nope\n")
+    assert r.config.update_url == "" and any("update_url" in w for w in r.warnings)
