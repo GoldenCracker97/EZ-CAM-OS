@@ -70,9 +70,10 @@ class FakeSystem:
 
     def report(self):
         return {"day": {"streamed_min": 120, "stutters": 1, "stutter_s": 20, "restarts": 0, "network_drops": 0,
-                        "viewer_frames_lost": 0, "unclean_shutdowns": 0, "automatic_changes": 0},
+                        "viewer_frames_lost": 0, "srt_packets_lost": 0, "unclean_shutdowns": 0, "automatic_changes": 0},
                 "week": {"streamed_min": 600, "stutters": 3, "stutter_s": 45, "restarts": 1, "network_drops": 1,
-                         "viewer_frames_lost": 2442, "unclean_shutdowns": 0, "automatic_changes": 0}}
+                         "viewer_frames_lost": 2442, "srt_packets_lost": 0, "unclean_shutdowns": 0,
+                         "automatic_changes": 0}}
 
     def devices_report(self):
         return "USB devices:\n  1-2  0909:001c  AT2020USB+  (12 Mbit/s)\n"
@@ -227,7 +228,7 @@ def test_status_includes_saved_settings(client, fake):
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "audio_delay_ms": 0, "video_codec": "h264", "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                  "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
@@ -762,3 +763,11 @@ def test_log_download_has_the_stability_report(client):
 def test_page_shows_the_srt_address_and_offers_hevc(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert 'id="srt_url"' in page and '<select name="video_codec">' in page
+
+
+def test_srt_delay_and_hevc_preview_note_on_the_page(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'name="srt_latency_ms"' in page and "preview on this page may not show HEVC" in page
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/settings", json={"srt_latency_ms": "800"}).json["ok"]
+    assert client.get("/api/status").json["settings"]["srt_latency_ms"] == 800

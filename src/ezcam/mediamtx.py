@@ -21,7 +21,6 @@ log = logging.getLogger("ezcam.mediamtx")
 
 STREAM_USER = "ezcam"
 PLAIN_PORT, TLS_PORT, SRT_PORT = 8554, 8322, 8890
-SRT_LATENCY_MS = 300      # time SRT has to resend lost packets: rides out WiFi dips
 
 
 def srt_off_reason(cfg: Config) -> str | None:
@@ -100,7 +99,7 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
         "\n"
         f"srt: {'false' if srt_off_reason(cfg) else 'true'}\n"
         f"srtAddress: :{SRT_PORT}\n"
-        f"srtMinLatency: {SRT_LATENCY_MS}ms\n"
+        f"srtMinLatency: {cfg.srt_latency_ms}ms\n"
         "\n"
         "moq: false\n"
         "\n"

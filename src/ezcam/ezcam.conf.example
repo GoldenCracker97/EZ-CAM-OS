@@ -28,6 +28,8 @@ web_password =
 # 8+ letters, numbers or . _ -  (the viewer user name is ezcam)
 stream_password =
 # true = encrypt the stream on your network (the address changes to rtsps://...:8322)
+# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets
+srt_latency_ms = 300
 stream_encryption = false
 # look of the status page: default, christmas, purple-green or orange-black
 theme = default

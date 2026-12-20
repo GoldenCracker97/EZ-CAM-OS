@@ -397,3 +397,13 @@ def test_hevc_is_used_only_when_the_graphics_chip_can():
     assert p.state["codec"] == "h264" and p.state["codec_fallback"] is True
     p = plan_pipeline(Config(video_codec="hevc"), [CAMLINK], [], qm_camlink, SW)          # emergency mode
     assert p.state["codec"] == "h264"
+
+
+def test_encoder_line_says_whether_hevc_is_available(monkeypatch, tmp_path, caplog):
+    import logging
+
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "encoder.json")
+    monkeypatch.setattr(runner, "probe", lambda: EncoderChoice("vaapi", "iHD", True, True))
+    with caplog.at_level(logging.INFO):
+        runner._encoder(exists=lambda p: True)
+    assert "Encoder: vaapi (driver iHD), JPEG decoding: yes, HEVC: yes" in [r.message for r in caplog.records]

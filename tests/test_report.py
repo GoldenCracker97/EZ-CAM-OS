@@ -31,9 +31,9 @@ HEALTH = "\n".join([entry(m * 60, "Health: camera 30 of 30 fps, 0 repeated and 0
 def test_report_counts_each_window():
     r = build_report(TIMELINE, HEALTH, NOW)
     assert r["day"] == {"streamed_min": 120, "stutters": 1, "stutter_s": 20, "restarts": 1, "network_drops": 0,
-                        "viewer_frames_lost": 2442, "unclean_shutdowns": 0, "automatic_changes": 1}
+                        "viewer_frames_lost": 2442, "srt_packets_lost": 0, "unclean_shutdowns": 0, "automatic_changes": 1}
     assert r["week"] == {"streamed_min": 180, "stutters": 1, "stutter_s": 20, "restarts": 2, "network_drops": 1,
-                         "viewer_frames_lost": 2442, "unclean_shutdowns": 1, "automatic_changes": 1}
+                         "viewer_frames_lost": 2442, "srt_packets_lost": 0, "unclean_shutdowns": 1, "automatic_changes": 1}
 
 
 def test_empty_report():
@@ -49,3 +49,9 @@ def test_report_as_text_for_the_log_download():
     assert re.search(r"^Streaming time\s+2 h 0 min\s+3 h 0 min$", text, re.M)
     assert re.search(r"^Stutter\s+1 \(20 s, 0\.3%\)\s+1 \(20 s, 0\.2%\)$", text, re.M)
     assert re.search(r"^Frames lost by viewers\s+2442\s+2442$", text, re.M)
+
+
+def test_srt_late_packets_are_counted():
+    tl = "\n".join([entry(100, "An SRT viewer lost 7 packets that could not be resent in time (300 ms allowed, 120 ms round trip). Raise ..."),
+                    entry(200, "An SRT viewer lost 3 packets that could not be resent in time (300 ms allowed, 90 ms round trip). Raise ...")])
+    assert build_report(tl, "", NOW)["day"]["srt_packets_lost"] == 10

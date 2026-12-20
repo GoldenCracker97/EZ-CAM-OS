@@ -11,6 +11,7 @@ import re
 WINDOWS = {"day": 86400, "week": 7 * 86400}
 _LASTED = re.compile(r"the stutter lasted about (\d+)s")
 _VIEWER = re.compile(r"fell behind: (\d+) frames")
+_SRT_LATE = re.compile(r"An SRT viewer lost (\d+) packets")
 
 
 def _entries(journal_json: str):
@@ -24,7 +25,7 @@ def _entries(journal_json: str):
 
 def _empty() -> dict:
     return {"streamed_min": 0, "stutters": 0, "stutter_s": 0, "restarts": 0, "network_drops": 0,
-            "viewer_frames_lost": 0, "unclean_shutdowns": 0, "automatic_changes": 0}
+            "viewer_frames_lost": 0, "srt_packets_lost": 0, "unclean_shutdowns": 0, "automatic_changes": 0}
 
 
 def build_report(timeline_json: str, health_json: str, now: float) -> dict:
@@ -48,6 +49,8 @@ def build_report(timeline_json: str, health_json: str, now: float) -> dict:
                 r["network_drops"] += 1
             elif m := _VIEWER.search(msg):
                 r["viewer_frames_lost"] += int(m.group(1))
+            elif m := _SRT_LATE.search(msg):
+                r["srt_packets_lost"] += int(m.group(1))
             elif "last shutdown was not clean" in msg:
                 r["unclean_shutdowns"] += 1
             elif "lowering the frame rate" in msg or "Hardware JPEG decoding kept failing" in msg:
@@ -72,6 +75,7 @@ ROWS = [
     ("Stream restarts", lambda r: str(r["restarts"])),
     ("Network drops", lambda r: str(r["network_drops"])),
     ("Frames lost by viewers", lambda r: str(r["viewer_frames_lost"])),
+    ("SRT packets lost", lambda r: str(r["srt_packets_lost"])),
     ("Unclean shutdowns", lambda r: str(r["unclean_shutdowns"])),
     ("Automatic changes", lambda r: str(r["automatic_changes"])),
 ]

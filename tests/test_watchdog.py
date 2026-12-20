@@ -309,3 +309,36 @@ def test_regular_summaries_stay_in_the_details():
     assert timeline_level("Stutter continues: 537 frames repeated, 9 dropped in the last 60s") is None
     # Every 5 minutes: it filled the timeline (12 lines an hour) and the Health line already has the numbers.
     assert timeline_level("Stream health, last 5 min: camera 47.8 fps, 3657 frames repeated, 0 dropped") is None
+
+
+# ---------- SRT link quality (v0.1.8) ----------
+
+from ezcam.watchdog import SrtWatch, srt_drop_line  # noqa: E402
+
+
+def conn(i, retrans, loss, drop, rtt=4.0):
+    return {"id": i, "state": "read", "packetsRetrans": retrans, "packetsSendLoss": loss, "packetsSendDrop": drop,
+            "msRTT": rtt}
+
+
+def test_srt_watch_reports_what_happened_since_last_time():
+    w = SrtWatch()
+    assert w.update([conn("a", 100, 100, 0)]) == {"viewers": 1, "resent": 0, "lost": 0, "dropped": 0, "rtt_ms": 4}
+    assert w.update([conn("a", 130, 131, 2, rtt=9.6)]) == {"viewers": 1, "resent": 30, "lost": 31, "dropped": 2,
+                                                          "rtt_ms": 10}
+    # A new viewer counts from zero; a viewer that left is forgotten.
+    assert w.update([conn("b", 5, 5, 0)]) == {"viewers": 1, "resent": 5, "lost": 5, "dropped": 0, "rtt_ms": 4}
+    assert w.update([]) is None
+
+
+def test_srt_drop_line_only_when_packets_arrived_too_late():
+    assert srt_drop_line({"viewers": 1, "resent": 30, "lost": 31, "dropped": 0, "rtt_ms": 10}, 300) is None
+    assert srt_drop_line({"viewers": 1, "resent": 30, "lost": 40, "dropped": 7, "rtt_ms": 120}, 300) == (
+        "An SRT viewer lost 7 packets that could not be resent in time (300 ms allowed, 120 ms round trip). "
+        "Raise the SRT delay under Settings, Video, or improve the WiFi")
+
+
+def test_health_line_includes_the_srt_link():
+    snap = {"cpu_percent": 40, "temp_c": 53, "mem_used_mb": 800, "mem_total_mb": 7091, "wifi_dbm": -50,
+            "stream": None, "srt": {"viewers": 1, "resent": 12, "lost": 12, "dropped": 0, "rtt_ms": 4}}
+    assert health_line(snap).endswith("; SRT: 1 viewer, 12 packets resent, 0 too late, 4 ms round trip")

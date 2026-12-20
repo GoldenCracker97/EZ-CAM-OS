@@ -82,6 +82,7 @@ async function refresh() {
       form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
       form.audio_delay_ms.value = s.settings.audio_delay_ms;
       form.video_codec.value = s.settings.video_codec;
+      form.srt_latency_ms.value = s.settings.srt_latency_ms;
       form.wifi_country.value = s.settings.wifi_country;
       if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
@@ -186,7 +187,7 @@ $("settings").addEventListener("submit", (e) => {
   }
   // Only what was changed on this page is sent, so nothing else is touched.
   for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
-                      "framerate",
+                      "srt_latency_ms", "framerate",
                       "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }

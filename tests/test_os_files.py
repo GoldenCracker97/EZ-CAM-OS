@@ -334,3 +334,19 @@ def test_unused_tpm_policy_service_is_masked():
 def test_update_service_restarting_the_box_is_not_a_failure():
     t = (UNITS / "ezcam-update.service").read_text()
     assert re.search(r"^SuccessExitStatus=.*\bSIGTERM\b", t, re.M)
+
+
+def test_monthly_refresh_can_be_tried_safely_and_skips_when_a_release_is_recent():
+    t = (ROOT / ".github/workflows/refresh.yml").read_text()
+    assert "dry_run:" in t and "type: boolean" in t                  # build and test only, publish nothing
+    assert "RECENT_DAYS: 14" in t                                    # a release this fresh already has the fixes
+    assert "scripts/release_notes.py" in t                           # the notes list what was merged
+
+
+def test_release_notes_list_pull_request_titles():
+    import subprocess
+    log = ("Merge pull request #9 from GoldenCracker97/claude/x\x1fv0.1.8: SRT, stability report\n\x1e\n"
+           "Fix a typo in the README\x1f\x1e\n")
+    out = subprocess.run(["python3", str(ROOT / "scripts/release_notes.py")], input=log, capture_output=True,
+                         text=True).stdout
+    assert out == "- v0.1.8: SRT, stability report\n- Fix a typo in the README\n"

@@ -7,6 +7,15 @@ on:
   schedule:
     - cron: "17 7 3 * *"     # the 3rd of each month, 07:17 UTC
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only build and test; publish nothing"
+        type: boolean
+        default: false
+      force:
+        description: "Publish even if the latest release is less than 14 days old"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,31 +25,50 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.next.outputs.tag }}
+      skip: ${{ steps.next.outputs.skip }}
     steps:
       - name: Create the release
         id: next
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+          # A release this fresh was built with this month's packages already.
+          RECENT_DAYS: 14
         run: |
           set -euo pipefail
           latest=$(gh release view --json tagName --jq .tagName)
+          published=$(gh release view --json publishedAt --jq .publishedAt)
+          age_days=$(( ( $(date +%s) - $(date -d "$published" +%s) ) / 86400 ))
+          if [ "$FORCE" != true ] && [ "$age_days" -lt "$RECENT_DAYS" ]; then
+            echo "$latest is $age_days days old: no refresh needed this month."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" src
           tag=$(python3 src/scripts/next_version.py "$latest")
-          changes=$(git -C src log --oneline "$latest..origin/main" 2>/dev/null | wc -l || echo 0)
+          merged=$(git -C src log --first-parent --format='%s%x1f%b%x1e' "$latest..origin/main" 2>/dev/null \
+                   | python3 src/scripts/release_notes.py || true)
           notes="Monthly refresh: EZ-RTSP-OS rebuilt with Debian's latest security fixes."
-          if [ "$changes" -gt 0 ]; then
-            notes="$notes It also includes $changes change(s) merged since $latest."
+          if [ -n "$merged" ]; then
+            notes="$notes"$'\n\n'"Also merged since $latest:"$'\n'"$merged"
           fi
-          notes="$notes Install it with the Update button on the box's System tab. The files are attached about 20 minutes after publishing."
+          notes="$notes"$'\n\n'"Install it with the Update button on the box's System tab. The files are attached about 35 minutes after publishing."
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: would publish $tag with these notes:"; echo "$notes"
+            echo "skip=dry" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           gh release create "$tag" --target main --title "$tag" --notes "$notes"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
     needs: release
+    if: needs.release.outputs.skip != 'true'
     uses: ./.github/workflows/ci.yml
     with:
-      tag: ${{ needs.release.outputs.tag }}
+      tag: ${{ needs.release.outputs.tag }}       # empty on a dry run: build and test only
 
   # A release without its files would sit on every box's Update card as "not ready".
   remove-failed:

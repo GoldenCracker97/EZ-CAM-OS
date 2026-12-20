@@ -294,3 +294,13 @@ def test_video_codec_setting():
     assert "video_codec = h264" in to_text(Config())
     from ezcam.apply import actions_for
     assert actions_for({"video_codec"}) == ["pipeline"]
+
+
+def test_srt_delay_setting():
+    assert parse("").config.srt_latency_ms == 300
+    assert parse("srt_latency_ms = 800").config.srt_latency_ms == 800
+    for bad in ("50", "5000", "slow"):
+        r = parse(f"srt_latency_ms = {bad}")
+        assert r.config.srt_latency_ms == 300 and any("srt_latency_ms" in w for w in r.warnings), bad
+    from ezcam.apply import actions_for
+    assert actions_for({"srt_latency_ms"}) == ["stream", "pipeline"]   # like the other stream server settings

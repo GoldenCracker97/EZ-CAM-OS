@@ -153,3 +153,7 @@ def test_srt_is_off_when_it_could_not_be_encrypted():
         assert "\nsrt: false\n" in mediamtx.render_config(cfg, "k", "c")
         assert srt_address(cfg) is None
         assert "10 or more characters" in srt_off_reason(cfg)
+
+
+def test_srt_delay_comes_from_the_setting():
+    assert "\nsrtMinLatency: 800ms\n" in mediamtx.render_config(Config(srt_latency_ms=800), "k", "c")

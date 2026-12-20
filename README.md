@@ -162,7 +162,7 @@ The box remembers its settings, so you can take the settings stick out once it's
 
 > If `ezcam.local` doesn't work on your computer, use the box's IP address instead (from your router's device list), e.g. `rtsp://192.168.1.50:8554/camera`.
 
-**Or use SRT, which copes better with WiFi.** SRT resends lost packets within a small delay (300 ms), so a WiFi dip doesn't freeze or tear the picture. The status page shows the SRT address under the RTSP one, for example `srt://ezcam.local:8890?streamid=read:camera`. In OBS, add a **Media Source**, untick **Local File**, paste the address, and set **Input Format** to `mpegts`. Streamlabs Desktop is built on OBS and should work the same way, but this hasn't been confirmed yet. With a stream password, the address carries it (`…read:camera:ezcam:PASSWORD`); with encryption on, it also has `&passphrase=PASSWORD`. With encryption on, SRT needs a stream password of 10 or more characters, because it is also the SRT passphrase; otherwise SRT stays off and the page says why.
+**Or use SRT, which copes better with WiFi.** SRT resends lost packets within a small delay (300 ms, adjustable under **Settings → Video → SRT delay**), so a WiFi dip doesn't freeze or tear the picture. While an SRT viewer is connected, the minute-by-minute `Health:` line records the link: packets resent, packets that came too late, and the round-trip time. The timeline warns when packets couldn't be resent in time. The status page shows the SRT address under the RTSP one, for example `srt://ezcam.local:8890?streamid=read:camera`. In OBS, add a **Media Source**, untick **Local File**, paste the address, and set **Input Format** to `mpegts`. Streamlabs Desktop is built on OBS and should work the same way, but this hasn't been confirmed yet. With a stream password, the address carries it (`…read:camera:ezcam:PASSWORD`); with encryption on, it also has `&passphrase=PASSWORD`. With encryption on, SRT needs a stream password of 10 or more characters, because it is also the SRT passphrase; otherwise SRT stays off and the page says why.
 
 ---
 
@@ -209,7 +209,7 @@ The installed version is shown next to the name at the top of every tab.
 
 - **Live:** the preview, the stream address, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**: the frames the camera really delivers, CPU, temperature and memory, refreshed every few seconds.
 - **Settings:** security notes, the camera and microphone choosers, and every setting in `ezcam.conf` except remote login. Pick a **Page theme** here too.
-- **System:** **Update**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter (count, total time and share of streaming time), stream restarts, network drops, frames lost by viewers, unclean shutdowns and automatic changes. Leave the box running between releases and compare these numbers.
+- **System:** **Update**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter (count, total time and share of streaming time), stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes. Leave the box running between releases and compare these numbers.
 
 **Logs** are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the status, the connected devices and their drivers, the timeline and the logs. It contains no passwords.
 
@@ -286,7 +286,7 @@ If the new version doesn't start properly, the box goes back to the previous ver
 
 **First time only: one more stick install.** Self-updating needs a drive layout with two system slots, which arrived in v0.1.3. A box installed with an older version shows "This box needs one install from a USB stick before it can update itself." Flash the newest installer `.iso` and boot the box from it once, just like the first install. It rearranges the drive and **keeps your saved settings**. After that, updates come from the status page.
 
-**Monthly security refresh.** On the 3rd of each month, the project rebuilds the system with Debian's latest security fixes and publishes it as the next patch release (for example v0.1.8 to v0.1.9). It shows up on the Update card like any release, and you choose when to install it.
+**Monthly security refresh.** On the 3rd of each month, the project rebuilds the system with Debian's latest security fixes and publishes it as the next patch release (for example v0.1.8 to v0.1.9). It shows up on the Update card like any release, and you choose when to install it. It skips a month when the latest release is less than 14 days old, since that one already has recent fixes.
 
 **From a stick, any time.** Booting the newest installer stick always works too: it replaces the system and keeps your saved settings.
 
@@ -360,6 +360,7 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `setup_hotspot_password` | `ezcamsetup` | Password of the `EZCam-Setup` hotspot (8+ characters). |
 | `web_password` | (none) | Password for the status page. Any user name works. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`). 8+ letters, numbers or `. _ -`. |
+| `srt_latency_ms` | `300` | How long SRT may resend lost packets, 120–2000 ms. Raise it if the timeline says an SRT viewer lost packets; it adds that much delay. |
 | `stream_encryption` | `false` | `true` encrypts the stream; the address becomes `rtsps://…:8322/camera`. |
 | `theme` | `default` | Look of the status page: `default` (light or dark, like your device), `christmas`, `purple-green` or `orange-black`. Also under **Settings → Box → Page theme**, where picking one previews it before you save. |
 | `ssh_enabled` / `ssh_password` | `false` | Remote login for troubleshooting (user `ezcam`). |
@@ -396,6 +397,6 @@ SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
 
 **CI** runs the unit tests on every pull request, push to `main` and release tag, then builds the image and runs the VM test. A newer push cancels an older pull request run, and pull requests that change only documentation skip the image build.
 
-**Monthly refresh:** `.github/workflows/refresh.yml` runs on the 3rd of each month (or by hand from the Actions tab). It creates the next patch release on `main` and calls the CI workflow to build, test and attach it. If that build fails, it deletes the release again.
+**Monthly refresh:** `.github/workflows/refresh.yml` runs on the 3rd of each month, or by hand from the Actions tab, where **dry run** only builds and tests, and **force** publishes even if the latest release is recent. It creates the next patch release on `main` and calls the CI workflow to build, test and attach it. If that build fails, it deletes the release again.
 
 **Releases:** publish a GitHub release with a new `vX.Y.Z` tag on `main`. CI then attaches the installer ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`), about 20 minutes later.
