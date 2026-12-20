@@ -672,17 +672,19 @@ def test_page_has_a_box_health_card(client, fake):
 
 # ---------- tabs ----------
 
-def test_page_is_split_into_three_tabs(client, fake):
+def test_page_is_split_into_four_tabs(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
     assert 'role="tablist"' in page
-    for name in ("live", "settings", "system"):
+    for name in ("live", "camera", "recordings", "system"):
         assert f'id="tab-{name}"' in page and f'aria-controls="panel-{name}"' in page
         assert f'id="panel-{name}" role="tabpanel" aria-labelledby="tab-{name}"' in page
     # what lives on which tab, in page order
     order = [page.index(x) for x in (
-        'id="panel-live"', 'id="stream_url"', 'id="camera"', 'id="health_frames"',
-        'id="panel-settings"', 'id="security"', 'id="camera_select"', 'id="mic_select"', 'id="settings"',
-        'id="panel-system"', 'id="update_check"', 'id="reboot"', 'id="logs_box"')]
+        'id="panel-live"', 'id="camera"', 'id="stream_url"', 'id="mic_meter"', 'id="health_frames"',
+        'id="panel-camera"', 'id="camera_select"', 'name="video_codec"', 'id="camera_controls"', 'name="pip_camera"',
+        'id="panel-recordings"', 'id="recordings"', 'name="recording_keep_hours"',
+        'id="panel-system"', 'id="update_check"', 'name="wifi_ssid"', 'id="security"', 'name="hostname"',
+        'name="twitch_mode"', 'id="reboot"', 'id="logs_box"')]
     assert order == sorted(order)
 
 
@@ -843,7 +845,7 @@ def test_page_shows_the_srt_address_and_offers_hevc(client):
 
 def test_srt_delay_and_hevc_preview_note_on_the_page(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'name="srt_latency_ms"' in page and "preview on this page may not show HEVC" in page
+    assert 'name="srt_latency_ms"' in page and "preview on this page may not" in page
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"srt_latency_ms": "800"}).json["ok"]
     assert client.get("/api/status").json["settings"]["srt_latency_ms"] == 800
@@ -908,7 +910,7 @@ def test_audio_level_api(client, fake):
 
 def test_mute_and_gain_from_the_live_tab(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    live = page[page.index('id="panel-live"'):page.index('id="panel-settings"')]
+    live = page[page.index('id="panel-live"'):page.index('id="panel-camera"')]
     assert 'id="mic_meter"' in live and 'id="mic_mute"' in live and 'id="mic_gain"' in live
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"mic_muted": True}).json["ok"]
@@ -992,9 +994,9 @@ def test_lighting_preset_sets_controls_and_this_cameras_frame_rate(client, cam, 
     assert client.post("/api/camera/preset", json={"preset": "disco"}).status_code == 400
 
 
-def test_camera_card_on_the_settings_tab(client):
+def test_camera_picture_card_on_the_camera_tab(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    settings = page[page.index('id="panel-settings"'):page.index('id="panel-system"')]
+    settings = page[page.index('id="panel-camera"'):page.index('id="panel-recordings"')]
     assert 'id="camera_controls"' in settings and 'data-preset="dim"' in settings and 'id="camera_reset"' in settings
 
 
@@ -1034,7 +1036,7 @@ def test_twitch_status_label(client, fake):
         "Live from the box (backup)"
     assert twitch_label(Config(twitch_mode="manual"), {"live": False}) == "Needs a stream key"
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'id="twitch_card"' in page and 'name="twitch_stream_key"' in page and 'name="twitch_mode"' in page
+    assert 'id="card-twitch-live"' in page and 'name="twitch_stream_key"' in page and 'name="twitch_mode"' in page
 
 
 # ---------- lip-sync test (v0.1.9) ----------
@@ -1174,3 +1176,33 @@ def test_go_back_needs_confirmation_and_a_listed_version(client, fake):
     assert fake.go_back_calls == ["v0.1.1"]
     fake.update["phase"] = "downloading"
     assert client.post("/api/update/go-back", json={"version": "v0.1.2", "confirm": True}).status_code == 409
+
+
+
+# ---------- desktop page: four tabs, a Save per card (v0.2.0) ----------
+
+SETTING_INPUTS = ["wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "theme", "video_codec",
+                  "video_bitrate_mbps", "framerate", "protocol", "srt_latency_ms", "audio_delay_ms",
+                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
+                  "brb_enabled", "twitch_mode", "twitch_stream_key", "twitch_bitrate_mbps",
+                  "twitch_backup_minutes", "twitch_server", "recording", "recording_mode",
+                  "recording_keep_hours", "recording_file_minutes", "recording_max_gb", "web_password",
+                  "stream_password", "stream_encryption", "setup_hotspot_password"]
+
+
+def test_desktop_page_has_every_setting_once(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert 'data-view="desktop"' in page and 'href="/view/phone"' in page
+    for name in SETTING_INPUTS:
+        assert page.count(f'name="{name}"') == 1, name
+
+
+def test_recording_settings_sit_with_the_recordings(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    panel = page[page.index('id="panel-recordings"'):page.index('id="panel-system"')]
+    assert 'id="recordings"' in panel and 'name="recording_keep_hours"' in panel
+
+
+def test_each_settings_card_has_its_own_save(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert page.count('class="settings"') == page.count("save-result") == 7

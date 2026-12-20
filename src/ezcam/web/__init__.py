@@ -30,6 +30,20 @@ from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
+# The status page's tabs and the cards on each (templates/cards/<name>.html), in order.
+TAB_CARDS = {
+    "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
+    "camera": ["devices", "video", "picture", "extras"],
+    "recordings": ["storage", "recording"],
+    "system": ["update", "wifi", "protection", "box", "twitch", "restart", "stability", "logs"],
+}
+TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "system": "System"}
+CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
+               "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
+               "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
+               "storage": "Recordings", "recording": "Settings",
+               "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch",
+               "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "video_bitrate_mbps", "audio_delay_ms",
@@ -113,7 +127,8 @@ def create_app(system) -> Flask:
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
         scheme = "https" if cfg.stream_encryption else "http"
-        return render_template("status.html", host=bare_host(), hostname=cfg.hostname,
+        return render_template("desktop.html", host=bare_host(), hostname=cfg.hostname, view="desktop",
+                               tab_cards=TAB_CARDS, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
                                preview_url=f"{scheme}://{bare_host()}:8889/camera",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
@@ -355,7 +370,7 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "Unknown action"}), 400
         cfg = config()
         if action == "start" and not cfg.twitch_stream_key:
-            return jsonify({"ok": False, "error": "Add your Twitch stream key under Settings first."}), 409
+            return jsonify({"ok": False, "error": "Add your Twitch stream key under System, Twitch first."}), 409
         control = dict(system.twitch_control())
         if action == "start":
             control["manual"] = True
@@ -432,7 +447,7 @@ def create_app(system) -> Flask:
         if not isinstance(on, bool):
             return jsonify({"ok": False, "error": "on must be true or false"}), 400
         if not config().brb_enabled:
-            return jsonify({"ok": False, "error": "Turn on the Be right back button under Settings first."}), 409
+            return jsonify({"ok": False, "error": "Turn on the Be right back button under Camera, Extras first."}), 409
         system.set_brb_state({"on": on})             # kept for the next stream start
         live = system.send_video_command(f"streamselect map {1 if on else 0}")
         event("Be Right Back card shown" if on else "Be Right Back card hidden")

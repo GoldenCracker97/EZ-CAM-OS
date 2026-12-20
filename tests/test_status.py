@@ -111,7 +111,7 @@ def test_security_notes_point_at_the_settings_on_the_page():
 
     notes = security_notes(Config())
     assert len(notes) == 4
-    assert all("Settings" in n and "_" not in n for n in notes)
+    assert all("System, Passwords" in n and "_" not in n for n in notes)
 
 
 # ---------- box health ----------

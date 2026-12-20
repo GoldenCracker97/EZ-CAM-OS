@@ -1,0 +1,19 @@
+<section class="card" id="card-protection" data-tab="system" data-title="Passwords">
+  <h2>Passwords and encryption</h2>
+  <ul id="security" class="warnings"></ul>
+  <p id="security_ok" class="hint" hidden>All protections are on.</p>
+  <form class="settings" data-card="protection">
+    <label>Password for this page <span id="web_password_state" class="hint"></span>
+      <input name="web_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+    <label class="check"><input name="remove_web_password" type="checkbox" data-clears="web_password"> Remove the page password</label>
+    <label>Password for watching the stream <span id="stream_password_state" class="hint"></span>
+      <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+    <label class="check"><input name="remove_stream_password" type="checkbox" data-clears="stream_password"> Remove the stream password</label>
+    <label class="check"><input name="stream_encryption" type="checkbox"> Encrypt the stream on the network</label>
+    <label>Setup hotspot password <span id="hotspot_password_state" class="hint"></span>
+      <input name="setup_hotspot_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+    <p class="hint more">8 or more letters, numbers or . _ - (the viewer user name is ezcam). Changing the stream
+      password or encryption changes the stream address: update it in Streamlabs or OBS afterwards.</p>
+    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+  </form>
+</section>

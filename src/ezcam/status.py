@@ -114,13 +114,13 @@ def security_notes(cfg: Config) -> list[str]:
     """What is still open, in plain words. Empty when every protection is on."""
     notes = []
     if not cfg.stream_password:
-        notes.append("Anyone on your network can watch the stream. Add a stream password under Settings.")
+        notes.append("Anyone on your network can watch the stream. Add a stream password under System, Passwords.")
     if not cfg.stream_encryption:
-        notes.append("The stream is not encrypted on your network. Turn on encryption under Settings.")
+        notes.append("The stream is not encrypted on your network. Turn on encryption under System, Passwords.")
     if not cfg.web_password:
-        notes.append("Anyone on your network can change settings on this page. Add a page password under Settings.")
+        notes.append("Anyone on your network can change settings on this page. Add a page password under System, Passwords.")
     if cfg.setup_hotspot_password == Config().setup_hotspot_password:
-        notes.append("The setup hotspot uses the default password. Change it under Settings.")
+        notes.append("The setup hotspot uses the default password. Change it under System, Passwords.")
     return notes
 
 
@@ -166,7 +166,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         warnings.append("HEVC is not supported by this graphics chip, so the stream uses H.264.")
     if pipeline.get("codec_slow"):
         warnings.append("HEVC could not keep up at this frame rate on this graphics chip, so the stream switched to "
-                        "H.264. Choose H.264 under Settings, or HEVC at 30 fps.")
+                        "H.264. Choose H.264 under Camera, Video, or HEVC at 30 fps.")
     if ((health or {}).get("mic_silent_s") or 0) >= 60 and not cfg.mic_muted and kind in ("usb-mic", "webcam-mic",
                                                                                               "camera-audio"):
         warnings.append("The microphone has been silent for over a minute. Is it muted on the mic itself, turned "
@@ -178,7 +178,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     limit = pipeline.get("fps_limit")
     if limit:
         warnings.append(f"Frame rate lowered to {limit['limit']} fps because the box could not keep up at "
-                        f"{limit['from']:g} fps. Choose a frame rate under Settings, Video to change this.")
+                        f"{limit['from']:g} fps. Choose a frame rate under Camera, Video to change this.")
     restarts = (health or {}).get("restarts_last_hour") or 0
     if restarts >= 4:
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "

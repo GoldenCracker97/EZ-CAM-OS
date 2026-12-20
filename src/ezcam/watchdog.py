@@ -453,7 +453,7 @@ def srt_drop_line(srt: dict | None, latency_ms: int) -> str | None:
     if not srt or not srt["dropped"]:
         return None
     return (f"An SRT viewer lost {srt['dropped']} packets that could not be resent in time ({latency_ms} ms allowed, "
-            f"{srt['rtt_ms']} ms round trip). Raise the SRT delay under Settings, Video, or improve the WiFi")
+            f"{srt['rtt_ms']} ms round trip). Raise the SRT delay under Camera, Video, or improve the WiFi")
 
 
 def fetch_srt_conns(api: str = MEDIAMTX_API, timeout: float = 2) -> list[dict]:

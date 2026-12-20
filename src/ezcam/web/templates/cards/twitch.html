@@ -1,0 +1,26 @@
+<section class="card" id="card-twitch" data-tab="system" data-title="Twitch">
+  <h2>Straight to Twitch</h2>
+  <form class="settings" data-card="twitch">
+    <label>Mode
+      <select name="twitch_mode">
+        <option value="off">Off</option>
+        <option value="manual">Manual: Go live button on the Live tab</option>
+        <option value="backup">Backup: take over if Streamlabs or OBS drops out</option>
+        <option value="always">Always: the box is the streamer</option>
+      </select>
+    </label>
+    <div class="when-on">
+      <label>Stream key <input name="twitch_stream_key" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+      <label class="check"><input type="checkbox" name="remove_twitch_key" data-clears="twitch_stream_key"> Remove the stream key</label>
+      <div class="row2">
+        <label>Bitrate (Mbps, 1–10) <input name="twitch_bitrate_mbps" type="number" min="1" max="10"></label>
+        <label>Backup lasts (min, 1–120) <input name="twitch_backup_minutes" type="number" min="1" max="120"></label>
+      </div>
+      <label>Server <input name="twitch_server" autocomplete="off" placeholder="rtmps://live.twitch.tv/app"></label>
+      <p class="hint more">The key is on Twitch under Creator Dashboard, Settings, Stream. It is never shown here.
+        Backup only takes over after Streamlabs or OBS had been connected for 5 minutes, so closing it at the end of a
+        stream starts the box for at most the time above. Use Stop on the Live tab to end it.</p>
+    </div>
+    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+  </form>
+</section>

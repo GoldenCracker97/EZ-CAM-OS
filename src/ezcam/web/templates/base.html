@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>EZCam · {{ hostname }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-view="{{ view }}">
+  <header>
+    <h1>EZCam</h1>
+    <span class="version" id="header_version" title="Installed version">{{ version }}</span>
+    <span id="live" class="pill pill-off">Starting…</span>
+  </header>
+  {% block body %}{% endblock %}
+  <script src="/static/app.js"></script>
+</body>
+</html>
