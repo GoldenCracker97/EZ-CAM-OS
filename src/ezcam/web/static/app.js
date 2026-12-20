@@ -1,6 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let settingsLoaded = false;
+let loadedSettings = null;   // what the box had saved when the form was filled in
 
 function fmtUptime(s) {
   s = Math.floor(s);
@@ -42,7 +43,8 @@ async function refresh() {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
       }
       form.framerate.value = s.settings.framerate;
-      form.stream_encryption.checked = form.stream_encryption.defaultChecked = s.settings.stream_encryption;
+      form.stream_encryption.checked = s.settings.stream_encryption;
+      loadedSettings = s.settings;
       $("web_password_state").textContent = s.settings.web_password_set ? "(set)" : "(none: anyone on your network can open this page)";
       $("stream_password_state").textContent = s.settings.stream_password_set ? "(set)" : "(none: anyone on your network can watch)";
       $("hotspot_password_state").textContent = s.settings.hotspot_password_default ? "(still the default, ezcamsetup)" : "(changed)";
@@ -114,25 +116,32 @@ $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
 
 $("settings").addEventListener("submit", (e) => {
   e.preventDefault();
-  const f = e.target, values = {};
-  if (f.wifi_ssid.value) values.wifi_ssid = f.wifi_ssid.value;
-  if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
-  if (f.video_bitrate_mbps.value) values.video_bitrate_mbps = f.video_bitrate_mbps.value;
-  if (f.hostname.value) values.hostname = f.hostname.value;
-  if (f.wifi_country.value) values.wifi_country = f.wifi_country.value;
-  values.framerate = f.framerate.value;
-  values.stream_encryption = f.stream_encryption.checked;
+  const f = e.target, values = {}, was = loadedSettings;
+  if (!was) {                    // never send the form's blank defaults over the saved settings
+    $("save_result").textContent = "The current settings haven't loaded yet. Try again in a moment.";
+    return;
+  }
+  // Only what was changed on this page is sent, so nothing else is touched.
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "framerate"]) {
+    if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
+  }
+  if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;
   // Password boxes: empty means "leave as it is"; the tick boxes remove a password.
+  if (f.wifi_password.value) values.wifi_password = f.wifi_password.value;
   if (f.setup_hotspot_password.value) values.setup_hotspot_password = f.setup_hotspot_password.value;
   if (f.remove_web_password.checked) values.web_password = "";
   else if (f.web_password.value) values.web_password = f.web_password.value;
   if (f.remove_stream_password.checked) values.stream_password = "";
   else if (f.stream_password.value) values.stream_password = f.stream_password.value;
-  const protection = "web_password" in values || "stream_password" in values
-    || values.stream_encryption !== f.stream_encryption.defaultChecked;
+  if (!Object.keys(values).length) {
+    $("save_result").textContent = "Nothing was changed.";
+    return;
+  }
+  const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
   post(values).then((data) => {
     if (!data.ok) return;
     for (const name of ["wifi_password", "web_password", "stream_password", "setup_hotspot_password"]) f[name].value = "";
+    f.remove_web_password.checked = f.remove_stream_password.checked = false;
     // The stream address, the preview and the login all follow these: load the page afresh.
     if (protection) setTimeout(() => location.reload(), 1500);
     else { settingsLoaded = false; refresh(); }

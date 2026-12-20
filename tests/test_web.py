@@ -1,4 +1,5 @@
 import base64
+import time
 from pathlib import Path
 
 import pytest
@@ -524,3 +525,31 @@ def test_page_says_the_preview_has_no_sound(client, fake):
     assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
     assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)   # protected preview too
+
+
+# ---------- review fixes ----------
+
+def test_setup_hotspot_page_can_save_under_any_host_name(client, fake):
+    fake.hotspot = True                       # every name resolves to the box while the hotspot is up
+    r = client.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "hunter22"},
+                    headers={"Host": "example.com"})
+    assert r.status_code == 200 and fake.rebooted
+
+
+def test_check_now_is_refused_while_an_update_is_installing(client, fake):
+    fake.update = {"phase": "downloading", "percent": 40, "checked_at": 9e9}
+    assert client.post("/api/update/check").status_code == 409
+    assert client.get("/api/update").json["phase"] == "downloading"
+    assert fake.update_checks == 0
+
+
+def test_release_whose_files_are_not_ready_is_checked_again_soon(client, fake):
+    from ezcam.update import NOT_READY
+
+    fake.update = {"phase": "idle", "available": True, "can_install": False, "reason": NOT_READY,
+                   "checked_at": time.time() - 700}
+    client.get("/api/update")
+    assert fake.update_checks == 1
+    fake.update["checked_at"] = time.time() - 60
+    client.get("/api/update")
+    assert fake.update_checks == 1

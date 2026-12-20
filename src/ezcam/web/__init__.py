@@ -18,6 +18,7 @@ from ..configsource import apply_text
 from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, summarize
+from ..update import BUSY_PHASES, NOT_READY
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
@@ -29,7 +30,8 @@ CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connectt
                  "/library/test/success.html"]
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
 UPDATE_CHECK_MAX_AGE_S = 6 * 3600
-UPDATE_BUSY_PHASES = {"downloading", "verifying", "writing", "restarting"}
+UPDATE_BUSY_PHASES = set(BUSY_PHASES)
+UPDATE_RETRY_S = 600          # a release whose files CI has not attached yet is looked at again sooner
 STICK_FAILED = ("Your USB stick or SD card couldn't be updated, so it will override this change "
                 "next time it's plugged in.")
 
@@ -59,8 +61,8 @@ def create_app(system) -> Flask:
         A website can point its own name at the box's address and then talk to it from the
         visitor's browser. Such a name is never an IP address or a home-network name.
         """
-        if request.method != "POST":
-            return None
+        if request.method != "POST" or system.hotspot_active():
+            return None                              # on the setup hotspot every name leads to the box
         host = bare_host().lower()
         try:
             ipaddress.ip_address(host.strip("[]").split("%")[0])
@@ -206,12 +208,15 @@ def create_app(system) -> Flask:
     def api_update():
         state = update_state()
         age = time.time() - (state["checked_at"] or 0)
-        if state["phase"] not in UPDATE_BUSY_PHASES and age > UPDATE_CHECK_MAX_AGE_S:
+        limit = UPDATE_RETRY_S if state["reason"] == NOT_READY else UPDATE_CHECK_MAX_AGE_S
+        if state["phase"] not in UPDATE_BUSY_PHASES and age > limit:
             system.start_update_check()      # runs in the background; the page polls for the result
         return jsonify(state)
 
     @app.post("/api/update/check")
     def api_update_check():
+        if update_state()["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "An update is being installed."}), 409
         system.start_update_check()
         return jsonify({"ok": True})
 

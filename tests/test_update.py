@@ -323,7 +323,27 @@ def test_check_release_without_update_files(env):
     env.release = release_json("v0.1.4", ["ezcam-installer-v0.1.4.iso"])
     update.check(env, Config(), BUILD)
     s = state()
-    assert s["can_install"] is False and "USB stick" in s["reason"]
+    assert s["can_install"] is False and s["reason"] == update.NOT_READY and "not ready yet" in s["reason"]
+
+
+def test_check_does_not_disturb_a_running_install(env):
+    update.write_state(phase="downloading", percent=40, message="Downloading v0.1.4")
+    assert update.check(env, Config(), BUILD) == 0
+    s = state()
+    assert (s["phase"], s["percent"]) == ("downloading", 40)
+
+
+def test_no_install_while_the_running_version_is_still_on_trial(env):
+    update.write_json_atomic(update.BOOT_STATE, {"booted": "v0.1.3", "accepted": None, "failed": None})
+    update.check(env, Config(), BUILD)
+    s = state()
+    assert s["available"] is True and s["can_install"] is False and s["reason"] == update.ON_TRIAL
+    assert update.install(env, Config(), BUILD) == 1
+    assert env.downloads == [] if hasattr(env, "downloads") else True
+    assert (env.esp_dir / "EFI/Linux/ezcam_v0.1.3.efi").exists()
+    update.write_json_atomic(update.BOOT_STATE, {"booted": "v0.1.3", "accepted": "v0.1.3", "failed": None})
+    update.check(env, Config(), BUILD)
+    assert state()["can_install"] is True
 
 
 def test_check_without_network_keeps_working(env):

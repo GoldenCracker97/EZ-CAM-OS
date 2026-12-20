@@ -41,7 +41,9 @@ TRIES = 2
 HEALTH_WAIT_S = 180
 
 NEEDS_STICK = "This box needs one install from a USB stick before it can update itself."
-STICK_ONLY_RELEASE = "This release can only be installed from a USB stick."
+NOT_READY = "The update files for this release are not ready yet. Check again in a few minutes."
+ON_TRIAL = "The version that is running was just installed and is still being checked. Try again in a few minutes."
+BUSY_PHASES = ("downloading", "verifying", "writing", "restarting")
 
 _VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,25}$")
 _RELEASE_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
@@ -354,10 +356,17 @@ def _look(env, cfg: Config, build: dict) -> dict:
         elif slots is None:
             reason = NEEDS_STICK
         elif missing_assets(release):
-            reason = STICK_ONLY_RELEASE
+            reason = NOT_READY               # a release is published before CI has attached its files
+        elif _on_trial_now(booted):
+            reason = ON_TRIAL                # the previous version must stay until this one is accepted
     return {**base, "latest": release.version, "available": available,
             "can_install": available and not reason, "reason": reason, "message": "",
             "release": release, "slots": slots}
+
+
+def _on_trial_now(booted: str | None) -> bool:
+    boot = read_json(BOOT_STATE, {})
+    return boot.get("booted") == booted and boot.get("accepted") is None
 
 
 def _public(found: dict) -> dict:
@@ -365,6 +374,8 @@ def _public(found: dict) -> dict:
 
 
 def check(env, cfg: Config, build: dict) -> int:
+    if read_state().get("phase") in BUSY_PHASES:
+        return 0                             # an install is running: leave its progress alone
     found = _look(env, cfg, build)
     write_state(**_public(found), phase="idle", percent=None)
     return 0 if found["latest"] else 1
