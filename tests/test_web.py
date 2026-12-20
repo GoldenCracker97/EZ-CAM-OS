@@ -218,7 +218,7 @@ def test_status_includes_saved_settings(client, fake):
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                 "audio_delay_ms": 0, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                  "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
@@ -696,3 +696,19 @@ def test_page_offers_timeline_view_and_download_span(client):
     for span in ("boot", "day", "week", "all"):
         assert f'<option value="{span}"' in page
     assert "restarts and updates" in page
+
+
+# ---------- sound delay and decoding ----------
+
+def test_sound_delay_can_be_set_from_the_page(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    r = client.post("/api/settings", json={"audio_delay_ms": "150"})
+    assert r.status_code == 200 and r.json["ok"]
+    assert load_saved(fake.saved).config.audio_delay_ms == 150
+    assert client.get("/api/status").json["settings"]["audio_delay_ms"] == 150
+    assert client.post("/api/settings", json={"audio_delay_ms": "5000"}).status_code == 400
+
+
+def test_page_has_sound_delay_field_and_decoding_row(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'name="audio_delay_ms"' in page and 'id="decoding"' in page

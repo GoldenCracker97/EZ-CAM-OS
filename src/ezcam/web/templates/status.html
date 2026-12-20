@@ -55,6 +55,7 @@
         <dt>Picture</dt><dd id="resolution">–</dd>
         <dt>Audio</dt><dd id="audio">–</dd>
         <dt>Encoder</dt><dd id="encoder">–</dd>
+        <dt id="decoding_label" hidden>Decoding</dt><dd id="decoding" hidden>–</dd>
         <dt>Bitrate</dt><dd id="bitrate">–</dd>
         <dt>Streamlabs</dt><dd id="streamlabs">–</dd>
         <dt>WiFi</dt><dd id="wifi">–</dd>
@@ -118,6 +119,9 @@
               <option>24</option><option>25</option><option>30</option><option>50</option><option>60</option>
             </select>
           </label>
+          <label>Sound delay (ms, 0–2000) <input name="audio_delay_ms" type="number" min="0" max="2000" step="10" placeholder="unchanged"></label>
+          <p class="hint">If the sound comes before the picture in Streamlabs or OBS, hold it back by this much.
+            Start around 100 and adjust.</p>
         </fieldset>
         <fieldset>
           <legend>Box</legend>

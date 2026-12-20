@@ -50,13 +50,17 @@ def probe(run=subprocess.run, render_node: str = RENDER_NODE, exists=os.path.exi
         ]
         if not _ok(run, encode, env):
             continue
+        # A 4:2:2 picture (what webcams send) through the stream's own steps: decode, convert,
+        # encode. Some chips (UHD 600) cannot decode a 4:4:4 JPEG but handle 4:2:2 fine.
         with tempfile.TemporaryDirectory() as tmp:
             jpg = os.path.join(tmp, "probe.jpg")
             make = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1", jpg]
+                    "-f", "lavfi", "-i", "testsrc=size=1280x720", "-frames:v", "1", "-pix_fmt", "yuvj422p", jpg]
             decode = ["ffmpeg", "-hide_banner", "-loglevel", "error",
-                      "-hwaccel", "vaapi", "-hwaccel_device", render_node,
-                      "-hwaccel_output_format", "vaapi", "-i", jpg, "-f", "null", "-"]
+                      "-init_hw_device", f"vaapi=va:{render_node}", "-filter_hw_device", "va",
+                      "-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi",
+                      "-loop", "1", "-framerate", "5", "-i", jpg, "-t", "1",
+                      "-vf", "scale_vaapi=format=nv12", *vaapi_encoder_args("4M", "5"), "-f", "null", "-"]
             mjpeg = _ok(run, make) and _ok(run, decode, env)
         return EncoderChoice("vaapi", driver, mjpeg)
     return SOFTWARE

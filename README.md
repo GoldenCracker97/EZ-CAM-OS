@@ -211,7 +211,11 @@ Open **http://ezcam.local**:
 | Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |
 | Streamlabs: Not connected | Check the address in your Media Source (see step 5). |
 
-**Logs** on the status page's **System** tab show what the box is doing. They are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size and microphone, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the box's status, the connected devices and the drivers each one got, the timeline and the logs. It has no passwords in it: handy for attaching to a bug report. **Restart the box**, on the same tab, reboots it without pulling the power.
+**Logs** on the status page's **System** tab show what the box is doing. They are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones being plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the box's status, the connected devices and the drivers each one got, the timeline and the logs. It has no passwords in it: handy for attaching to a bug report. **Restart the box**, on the same tab, reboots it without pulling the power.
+
+**Webcams keep a steady frame rate.** In dim light a webcam normally slows itself down to let in more light (a C920 drops from 30 to 24 or 15 fps), which looks like stutter. The box turns that off before streaming, so the picture may be a little darker instead; more light on your face fixes both.
+
+**Hardware decoding.** Most webcams send compressed (JPEG) video at full HD. The box decodes it on its graphics chip when it can, shown as **Decoding** on the Status card. If that keeps failing, it switches to the processor by itself until the next restart, and says so on the timeline.
 
 **Box health** on the **Live** tab shows the frames the camera really delivers each second, CPU load, temperature and memory, refreshed every few seconds. When the camera falls short of its frame rate, that row turns red and the Status card says the picture is stuttering.
 
@@ -229,6 +233,7 @@ Open **http://ezcam.local**:
 | `camera` | `auto` | `auto`, or a camera name as shown on the status page. |
 | `mic` | `auto` | `auto`, `none` (silent), or a microphone name as shown on the status page. |
 | `framerate` | `auto` | `auto`, or a number up to 60. |
+| `audio_delay_ms` | `0` | Holds the sound back by this many milliseconds (0–2000) when it comes before the picture in Streamlabs or OBS. Start around 100 and adjust. |
 | `setup_hotspot_password` | `ezcamsetup` | Password of the `EZCam-Setup` hotspot (8+ characters). |
 | `web_password` | (none) | Password for the status page. Any user name works. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`). 8+ letters, numbers or `. _ -`. |

@@ -7,6 +7,7 @@ RUN_DIR = Path("/run/ezcam")
 PIPELINE_STATE = RUN_DIR / "pipeline.json"
 CONFIG_STATE = RUN_DIR / "config.json"
 ENCODER_CACHE = RUN_DIR / "encoder.json"
+HWDECODE_STATE = RUN_DIR / "hwdecode.json"
 HEALTH_STATE = RUN_DIR / "health.json"
 USB_MOUNT_DIR = RUN_DIR / "usb"
 MEDIAMTX_CONFIG = RUN_DIR / "mediamtx.yml"

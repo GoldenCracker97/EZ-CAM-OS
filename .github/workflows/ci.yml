@@ -1,14 +1,22 @@
 name: CI
 
 on:
+  # Branch work is tested by its pull request; main and release tags are tested when pushed.
   push:
-    branches: ["**"]
+    branches: ["main"]
     tags: ["v*"]
   pull_request:
+
+# A newer push to a pull request cancels its older, unfinished run. Main and releases always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unit:
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.changes.outputs.image }}
     steps:
       # This repository uses SHA-256 commit IDs, which actions/checkout can't fetch; plain git can.
       # Fetch the event's own ref: for pull requests that is the merge commit, which a clone lacks.
@@ -17,6 +25,18 @@ jobs:
           git clone --quiet "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
           git fetch --quiet origin "$GITHUB_REF"
           git -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+      # The image build and VM test take about 16 minutes: skip them when a pull request
+      # changes only documentation. (A pull request's ref is a merge commit: ^1 is the base.)
+      - name: Decide whether the image needs building
+        id: changes
+        run: |
+          image=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if ! git diff --name-only HEAD^1 HEAD | grep -qvE '^(README\.md|docs/.*|.*\.md)$'; then
+              image=false
+            fi
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -25,6 +45,7 @@ jobs:
 
   image:
     needs: unit
+    if: needs.unit.outputs.image != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: write

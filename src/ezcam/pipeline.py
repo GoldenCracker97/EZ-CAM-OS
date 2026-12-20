@@ -26,6 +26,7 @@ def build_ffmpeg_command(
     enc: EncoderChoice,
     bitrate_mbps: int,
     url: str = RTSP_PUBLISH_URL,
+    audio_delay_ms: int = 0,
 ) -> list[str]:
     vaapi = enc.kind == "vaapi"
     mjpeg = mode.pixfmt == "MJPG"
@@ -51,6 +52,8 @@ def build_ffmpeg_command(
         "-i", dev,
     ]
     if audio.mic is not None:
+        if audio_delay_ms:                             # applies to the next input: the microphone
+            cmd += ["-itsoffset", f"{audio_delay_ms / 1000:.3f}"]
         cmd += ["-f", "alsa", "-thread_queue_size", "1024", "-sample_rate", "48000",
                 "-channels", "2", "-i", audio.mic.alsa_device]
     else:

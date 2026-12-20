@@ -118,3 +118,19 @@ def test_decode_report_tests_what_the_stream_would_run():
         assert part in chain
     make422 = [a for a in seen if "yuvj422p" in a]
     assert len(make422) == 1
+
+
+# ---------- the start-up check tests what webcams really send ----------
+
+def test_probe_decodes_a_422_picture_through_the_streams_own_steps():
+    # Seen on a NUC (UHD 600): a 4:4:4 JPEG fails to decode in hardware while a 4:2:2 one,
+    # which is what webcams send, decodes, converts and encodes fine. Checking with 4:4:4
+    # turned hardware decoding off for no reason and left the processor at 98%.
+    run = fake({"iHD"})
+    probe(run=run, exists=yes)
+    make = next(args for args, kw in run.calls if "-hwaccel" not in args and "h264_vaapi" not in args)
+    assert make[make.index("-pix_fmt") + 1] == "yuvj422p"
+    decode = next(args for args, kw in run.calls if "-hwaccel" in args)
+    assert decode[decode.index("-hwaccel_output_format") + 1] == "vaapi"
+    assert decode[decode.index("-vf") + 1] == "scale_vaapi=format=nv12"       # as pipeline.py converts
+    assert "h264_vaapi" in decode and decode[-3:] == ["-f", "null", "-"]

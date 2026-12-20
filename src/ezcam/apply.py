@@ -6,7 +6,7 @@ import subprocess
 from .config import Config
 
 NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
-PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps"}
+PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms"}
 STREAM_KEYS = {"stream_password", "stream_encryption"}
 SSH_KEYS = {"ssh_enabled", "ssh_password"}
 ALL_ACTIONS = ["network", "pipeline", "ssh"]

@@ -218,3 +218,35 @@ def test_machine_id_comes_from_the_hardware_so_it_is_the_same_every_start():
 def test_stream_stop_is_put_on_the_timeline():
     t = (UNITS / "ezcam-pipeline.service").read_text()
     assert "ExecStopPost=/usr/bin/python3 -m ezcam.events --stream-stopped" in t
+
+
+# ---------- CI takes less time ----------
+
+def test_ci_runs_once_per_change_and_cancels_superseded_runs():
+    t = (ROOT / ".github/workflows/ci.yml").read_text()
+    # Branch work is tested by its pull request; a push to any branch as well ran everything twice.
+    assert 'branches: ["main"]' in t and 'branches: ["**"]' not in t and 'tags: ["v*"]' in t
+    assert "group: ci-${{ github.event.pull_request.number || github.ref }}" in t
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in t     # never on main or a release
+
+
+def test_ci_skips_the_image_when_a_pull_request_changes_only_documentation():
+    t = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "image: ${{ steps.changes.outputs.image }}" in t
+    assert "if: needs.unit.outputs.image != 'false'" in t
+    script = t[t.index("id: changes"):t.index("- uses: actions/setup-python")]
+    import subprocess
+    body = script[script.index("run: |") + len("run: |"):]
+    body = "\n".join(line[10:] for line in body.splitlines())
+
+    def decide(event, files):
+        # Run the workflow's own script with a fake git that lists the given files.
+        fake_git = f'git() {{ printf "%s\\n" {" ".join(repr(f) for f in files)}; }}\n'
+        r = subprocess.run(["bash", "-c", fake_git + body], capture_output=True, text=True,
+                           env={"GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": "/dev/stdout", "PATH": "/usr/bin:/bin"})
+        return r.stdout.strip()
+
+    assert decide("pull_request", ["README.md", "docs/hardware-test.md", "docs/images/x.png"]) == "image=false"
+    assert decide("pull_request", ["README.md", "src/ezcam/runner.py"]) == "image=true"
+    assert decide("pull_request", ["tests/vm/smoke.sh"]) == "image=true"
+    assert decide("push", ["README.md"]) == "image=true"            # main and releases always build

@@ -6,12 +6,14 @@ logs stutter: repeated or dropped frames, with what the box was doing then.
 """
 from __future__ import annotations
 
+from collections import Counter
 import json
 import logging
 import os
 import subprocess
 import time
 
+from .devices import list_cameras, list_mics
 from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
@@ -110,6 +112,24 @@ class HealthReporter:
                 "stream": dict(stream, expected_fps=self.expected_fps) if stream else None}
 
 
+class DeviceWatch:
+    """Says when a camera or microphone is plugged in or out (names, as the page shows them)."""
+
+    def __init__(self):
+        self.before = None
+
+    def update(self, cameras: list[str], mics: list[str]) -> list[str]:
+        now = (Counter(cameras), Counter(mics))
+        before, self.before = self.before, now
+        if before is None:
+            return []
+        lines = []
+        for what, old, new in (("Camera", before[0], now[0]), ("Microphone", before[1], now[1])):
+            lines += [f"{what} disconnected: {n}" for n in sorted((old - new).elements())]
+            lines += [f"{what} connected: {n}" for n in sorted((new - old).elements())]
+        return lines
+
+
 class ViewerWatch:
     """Says when streaming software (OBS, Streamlabs) starts or stops reading the stream."""
 
@@ -163,6 +183,7 @@ def main() -> int:
         log.warning("Stutter logging is off: %s", e)
         listener = None
     viewers = ViewerWatch()
+    devices = DeviceWatch()
     health_logged = time.monotonic()
     while True:
         state = read_json(PIPELINE_STATE, {})
@@ -172,6 +193,8 @@ def main() -> int:
         change = viewers.update(info)
         if change:
             event(change)
+        for line in devices.update([c.name for c in list_cameras()], [m.name for m in list_mics()]):
+            event(line)
         if detector.update(time.monotonic(), camera is not None, received):
             event(f"No video for over {detector.stall_s}s; restarting the stream", "warning")
             subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
