@@ -26,7 +26,7 @@ def test_graphics_chip_graph_uploads_each_picture_once():
     ex = Extras(pip_dev="/dev/video2", pip_mode=Mode("MJPG", 1280, 720, 30.0), pip_hw_decode=True,
                 logo_path="/data/overlays/logo.png", logo_size=(400, 200), brb_path="/x/brb.png", brb_on=True)
     g = build_video_graph(["scale_vaapi=format=nv12"], True, 1920, 1080, ex)
-    assert "[2:v]scale_vaapi=w=480:h=270:format=nv12[pip]" in g and "overlay_vaapi=x=1402:y=772" in g
+    assert "[2:v]scale_vaapi=w=480:h=270:format=nv12,metadata=mode=add:key=ezcam.pip" in g and "overlay_vaapi=x=1402:y=772" in g
     assert "[3:v]scale=230:114,format=rgba,hwupload,loop=loop=-1:size=1[logo]" in g
     assert "[4:v]scale=1920:1080,format=nv12,hwupload,loop=loop=-1:size=1[card]" in g
     assert "streamselect=inputs=2:map=1[sel]" in g and g.endswith("zmq=bind_address=tcp\\\\://127.0.0.1\\\\:5556[vout]")
@@ -50,3 +50,16 @@ def test_pictures_start_at_the_cameras_wall_clock():
     for path in ("/data/overlays/logo.png", "/usr/share/brb.png"):
         i = args.index(path)
         assert args[i - 5:i - 3] == ["-itsoffset", "1797795000.250"]
+
+
+# ---------- the second camera is counted (v0.2.0) ----------
+
+def test_the_second_camera_reports_each_frame():
+    from ezcam.graph import PIP_FRAMES_PORT
+    ex = Extras(pip_dev="/dev/video4", pip_mode=Mode("MJPG", 1280, 720, 30.0), pip_hw_decode=True,
+                logo_path="/data/overlays/logo.png", logo_size=(300, 300))
+    g = build_video_graph(["scale_vaapi=format=nv12"], True, 1920, 1080, ex)
+    pip_branch = next(p for p in g.split(";") if p.endswith("[pip]"))
+    assert ("metadata=mode=add:key=ezcam.pip:value=1,metadata=mode=print:key=ezcam.pip:"
+            f"file=udp\\\\://127.0.0.1\\\\:{PIP_FRAMES_PORT}?pkt_size=64") in pip_branch
+    assert g.count("ezcam.pip") == 2                       # only on the second camera

@@ -103,6 +103,9 @@ def plan_pipeline(
         state["decoder"] = "hardware" if enc.kind == "vaapi" and enc.mjpeg_hw_decode else "processor"
     extras = extras_for(cfg, camera, cameras, query_modes, enc, brb_on=brb_on) if want_extras else Extras()
     state["extras"] = {"pip": bool(extras.pip_dev), "logo": bool(extras.logo_path), "brb": bool(extras.brb_path)}
+    if extras.pip_dev and extras.pip_mode:
+        m = extras.pip_mode
+        state["pip"] = {"name": extras.pip_name, "width": m.width, "height": m.height, "fps": m.fps}
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
                                url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"],
                                audio_filter=audio_filter(cfg), extras=extras)
@@ -165,7 +168,7 @@ def extras_for(cfg: Config, camera: Camera, cameras: list[Camera], query_modes, 
             # A corner picture needs no more than 720p at 30 fps: less USB and less decoding.
             mode = choose_mode([m for m in modes if m.width <= 1280 and m.height <= 720], 30)
             if mode is not None:
-                pip = {"pip_dev": other.dev, "pip_mode": mode, "pip_corner": cfg.pip_corner,
+                pip = {"pip_dev": other.dev, "pip_name": other.name, "pip_mode": mode, "pip_corner": cfg.pip_corner,
                        "pip_size_pct": cfg.pip_size_pct,
                        "pip_hw_decode": enc.kind == "vaapi" and enc.mjpeg_hw_decode and mode.pixfmt == "MJPG"}
     logo = {}

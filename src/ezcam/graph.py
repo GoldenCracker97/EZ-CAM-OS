@@ -18,11 +18,16 @@ from .modes import Mode
 VIDEO_CONTROL_PORT = 5556
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
 DEFAULT_BRB = Path(__file__).resolve().parent / "assets" / "brb-default.png"
+PIP_FRAMES_PORT = 9994   # one short line per second-camera frame, counted by the watchdog
+# Metadata only, so it works on graphics-chip frames: marks each frame, then prints the mark.
+PIP_COUNTER = ("metadata=mode=add:key=ezcam.pip:value=1,metadata=mode=print:key=ezcam.pip:"
+               f"file=udp\\\\://127.0.0.1\\\\:{PIP_FRAMES_PORT}?pkt_size=64")
 
 
 @dataclass(frozen=True)
 class Extras:
     pip_dev: str | None = None
+    pip_name: str | None = None
     pip_mode: Mode | None = None
     pip_hw_decode: bool = False
     pip_corner: str = "bottom-right"
@@ -114,7 +119,7 @@ def build_video_graph(main_chain: list[str], vaapi: bool, out_w: int, out_h: int
                      else f"format=nv12,hwupload,scale_vaapi=w={pw}:h={ph}")
         else:
             chain = f"scale={pw}:{ph}"
-        parts.append(f"[{idx}:v]{chain}[pip]")
+        parts.append(f"[{idx}:v]{chain},{PIP_COUNTER}[pip]")
         step(f"{{IN}}[pip]{overlay}=x={x}:y={y}{{OUT}}")
         idx += 1
     if extras.logo_path and extras.logo_size:

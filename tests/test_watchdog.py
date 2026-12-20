@@ -543,3 +543,24 @@ def test_a_restarted_stream_gets_the_full_grace_again():
     assert d.update(48, True, 900, started=2.0) is False      # 8 s in: still within its grace
     assert d.update(54, True, 900, started=2.0) is False      # 14 s in
     assert d.update(56, True, 900, started=2.0) is True       # 16 s in, nothing: now a stall
+
+
+def test_second_camera_frames_per_second():
+    from ezcam.watchdog import PipFrames
+    f = PipFrames()
+    assert f.rate(0.0) is None
+    frame = b"frame:1 pts:1 pts_time:0.03\nezcam.pip=1\n"
+    t = 0.0
+    for i in range(150):                    # 30 fps for 5 s, cut into small packets like FFmpeg's
+        data = frame
+        f.feed(data[:20], t)
+        f.feed(data[20:], t)
+        t += 1 / 30
+    assert f.rate(t) == 30.0
+    assert f.rate(t + 11) is None           # nothing for over 10 s: not running
+
+
+def test_health_line_names_the_second_camera_rate():
+    from ezcam.watchdog import health_line
+    assert "second camera 29.8 fps" in health_line({"stream": None, "pip_fps": 29.8})
+    assert "second camera" not in health_line({"stream": None, "pip_fps": None})

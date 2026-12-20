@@ -80,7 +80,8 @@ def health_summary(health: dict, now: float, max_age_s: float = 15) -> dict | No
             "stutter": bool(stream.get("stutter")), "restarts_last_hour": health.get("restarts_last_hour") or 0,
             "srt": health.get("srt") if isinstance(health.get("srt"), dict) else None,
             "mic_silent_s": health.get("mic_silent_s") or 0,
-            "twitch": health.get("twitch") if isinstance(health.get("twitch"), dict) else None}
+            "twitch": health.get("twitch") if isinstance(health.get("twitch"), dict) else None,
+            "pip_fps": round(health["pip_fps"], 1) if isinstance(health.get("pip_fps"), (int, float)) else None}
 
 
 def twitch_label(cfg: Config, state: dict | None) -> str:
@@ -183,6 +184,16 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "
                         "shows why.")
     chip = CHIPS.get(pipeline.get("encoder_driver"), "Intel")
+    pip = pipeline.get("pip") if isinstance(pipeline.get("pip"), dict) else None
+    pip_label = f"{pip['name']}, {pip['width']}x{pip['height']} @ {pip['fps']:g} fps" if pip else None
+    if health is not None:
+        health = dict(health, pip_expected_fps=pip["fps"] if pip else None)
+        if not pip:
+            health["pip_fps"] = None
+        got = health.get("pip_fps")
+        if pip and isinstance(got, (int, float)) and got < 0.85 * pip["fps"]:
+            warnings.append(f"The second camera ({pip['name']}) is delivering {got:.0f} of {pip['fps']:g} frames "
+                            "per second, so the corner picture stutters.")
     return {
         "stream_url": stream_address(cfg),
         "srt_url": srt_address(cfg),
@@ -218,5 +229,6 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "config_source": {"source": config_state.get("source", "default"),
                           "stick_label": config_state.get("stick_label")},
         "warnings": warnings,
+        "pip_label": pip_label,
         "health": health,
     }

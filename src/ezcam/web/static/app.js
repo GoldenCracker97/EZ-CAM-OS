@@ -55,6 +55,15 @@ async function refresh() {
     $("srt_note").hidden = !s.srt_note;
     $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
     $("resolution").textContent = s.resolution || "–";
+    $("pip_label").hidden = $("pip_label_dt").hidden = !s.pip_label;
+    $("pip_label").textContent = s.pip_label || "";
+    const ph = s.health || {}, pipShown = Boolean(s.pip_label);
+    $("health_pip").hidden = $("health_pip_label").hidden = !pipShown;
+    if (pipShown) {
+      $("health_pip").textContent = ph.pip_fps == null ? "waiting for its first frames"
+        : `${ph.pip_fps.toFixed(1)} of ${ph.pip_expected_fps} per second`;
+      $("health_pip").classList.toggle("warn", ph.pip_fps != null && ph.pip_fps < 0.85 * ph.pip_expected_fps);
+    }
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
     if (s.version) $("header_version").textContent = s.version;   // stays right if the page is open across an update
     $("encoder").textContent = s.encoder_label;

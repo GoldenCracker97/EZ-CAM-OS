@@ -427,6 +427,7 @@ def test_extras_from_settings(tmp_path):
     cfg = Config(pip_camera="HD Pro Webcam C920", logo_enabled=True, brb_enabled=True)
     ex = runner.extras_for(cfg, brio, [brio, c920], qm, HWDEC, overlays=over, brb_on=True)
     assert ex.pip_dev == "/dev/video2" and ex.pip_mode == Mode("MJPG", 1280, 720, 30.0) and ex.pip_hw_decode
+    assert ex.pip_name == "HD Pro Webcam C920"
     assert ex.logo_path == str(over / "logo.png") and ex.logo_size == (400, 200)
     assert ex.brb_on and ex.brb_path.endswith("brb-default.png")              # no card uploaded: the built-in one
     # The main camera can't also be the corner camera; a missing logo file means no logo.

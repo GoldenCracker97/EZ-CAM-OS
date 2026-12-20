@@ -125,7 +125,8 @@ def test_health_summary_rounds_for_the_page():
     assert health_summary(SNAP, now=1004.0) == {
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
-        "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None}
+        "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None,
+        "pip_fps": None}
 
 
 def test_health_summary_ignores_old_or_missing_numbers():
@@ -276,3 +277,22 @@ def test_connected_comes_from_outside_readers_when_known():
 def test_hevc_slow_fallback_is_explained():
     s = summary(dict(PIPE_CAMLINK, codec="h264", codec_slow=True))
     assert any("HEVC could not keep up" in w for w in s["warnings"])
+
+
+# ---------- second camera on the Live tab (v0.2.0) ----------
+
+PIP = {"name": "HD Pro Webcam C920", "width": 1280, "height": 720, "fps": 30.0}
+
+
+def test_second_camera_is_listed_with_its_frames():
+    snap = dict(SNAP, pip_fps=29.8)
+    s = summary(dict(PIPE_CAMLINK, pip=PIP), health=health_summary(snap, now=1004.0))
+    assert s["pip_label"] == "HD Pro Webcam C920, 1280x720 @ 30 fps"
+    assert s["health"]["pip_fps"] == 29.8 and s["health"]["pip_expected_fps"] == 30.0
+    assert summary()["pip_label"] is None
+
+
+def test_a_slow_second_camera_is_a_warning_naming_it():
+    snap = dict(SNAP, pip_fps=12.0)
+    s = summary(dict(PIPE_CAMLINK, pip=PIP), health=health_summary(snap, now=1004.0))
+    assert any("HD Pro Webcam C920" in w and "12 of 30" in w for w in s["warnings"])
