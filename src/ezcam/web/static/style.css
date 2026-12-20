@@ -98,3 +98,24 @@ table.report { width: 100%; border-collapse: collapse; font-size: .9rem; }
 table.report th, table.report td { text-align: right; padding: .3rem .4rem; border-bottom: 1px solid var(--line); }
 table.report tbody th { text-align: left; font-weight: 500; color: var(--muted); }
 table.report thead th { font-size: .75rem; color: var(--muted); font-weight: 600; }
+
+/* Drive space meter */
+.meter { display: flex; height: .8rem; border-radius: 4px; overflow: hidden; background: var(--line); margin: .3rem 0 .4rem; }
+.meter-rec { background: var(--accent); }
+.meter-other { background: var(--muted); opacity: .55; }
+
+/* Microphone level */
+.meter.level { position: relative; height: 1rem; }
+.meter-level { background: var(--on); transition: width .2s linear; }
+.meter.level.hot .meter-level { background: var(--warn); }
+.meter-peak { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); transition: left .2s linear; }
+.mic-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.mic-row .grow { flex: 1; min-width: 12rem; }
+button.on { background: var(--warn); color: #fff; border-color: var(--warn); }
+input[type=range] { accent-color: var(--accent); width: 100%; }
+
+/* Camera picture controls */
+.controls { display: grid; gap: .6rem 1.2rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); margin: .6rem 0; }
+.controls label { display: block; }
+.controls label.check { display: flex; }
+.presets { display: flex; gap: .5rem; flex-wrap: wrap; }

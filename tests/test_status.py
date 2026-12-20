@@ -125,7 +125,7 @@ def test_health_summary_rounds_for_the_page():
     assert health_summary(SNAP, now=1004.0) == {
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
-        "stutter": True, "restarts_last_hour": 0, "srt": None}
+        "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None}
 
 
 def test_health_summary_ignores_old_or_missing_numbers():
@@ -226,3 +226,20 @@ def test_health_summary_carries_the_srt_link():
     snap = dict(SNAP, srt={"viewers": 1, "resent": 12, "lost": 12, "dropped": 0, "rtt_ms": 4})
     assert health_summary(snap, now=1004.0)["srt"] == {"viewers": 1, "resent": 12, "lost": 12, "dropped": 0, "rtt_ms": 4}
     assert health_summary(SNAP, now=1004.0)["srt"] is None
+
+
+# ---------- a silent microphone (v0.1.9) ----------
+
+def test_silent_mic_is_warned_about():
+    h = {"camera_fps": 30.0, "encode_fps": 30.0, "repeated": 0, "dropped": 0, "seconds": 5, "stutter": False,
+         "expected_fps": 30.0, "restarts_last_hour": 0, "mic_silent_s": 75}
+    s = summary(health=h)
+    assert any(w.startswith("The microphone has been silent for over a minute") for w in s["warnings"])
+    assert not any("silent for over" in w for w in summary(health=dict(h, mic_silent_s=20))["warnings"])
+    assert not any("silent for over" in w for w in summary(cfg=Config(hostname="cam", mic_muted=True), health=h)["warnings"])
+    silent_audio = dict(PIPE_CAMLINK, audio={"kind": "silent", "name": None})
+    assert not any("silent for over" in w for w in summary(silent_audio, health=h)["warnings"])
+
+
+def test_muted_mic_shows_in_the_audio_row():
+    assert summary(cfg=Config(hostname="cam", mic_muted=True))["audio_label"] == "USB mic: Yeti (muted)"

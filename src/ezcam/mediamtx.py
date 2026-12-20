@@ -62,6 +62,19 @@ def publish_url(cfg: Config) -> str:
     return f"rtsp://127.0.0.1:{PLAIN_PORT}/camera"
 
 
+def _record_config(cfg: Config, data_ok: bool) -> str:
+    """Backup recording. With recording_mode "streaming" the watchdog switches it on and off
+    through the API as Streamlabs or OBS comes and goes."""
+    if not cfg.recording or not data_ok:
+        return "    record: false\n"
+    return (f"    record: {'true' if cfg.recording_mode == 'always' else 'false'}\n"
+            "    recordPath: /data/recordings/%path/%Y-%m-%d_%H-%M-%S-%f\n"
+            "    recordFormat: fmp4\n"
+            "    recordPartDuration: 1s\n"
+            f"    recordSegmentDuration: {cfg.recording_file_minutes}m\n"
+            f"    recordDeleteAfter: {cfg.recording_keep_hours}h\n")
+
+
 def stream_address(cfg: Config) -> str | None:
     """The RTSP address to show the user, or None when only SRT is offered. Uses the word
     PASSWORD, never the real one."""
@@ -72,7 +85,8 @@ def stream_address(cfg: Config) -> str | None:
     return f"{scheme}://{login}{cfg.hostname}.local:{port}/camera"
 
 
-def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> str:
+def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data_ok: bool = False) -> str:
+    """data_ok: the data partition is mounted, so recordings can go there (never into memory)."""
     if cfg.stream_password:
         viewers = f"  - user: {STREAM_USER}\n    pass: {json.dumps(cfg.stream_password)}\n"
     else:
@@ -133,8 +147,12 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> s
         "paths:\n"
         "  camera:\n"
         "    source: publisher\n"
+        # Keep the box's own timing (from its RTCP reports) instead of stamping packets on arrival:
+        # arrival stamping put the sound about 220 ms behind the picture for readers.
+        "    useAbsoluteTimestamp: true\n"
         + (f"    srtReadPassphrase: {json.dumps(cfg.stream_password)}\n"
            if cfg.stream_encryption and "srt" in protocols else "")
+        + _record_config(cfg, data_ok)
     )
 
 
@@ -169,7 +187,7 @@ def main() -> int:
     try:
         if cfg.stream_encryption:
             key, cert = ensure_certificate(directory, cfg.hostname)
-        text = render_config(cfg, key, cert)
+        text = render_config(cfg, key, cert, data_ok=os.path.ismount(SAVED_CONFIG.parent))
         MEDIAMTX_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         tmp = MEDIAMTX_CONFIG.with_name(MEDIAMTX_CONFIG.name + ".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

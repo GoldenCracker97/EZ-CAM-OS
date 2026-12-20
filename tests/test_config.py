@@ -314,3 +314,17 @@ def test_protocol_setting():
     assert r.config.protocol == "both" and any("protocol" in w for w in r.warnings)
     from ezcam.apply import actions_for
     assert actions_for({"protocol"}) == ["stream", "pipeline"]
+
+
+def test_extras_settings():
+    c = parse("").config
+    assert (c.pip_camera, c.pip_corner, c.pip_size_pct, c.logo_enabled, c.logo_corner, c.logo_size_pct, c.brb_enabled) == \
+        ("", "bottom-right", 25, False, "top-right", 12, False)
+    c = parse("pip_camera = HD Pro Webcam C920\npip_corner = top-left\npip_size_pct = 30\nlogo_enabled = yes\n"
+              "logo_corner = bottom-left\nlogo_size_pct = 20\nbrb_enabled = true").config
+    assert (c.pip_camera, c.pip_corner, c.pip_size_pct, c.logo_enabled, c.logo_corner, c.logo_size_pct, c.brb_enabled) == \
+        ("HD Pro Webcam C920", "top-left", 30, True, "bottom-left", 20, True)
+    for bad in ("pip_corner = middle", "pip_size_pct = 80", "logo_size_pct = 1", "brb_enabled = maybe"):
+        assert parse(bad).warnings, bad
+    from ezcam.apply import actions_for
+    assert actions_for({"pip_camera"}) == ["pipeline"] and actions_for({"brb_enabled"}) == ["pipeline"]

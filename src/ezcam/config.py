@@ -20,6 +20,25 @@ class Config:
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
     audio_delay_ms: int = 0
+    mic_gain_db: int = 0  # -20 to +20 dB, changed live
+    mic_muted: bool = False  # changed live
+    recording: bool = True  # keep the stream on the box's drive as a backup
+    recording_mode: str = "streaming"  # streaming: while Streamlabs or OBS is connected; always
+    recording_keep_hours: int = 8  # oldest recordings are deleted after this
+    recording_file_minutes: int = 10  # each recording file covers this long
+    recording_max_gb: int = 0  # 0: no cap other than keeping a tenth of the partition free
+    twitch_mode: str = "off"  # straight to Twitch: off, manual, backup or always
+    twitch_stream_key: str = ""  # never shown on the page
+    twitch_server: str = "rtmps://live.twitch.tv/app"
+    twitch_bitrate_mbps: int = 6
+    twitch_backup_minutes: int = 10  # backup stops after this long
+    pip_camera: str = ""  # a second camera in a corner: its name, or empty for none
+    pip_corner: str = "bottom-right"
+    pip_size_pct: int = 25  # its width, as a share of the picture's
+    logo_enabled: bool = False  # the logo uploaded on the page, in a corner
+    logo_corner: str = "top-right"
+    logo_size_pct: int = 12
+    brb_enabled: bool = False  # a Be right back button on the Live tab
     protocol: str = "both"  # what viewers can use: both, rtsp or srt
     srt_latency_ms: int = 300  # time SRT has to resend lost packets; more rides out longer WiFi dips
     video_codec: str = "h264"  # h264, or hevc (H.265): a better picture at the same bitrate  # holds the sound back to line it up with the picture
@@ -157,6 +176,90 @@ def parse(text: str) -> ParseResult:
             values["audio_delay_ms"] = int(v)
         else:
             bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
+
+    if "mic_gain_db" in raw:
+        v = raw["mic_gain_db"].strip()
+        if re.fullmatch(r"[+-]?\d{1,2}", v) and -20 <= int(v) <= 20:
+            values["mic_gain_db"] = int(v)
+        else:
+            bad("mic_gain_db", "must be a whole number of dB from -20 to 20")
+    if "mic_muted" in raw:
+        v = raw["mic_muted"].lower()
+        if v in _TRUE | _FALSE:
+            values["mic_muted"] = v in _TRUE
+        else:
+            bad("mic_muted", "must be true or false")
+
+    if "recording" in raw:
+        v = raw["recording"].lower()
+        if v in _TRUE | _FALSE:
+            values["recording"] = v in _TRUE
+        else:
+            bad("recording", "must be true or false")
+    if "recording_mode" in raw:
+        v = raw["recording_mode"].strip().lower()
+        if v in ("streaming", "always"):
+            values["recording_mode"] = v
+        else:
+            bad("recording_mode", "must be streaming or always")
+    for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 60, "minutes"),
+                                 ("recording_max_gb", 0, 2000, "GB")):
+        if key in raw:
+            v = raw[key]
+            if v.isascii() and v.isdigit() and low <= int(v) <= high:
+                values[key] = int(v)
+            else:
+                bad(key, f"must be a whole number of {unit} from {low} to {high}")
+
+    if "twitch_mode" in raw:
+        v = raw["twitch_mode"].strip().lower()
+        if v in ("off", "manual", "backup", "always"):
+            values["twitch_mode"] = v
+        else:
+            bad("twitch_mode", "must be off, manual, backup or always")
+    if "twitch_stream_key" in raw:
+        v = raw["twitch_stream_key"]
+        if re.fullmatch(r"[A-Za-z0-9_.?=&-]{0,200}", v):
+            values["twitch_stream_key"] = v
+        else:
+            bad("twitch_stream_key", "has characters a Twitch stream key never has")
+    if raw.get("twitch_server"):
+        v = raw["twitch_server"].strip()
+        if re.fullmatch(r"rtmps?://[A-Za-z0-9.:/_-]+", v):
+            values["twitch_server"] = v
+        else:
+            bad("twitch_server", "must start with rtmp:// or rtmps://")
+    for key, low, high, unit in (("twitch_bitrate_mbps", 1, 10, "Mbps"), ("twitch_backup_minutes", 1, 120, "minutes")):
+        if key in raw:
+            v = raw[key]
+            if v.isascii() and v.isdigit() and low <= int(v) <= high:
+                values[key] = int(v)
+            else:
+                bad(key, f"must be a whole number of {unit} from {low} to {high}")
+
+    if "pip_camera" in raw:
+        values["pip_camera"] = raw["pip_camera"].strip()
+    for key in ("pip_corner", "logo_corner"):
+        if key in raw:
+            v = raw[key].strip().lower().replace(" ", "-")
+            if v in ("top-left", "top-right", "bottom-left", "bottom-right"):
+                values[key] = v
+            else:
+                bad(key, "must be top-left, top-right, bottom-left or bottom-right")
+    for key, low, high in (("pip_size_pct", 10, 50), ("logo_size_pct", 3, 40)):
+        if key in raw:
+            v = raw[key]
+            if v.isascii() and v.isdigit() and low <= int(v) <= high:
+                values[key] = int(v)
+            else:
+                bad(key, f"must be a whole number (percent) from {low} to {high}")
+    for key in ("logo_enabled", "brb_enabled"):
+        if key in raw:
+            v = raw[key].lower()
+            if v in _TRUE | _FALSE:
+                values[key] = v in _TRUE
+            else:
+                bad(key, "must be true or false")
 
     if "protocol" in raw:
         v = raw["protocol"].strip().lower()
@@ -320,6 +423,9 @@ def to_text(cfg: Config) -> str:
         "# auto = USB mic if present, else the webcam's mic; none = silent;\n"
         "# or a microphone name as shown on the status page\n"
         f"{line('mic')}\n"
+        "# microphone gain in dB (-20 to 20) and mute: both change live, without a restart\n"
+        f"{line('mic_gain_db')}\n"
+        f"{line('mic_muted')}\n"
         "# auto = use whatever the camera reports\n"
         f"{line('framerate')}\n"
         "# holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture\n"
@@ -331,6 +437,32 @@ def to_text(cfg: Config) -> str:
         "# 8+ letters, numbers or . _ -  (the viewer user name is ezcam)\n"
         f"{line('stream_password')}\n"
         "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
+        "# backup recording on the box's drive: true or false\n"
+        f"{line('recording')}\n"
+        "# streaming = only while Streamlabs or OBS is connected (spares the drive); always\n"
+        f"{line('recording_mode')}\n"
+        "# hours to keep (1 to 168), minutes per file (1 to 60), space cap in GB (0 = none)\n"
+        f"{line('recording_keep_hours')}\n"
+        f"{line('recording_file_minutes')}\n"
+        f"{line('recording_max_gb')}\n"
+        "# a second camera in a corner (its name; empty = none), where (top-left, top-right, bottom-left,\n"
+        "# bottom-right) and how wide (10 to 50 percent of the picture)\n"
+        f"{line('pip_camera')}\n"
+        f"{line('pip_corner')}\n"
+        f"{line('pip_size_pct')}\n"
+        "# the logo uploaded on the status page, in a corner, 3 to 40 percent wide\n"
+        f"{line('logo_enabled')}\n"
+        f"{line('logo_corner')}\n"
+        f"{line('logo_size_pct')}\n"
+        "# a Be right back button on the Live tab (switches to a card without restarting the stream)\n"
+        f"{line('brb_enabled')}\n"
+        "# straight to Twitch from the box: off, manual (button on the page), backup (when Streamlabs or OBS\n"
+        "# drops out after streaming a while, for twitch_backup_minutes at most) or always\n"
+        f"{line('twitch_mode')}\n"
+        f"{line('twitch_stream_key')}\n"
+        f"{line('twitch_server')}\n"
+        f"{line('twitch_bitrate_mbps')}\n"
+        f"{line('twitch_backup_minutes')}\n"
         "# what Streamlabs or OBS can use: both, rtsp or srt (the other port is then closed)\n"
         f"{line('protocol')}\n"
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"

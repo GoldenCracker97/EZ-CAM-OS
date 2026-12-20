@@ -7,9 +7,14 @@ from .paths import FPS_LIMIT
 from .config import Config
 
 NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
-PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec"}
-STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol"}
+PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
+                 "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
+                 "brb_enabled"}
+STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol", "recording", "recording_mode",
+               "recording_keep_hours", "recording_file_minutes"}
 SSH_KEYS = {"ssh_enabled", "ssh_password"}
+MIC_KEYS = {"mic_gain_db", "mic_muted"}       # sent to the running stream, no restart
+TWITCH_KEYS = {"twitch_mode", "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes"}
 ALL_ACTIONS = ["network", "pipeline", "ssh"]
 
 
@@ -23,6 +28,10 @@ def actions_for(changed: set[str]) -> list[str]:
         actions.append("pipeline")
     if changed & SSH_KEYS:
         actions.append("ssh")
+    if changed & MIC_KEYS and "pipeline" not in actions:
+        actions.append("mic")
+    if changed & TWITCH_KEYS:
+        actions.append("twitch")
     return actions
 
 
@@ -36,6 +45,13 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
     if "pipeline" in actions:
         FPS_LIMIT.unlink(missing_ok=True)            # a settings change undoes a lowered frame rate
         run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if "twitch" in actions:
+        # A running Twitch output picks up the new key or bitrate; the watchdog starts or stops it.
+        run(["systemctl", "--no-block", "try-restart", "ezcam-twitch.service"])
+    if "mic" in actions:
+        from .control import set_mic
+
+        set_mic(cfg)
     if "ssh" in actions:
         if cfg.ssh_enabled:
             run(["chpasswd"], input=f"ezcam:{cfg.ssh_password}\n", text=True)

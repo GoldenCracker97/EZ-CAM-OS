@@ -6,6 +6,7 @@ import dataclasses
 import hmac
 import ipaddress
 import json
+import re
 import logging
 import time
 from pathlib import Path
@@ -15,6 +16,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from ..apply import actions_for
 from ..config import THEMES, Config, load_saved, parse, to_text
 from ..configsource import apply_text
+from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
 from ..report import ROWS as REPORT_ROWS, format_report
@@ -25,8 +27,15 @@ from ..update import BUSY_PHASES, NOT_READY
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
+RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
+PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
+OVERLAY_MAX_BYTES = 5 * 1024 * 1024
+BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
-                 "video_codec", "srt_latency_ms", "protocol",
+                 "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
+                 "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
+                 "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct", "brb_enabled",
+                 "recording_keep_hours", "recording_file_minutes", "recording_max_gb",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
                  "stream_encryption", "theme"}
@@ -126,7 +135,20 @@ def create_app(system) -> Flask:
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
-                           "protocol": cfg.protocol,
+                           "protocol": cfg.protocol, "recording": cfg.recording,
+                           "mic_gain_db": cfg.mic_gain_db, "mic_muted": cfg.mic_muted,
+                           "twitch_mode": cfg.twitch_mode, "twitch_key_set": bool(cfg.twitch_stream_key),
+                           "twitch_server": cfg.twitch_server, "twitch_bitrate_mbps": cfg.twitch_bitrate_mbps,
+                           "twitch_backup_minutes": cfg.twitch_backup_minutes,
+                           "pip_camera": cfg.pip_camera, "pip_corner": cfg.pip_corner, "pip_size_pct": cfg.pip_size_pct,
+                           "logo_enabled": cfg.logo_enabled, "logo_corner": cfg.logo_corner,
+                           "logo_size_pct": cfg.logo_size_pct, "brb_enabled": cfg.brb_enabled,
+                           "brb_on": bool(system.brb_state().get("on")),
+                           "logo_uploaded": (system.overlays_dir() / "logo.png").is_file(),
+                           "brb_uploaded": any(system.overlays_dir().glob("brb.*")),
+                           "recording_mode": cfg.recording_mode, "recording_keep_hours": cfg.recording_keep_hours,
+                           "recording_file_minutes": cfg.recording_file_minutes,
+                           "recording_max_gb": cfg.recording_max_gb,
                            "framerate": "auto" if cfg.framerate is None else str(cfg.framerate),
                            "camera": cfg.camera, "mic": cfg.mic, "theme": cfg.theme,
                            "stream_encryption": cfg.stream_encryption,
@@ -149,7 +171,7 @@ def create_app(system) -> Flask:
 
     def clean(values: dict) -> bool:
         """Only plain single-line text or numbers: a line break would add lines to ezcam.conf."""
-        return all(isinstance(v, bool) if k == "stream_encryption" else
+        return all(isinstance(v, bool) if k in BOOL_KEYS else
                    isinstance(v, (str, int, float)) and not isinstance(v, bool)
                    and not any(ord(c) < 32 or ord(c) == 127 for c in str(v)) for k, v in values.items())
 
@@ -245,6 +267,154 @@ def create_app(system) -> Flask:
         event("Update requested on the status page")
         system.start_update_install()
         return jsonify({"ok": True})
+
+    @app.get("/api/camera/controls")
+    def api_camera_controls():
+        name, controls = system.camera_controls()
+        return jsonify({"camera": name, "controls": controls})
+
+    @app.post("/api/camera/controls")
+    def api_camera_set():
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+        name, value = data.get("name"), data.get("value")
+        if name not in CAMERA_LABELS or isinstance(value, bool) or not re.fullmatch(r"-?\d+", str(value)):
+            return jsonify({"ok": False, "error": "Unknown control or value"}), 400
+        if not system.set_camera_control(name, int(value)):
+            return jsonify({"ok": False, "error": "The camera did not take that value"}), 409
+        return jsonify({"ok": True})
+
+    @app.post("/api/camera/controls/reset")
+    def api_camera_reset():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        return jsonify({"ok": bool(system.reset_camera_controls())})
+
+    @app.post("/api/camera/preset")
+    def api_camera_preset():
+        data = request.get_json(silent=True)
+        preset = data.get("preset") if isinstance(data, dict) else None
+        if preset not in PRESET_NAMES:
+            return jsonify({"ok": False, "error": "Unknown preset"}), 400
+        _name, controls = system.camera_controls()
+        for name, value in preset_values(preset, controls).items():
+            system.set_camera_control(name, value)
+        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60.
+        save({"framerate": "auto" if preset == "bright" else "30"})
+        event(f"Lighting preset: {PRESET_NAMES[preset]}")
+        return jsonify({"ok": True})
+
+    @app.post("/api/twitch")
+    def api_twitch():
+        data = request.get_json(silent=True)
+        action = data.get("action") if isinstance(data, dict) else None
+        if action not in ("start", "stop"):
+            return jsonify({"ok": False, "error": "Unknown action"}), 400
+        cfg = config()
+        if action == "start" and not cfg.twitch_stream_key:
+            return jsonify({"ok": False, "error": "Add your Twitch stream key under Settings first."}), 409
+        control = dict(system.twitch_control())
+        if action == "start":
+            control["manual"] = True
+        else:
+            control["manual"] = False
+            control["stop_backup"] = int(control.get("stop_backup") or 0) + 1     # also ends a running backup
+        system.set_twitch_control(control)
+        event("Go live on Twitch pressed on the status page" if action == "start"
+              else "Stop streaming to Twitch pressed on the status page")
+        return jsonify({"ok": True})
+
+    @app.get("/sync")
+    def sync_page():
+        return render_template("sync.html", theme=config().theme)
+
+    @app.post("/api/sync/start")
+    def api_sync_start():
+        if not system.start_sync(config()):
+            return jsonify({"ok": False, "error": "A test is already running, or the stream is not on."}), 409
+        return jsonify({"ok": True})
+
+    @app.get("/api/sync")
+    def api_sync():
+        return jsonify(system.sync_state())
+
+    @app.post("/api/sync/apply")
+    def api_sync_apply():
+        s = system.sync_state()
+        if s.get("state") != "done" or not isinstance(s.get("suggested_ms"), int):
+            return jsonify({"ok": False, "error": "There is no measured result to use."}), 409
+        out = save({"audio_delay_ms": str(s["suggested_ms"])})
+        if out.get("ok"):
+            event(f"Lip-sync test: sound delay set to {s['suggested_ms']} ms (measured {s['offset_ms']} ms)")
+        return jsonify(out), 200 if out.get("ok") else 400
+
+    @app.post("/api/overlay/<kind>")
+    def api_overlay_upload(kind: str):
+        if kind not in ("logo", "brb"):
+            return Response("Not found", status=404)
+        data = request.get_data(cache=False)
+        if len(data) > OVERLAY_MAX_BYTES:
+            return jsonify({"ok": False, "error": "The picture is over 5 MB."}), 413
+        is_png, is_jpeg = data.startswith(b"\x89PNG\r\n\x1a\n"), data.startswith(b"\xff\xd8\xff")
+        # A logo needs see-through parts, so PNG only; the card can also be a photo.
+        if not (is_png or (is_jpeg and kind == "brb")):
+            return jsonify({"ok": False, "error": "Use a PNG picture" + (" or a JPEG photo." if kind == "brb" else ".")}), 400
+        folder = system.overlays_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob(f"{kind}.*"):
+            old.unlink()
+        target = folder / f"{kind}.{'png' if is_png else 'jpg'}"
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        event(f"{'Logo' if kind == 'logo' else 'Be Right Back card'} uploaded on the status page")
+        system.run_actions(["pipeline"], config())       # the stream picks the new picture up
+        return jsonify({"ok": True})
+
+    @app.delete("/api/overlay/<kind>")
+    def api_overlay_remove(kind: str):
+        if kind not in ("logo", "brb"):
+            return Response("Not found", status=404)
+        for old in system.overlays_dir().glob(f"{kind}.*"):
+            old.unlink()
+        system.run_actions(["pipeline"], config())
+        return jsonify({"ok": True})
+
+    @app.post("/api/brb")
+    def api_brb():
+        data = request.get_json(silent=True)
+        on = data.get("on") if isinstance(data, dict) else None
+        if not isinstance(on, bool):
+            return jsonify({"ok": False, "error": "on must be true or false"}), 400
+        if not config().brb_enabled:
+            return jsonify({"ok": False, "error": "Turn on the Be right back button under Settings first."}), 409
+        system.set_brb_state({"on": on})             # kept for the next stream start
+        live = system.send_video_command(f"streamselect map {1 if on else 0}")
+        event("Be Right Back card shown" if on else "Be Right Back card hidden")
+        return jsonify({"ok": True, "live": live})
+
+    @app.get("/api/audio")
+    def api_audio():
+        """The mic level, polled a few times a second while the Live tab is open."""
+        a = system.audio_state()
+        if not isinstance(a.get("at"), (int, float)) or time.time() - a["at"] > 2:
+            return jsonify({"peak_db": None, "rms_db": None})
+        return jsonify({"peak_db": a.get("peak_db"), "rms_db": a.get("rms_db")})
+
+    @app.get("/api/recordings")
+    def api_recordings():
+        return jsonify({"files": system.recordings(), "disk": system.disk()})
+
+    @app.get("/recordings/<name>")
+    def recording_file(name: str):
+        # Only a recording's own name, never a path: nothing else on the drive can be fetched.
+        if not RECORDING_NAME.match(name):
+            return Response("Not found", status=404)
+        path = system.recordings_dir() / name
+        if not path.is_file():
+            return Response("Not found", status=404)
+        return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name)
 
     @app.get("/api/report")
     def api_report():
