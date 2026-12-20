@@ -243,8 +243,27 @@ $("update_install").addEventListener("click", async () => {
   setTimeout(refreshUpdate, 1500);
 });
 
-$("logs_box").addEventListener("toggle", async (e) => {
-  if (e.target.open) $("logs").textContent = await (await fetch("/api/logs")).text();
+let logsView = "timeline";
+async function loadLogs() {
+  if (!$("logs_box").open) return;
+  const query = logsView === "timeline" ? "?view=timeline" : "";
+  try {
+    $("logs").textContent = await (await fetch("/api/logs" + query)).text();
+  } catch (e) {
+    $("logs").textContent = "The logs could not be loaded.";
+  }
+}
+$("logs_box").addEventListener("toggle", loadLogs);
+for (const view of ["timeline", "details"]) {
+  $("logs_view_" + view).addEventListener("click", () => {
+    logsView = view;
+    $("logs_view_timeline").classList.toggle("on", view === "timeline");
+    $("logs_view_details").classList.toggle("on", view === "details");
+    loadLogs();
+  });
+}
+$("logs_span").addEventListener("change", (e) => {
+  $("logs_download").href = "/api/logs/download?span=" + encodeURIComponent(e.target.value);
 });
 
 Promise.all([loadCameras().catch(() => {}), loadMics().catch(() => {})]).then(refresh);

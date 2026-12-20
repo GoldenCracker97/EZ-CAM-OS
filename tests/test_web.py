@@ -58,8 +58,15 @@ class FakeSystem:
     def logs(self, lines):
         return "log line\n"
 
-    def full_logs(self):
-        return "full log line 1\nfull log line 2\n"
+    def log_chunks(self, span):
+        self.asked_span = span
+        return iter([b"full log line 1\n", b"full log line 2\n"])
+
+    def timeline(self, lines):
+        return "2026-12-20 07:34:54    Box started: version v0.1.3\n"
+
+    def devices_report(self):
+        return "USB devices:\n  1-2  0909:001c  AT2020USB+  (12 Mbit/s)\n"
 
     def run_actions(self, actions, cfg):
         self.actions.append(actions)
@@ -655,3 +662,37 @@ def test_saving_without_a_change_adds_nothing_to_the_timeline(client, fake, capl
     with caplog.at_level(logging.INFO):
         assert client.post("/api/settings", json={"video_bitrate_mbps": 8}).json["ok"]
     assert not any("Settings changed" in r.message for r in caplog.records)
+
+
+# ---------- kept logs: timeline, time span, connected devices ----------
+
+def test_logs_view_can_be_the_timeline(client):
+    assert client.get("/api/logs").get_data(as_text=True) == "log line\n"
+    r = client.get("/api/logs?view=timeline")
+    assert r.mimetype == "text/plain" and "Box started: version v0.1.3" in r.get_data(as_text=True)
+
+
+def test_log_download_has_devices_timeline_and_logs_in_that_order(client, fake):
+    body = client.get("/api/logs/download").get_data(as_text=True)
+    order = [body.index(h) for h in ("== Status ==", "== Update ==", "== Connected devices ==", "== Timeline ==",
+                                     "== Logs: the last 24 hours ==")]
+    assert order == sorted(order)
+    assert "AT2020USB+  (12 Mbit/s)" in body and "Box started: version v0.1.3" in body
+    assert body.endswith("full log line 1\nfull log line 2\n")
+    assert fake.asked_span == "day"
+
+
+def test_log_download_span_can_be_chosen(client, fake):
+    for span, title in (("boot", "since the box started"), ("week", "the last 7 days"), ("all", "everything kept")):
+        body = client.get(f"/api/logs/download?span={span}").get_data(as_text=True)
+        assert f"== Logs: {title} ==" in body and fake.asked_span == span
+    client.get("/api/logs/download?span=;rm").get_data()
+    assert fake.asked_span == "day"
+
+
+def test_page_offers_timeline_view_and_download_span(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="logs_view_timeline"' in page and 'id="logs_view_details"' in page
+    for span in ("boot", "day", "week", "all"):
+        assert f'<option value="{span}"' in page
+    assert "restarts and updates" in page

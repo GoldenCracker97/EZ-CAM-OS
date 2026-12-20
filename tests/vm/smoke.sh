@@ -133,6 +133,21 @@ done
 [[ "$(jq -r .config_source.source <<<"$status")" == saved ]] || { echo "FAIL: settings not kept after update"; echo "$status"; exit 1; }
 [[ "$(jq -r .stream_url <<<"$status")" == rtsps://ezcam:PASSWORD@smoketest.local:8322/camera ]] || { echo "FAIL: settings lost after update"; exit 1; }
 
+# Logs are kept on the data partition: this start must still show the start before it,
+# and say that the box was switched off without a shutdown (step 3 ended with the VM being killed).
+timeline() { curl -s -m 30 "http://127.0.0.1:18080/api/logs?view=timeline" || true; }
+starts=0
+for _ in $(seq 1 $((12 * slow))); do
+  starts=$(timeline | grep -c "Box started: version" || true)
+  (( starts >= 2 )) && break
+  sleep 5
+done
+(( starts >= 2 )) || { echo "FAIL: logs from before the restart were not kept"; timeline; curl -s -m 10 http://127.0.0.1:18080/api/logs | tail -40; exit 1; }
+timeline | grep -q "last shutdown was not clean" || { echo "FAIL: the unclean shutdown was not reported"; timeline; exit 1; }
+curl -s -m 60 "http://127.0.0.1:18080/api/logs/download?span=all" > "$work/all-logs.txt" || true
+grep -q "^== Connected devices ==" "$work/all-logs.txt" || { echo "FAIL: the log download has no device list"; exit 1; }
+[[ $(grep -c "Reached target .*Multi-User" "$work/all-logs.txt") -ge 2 ]] || { echo "FAIL: the log download does not hold the earlier start"; exit 1; }
+
 if [[ -z "$updates" ]]; then
   echo "==> Smoke test passed (self-update steps skipped: no test-updates folder given)"
   exit 0
@@ -165,6 +180,10 @@ wait_update 120 ".booted == \"$base_version\" and .accepted == \"$base_version\"
 start_install "$good"
 wait_update 900 ".booted == \"$good\" and .accepted == \"$good\"" || { echo "FAIL: the box is not running $good after the update"; exit 1; }
 [[ "$(curl -s -m 5 http://127.0.0.1:18080/api/status | jq -r .stream_url)" == rtsps://ezcam:PASSWORD@smoketest.local:8322/camera ]] || { echo "FAIL: settings lost after the self-update"; exit 1; }
+# The update restarted the box on purpose: the timeline keeps what happened before it, and that shutdown was clean.
+timeline | grep -q "Update to $good installed; restarting" || { echo "FAIL: logs from before the self-update were not kept"; timeline; exit 1; }
+timeline | grep -q "Box shutting down" || { echo "FAIL: the clean shutdown is missing from the timeline"; timeline; exit 1; }
+(( $(timeline | grep -c "last shutdown was not clean") == 1 )) || { echo "FAIL: a clean restart was reported as unclean"; timeline; exit 1; }
 
 echo "==> 6/6 Self-update to $bad, which never becomes healthy (must fall back to $good)"
 ln -sfn bad "$serve/current"

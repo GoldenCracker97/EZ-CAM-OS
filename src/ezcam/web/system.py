@@ -5,6 +5,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from ..events import IDENTIFIER
+from ..hwreport import devices_report, format_timeline, journal_args
 from ..apply import run_actions
 from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
@@ -65,9 +67,29 @@ class System:
         return _out(["journalctl", "-n", str(lines), "--no-pager", "-o", "short",
                      "-u", "ezcam-*", "-u", "mediamtx"], timeout=15) or "No logs available."
 
-    def full_logs(self) -> str:
-        """The whole journal since the box started (all services and the kernel)."""
-        return _out(["journalctl", "-b", "--no-pager", "-o", "short-iso"], timeout=60) or "No logs available.\n"
+    def timeline(self, lines: int) -> str:
+        """The newest timeline lines (see ezcam.events), across restarts."""
+        return format_timeline(_out(["journalctl", "-t", IDENTIFIER, "-n", str(lines), "--no-pager", "-o", "json"],
+                                    timeout=15))
+
+    def log_chunks(self, span: str):
+        """The whole journal for a time span (all services and the kernel), a piece at a time:
+        kept logs can be far too large to hold in memory."""
+        try:
+            proc = subprocess.Popen(["journalctl", *journal_args(span), "--no-pager", "-o", "short-iso"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            yield b"No logs available.\n"
+            return
+        try:
+            while chunk := proc.stdout.read(65536):
+                yield chunk
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def devices_report(self) -> str:
+        return devices_report(cameras=[(c.name, c.dev) for c in list_cameras()])
 
     def run_actions(self, actions, cfg) -> None:
         run_actions(actions, cfg)
