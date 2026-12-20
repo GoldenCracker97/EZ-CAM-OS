@@ -66,3 +66,40 @@ def test_bitrate():
     assert bitrate_mbps((0.0, 0), (2.0, 3_000_000)) == 12.0
     assert bitrate_mbps(None, (1.0, 5)) is None
     assert bitrate_mbps((1.0, 5), (1.0, 10)) is None
+
+
+def test_camera_audio_label():
+    s = summary(pipeline={**PIPE_CAMLINK, "audio": {"kind": "camera-audio", "name": "Cam Link 4K"}})
+    assert s["audio_label"] == "Camera audio: Cam Link 4K"
+
+
+def test_mic_off_label():
+    s = summary(pipeline={**PIPE_CAMLINK, "audio": {"kind": "silent", "name": None}, "audio_setting": "none"})
+    assert s["audio_label"] == "Microphone off (silent audio)"
+
+
+def test_audio_fallback_note():
+    assert summary()["audio_fallback_note"] is None
+    s = summary(pipeline={**PIPE_CAMLINK, "audio_fallback": True})
+    assert s["audio_fallback_note"] == "Chosen microphone not found, using automatic choice"
+
+
+def test_stream_address_and_preview_follow_security_settings():
+    s = summary(cfg=Config(hostname="cam"))
+    assert s["stream_url"] == "rtsp://cam.local:8554/camera" and s["preview_embedded"] is True
+    s = summary(cfg=Config(hostname="cam", stream_password="My-Stream_Pass.1", stream_encryption=True))
+    assert s["stream_url"] == "rtsps://ezcam:PASSWORD@cam.local:8322/camera"
+    assert s["preview_embedded"] is False and "My-Stream_Pass.1" not in str(s)
+
+
+def test_security_notes():
+    from ezcam.status import security_notes
+
+    open_notes = security_notes(Config())
+    assert len(open_notes) == 4
+    assert any("stream_password" in n for n in open_notes) and any("stream_encryption" in n for n in open_notes)
+    assert any("web_password" in n for n in open_notes) and any("setup_hotspot_password" in n for n in open_notes)
+    locked = Config(stream_password="My-Stream_Pass.1", stream_encryption=True, web_password="pagepass",
+                    setup_hotspot_password="not-the-default")
+    assert security_notes(locked) == []
+    assert summary(cfg=locked)["security_notes"] == []

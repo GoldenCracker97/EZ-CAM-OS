@@ -31,7 +31,7 @@ class Mic:
 
 @dataclass(frozen=True)
 class AudioSource:
-    kind: Literal["usb-mic", "webcam-mic", "silent"]
+    kind: Literal["usb-mic", "webcam-mic", "camera-audio", "silent"]
     mic: Mic | None
 
 
@@ -99,8 +99,6 @@ def list_mics(sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc")) ->
         if usb is None:
             continue
         vid, pid = _read(usb / "idVendor"), _read(usb / "idProduct")
-        if (vid, pid) in CAMLINK_IDS:
-            continue
         card_id = _read(node / "id") or _read(proc / "id")
         result.append(
             Mic(
@@ -130,13 +128,34 @@ def select_camera(cameras: list[Camera], setting: str) -> tuple[Camera | None, b
     return auto(), True
 
 
+def mic_kind(mic: Mic, cameras: list[Camera]) -> Literal["usb-mic", "webcam-mic", "camera-audio"]:
+    if (mic.vid, mic.pid) in CAMLINK_IDS:
+        return "camera-audio"  # the camera's own sound, carried over HDMI
+    if mic.usb_path in {c.usb_path for c in cameras}:
+        return "webcam-mic"
+    return "usb-mic"
+
+
 def select_audio(mics: list[Mic], camera: Camera | None, cameras: list[Camera]) -> AudioSource:
-    camera_paths = {c.usb_path for c in cameras}
+    """The automatic choice: a dedicated USB mic, else the selected webcam's mic, else silence."""
     for m in mics:
-        if m.usb_path not in camera_paths:
+        if mic_kind(m, cameras) == "usb-mic":
             return AudioSource("usb-mic", m)
     if camera is not None:
         for m in mics:
-            if m.usb_path == camera.usb_path:
+            if mic_kind(m, cameras) == "webcam-mic" and m.usb_path == camera.usb_path:
                 return AudioSource("webcam-mic", m)
     return AudioSource("silent", None)
+
+
+def choose_audio(mics: list[Mic], camera: Camera | None, cameras: list[Camera],
+                 setting: str) -> tuple[AudioSource, bool]:
+    """Apply the `mic` setting. The bool is True when a named mic wasn't found and auto was used."""
+    if setting.lower() == "auto":
+        return select_audio(mics, camera, cameras), False
+    if setting.lower() == "none":
+        return AudioSource("silent", None), False
+    for m in mics:
+        if m.name.lower() == setting.lower():
+            return AudioSource(mic_kind(m, cameras), m), False
+    return select_audio(mics, camera, cameras), True

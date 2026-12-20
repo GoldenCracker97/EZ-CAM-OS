@@ -12,11 +12,19 @@ video_bitrate_mbps = 12
 # auto = Cam Link if present, else first webcam;
 # or a camera name as shown on the status page
 camera = auto
+# auto = USB mic if present, else the webcam's mic; none = silent;
+# or a microphone name as shown on the status page
+mic = auto
 # auto = use whatever the camera reports
 framerate = auto
 setup_hotspot_password = ezcamsetup
 # empty = no password on the status page
 web_password =
+# empty = anyone on your network can watch the stream;
+# 8+ letters, numbers or . _ -  (the viewer user name is ezcam)
+stream_password =
+# true = encrypt the stream on your network (the address changes to rtsps://...:8322)
+stream_encryption = false
 ssh_enabled = false
 # needed (8+ characters) when ssh_enabled = true; user name is ezcam
 ssh_password =

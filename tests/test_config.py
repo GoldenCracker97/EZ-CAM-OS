@@ -168,3 +168,48 @@ def test_camera_name_with_hash_round_trips():
 
 def test_quoted_value_keeps_hash_and_allows_trailing_comment():
     assert parse('wifi_ssid=x\ncamera = "Cam #1"   # the good one\n').config.camera == "Cam #1"
+
+
+def test_mic_setting_defaults_and_normalises():
+    assert parse("wifi_ssid=x\n").config.mic == "auto"
+    assert parse("wifi_ssid=x\nmic = AUTO\n").config.mic == "auto"
+    assert parse("wifi_ssid=x\nmic = None\n").config.mic == "none"
+    r = parse("wifi_ssid=x\nmic = AT2020USB+\n")
+    assert r.config.mic == "AT2020USB+" and not any("mic" in w.split(":")[0] for w in r.warnings)
+
+
+def test_mic_setting_round_trips_and_is_in_the_file():
+    c = Config(wifi_ssid="x", mic="HD Pro Webcam C920")
+    assert parse(to_text(c)).config == c
+    assert "\nmic = auto\n" in to_text(Config())
+    assert changed_keys(Config(), Config(mic="none")) == {"mic"}
+
+
+def test_empty_mic_falls_back_with_warning():
+    r = parse("wifi_ssid=x\nmic =\n")
+    assert r.config.mic == "auto" and any(w.startswith("mic:") for w in r.warnings)
+
+
+def test_stream_security_defaults_off():
+    c = parse("wifi_ssid=x\n").config
+    assert c.stream_password == "" and c.stream_encryption is False
+
+
+def test_stream_password_and_encryption_parse_and_round_trip():
+    r = parse("wifi_ssid=x\nstream_password = My-Stream_Pass.1\nstream_encryption = yes\n")
+    assert r.config.stream_password == "My-Stream_Pass.1" and r.config.stream_encryption is True
+    assert not [w for w in r.warnings if "stream" in w]
+    assert parse(to_text(r.config)).config == r.config
+    assert "\nstream_password =\n" in to_text(Config()) and "\nstream_encryption = false\n" in to_text(Config())
+
+
+def test_invalid_stream_password_is_ignored_with_clear_warning():
+    for bad_pw in ("short", "has space in it", "bad#chars!!", "x" * 65):
+        r = parse(f"wifi_ssid=x\nstream_password = {bad_pw}\n")
+        assert r.config.stream_password == "", bad_pw
+        assert any(w.startswith("stream_password") and "NO password" in w for w in r.warnings), bad_pw
+
+
+def test_bad_stream_encryption_value_falls_back():
+    r = parse("wifi_ssid=x\nstream_encryption = maybe\n")
+    assert r.config.stream_encryption is False and any("stream_encryption" in w for w in r.warnings)

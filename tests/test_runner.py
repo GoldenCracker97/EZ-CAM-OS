@@ -146,3 +146,35 @@ def test_encoder_does_not_wait_long_after_boot(monkeypatch, tmp_path):
     _enc_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(runner, "probe", lambda: SW)
     runner._encoder(exists=lambda p: False, now=lambda: 500.0, sleep=lambda s: pytest.fail("must not wait"))
+
+
+WEBCAM_MIC = Mic("C920", "HD Pro Webcam C920", "plughw:CARD=C920,DEV=0", "1-2", "046d", "085e")
+
+
+def test_plan_uses_chosen_mic_over_automatic():
+    p = plan_pipeline(Config(mic="HD Pro Webcam C920"), [WEBCAM], [USBMIC, WEBCAM_MIC], qm_webcam, SW)
+    assert p.state["audio"] == {"kind": "webcam-mic", "name": "HD Pro Webcam C920"}
+    assert "plughw:CARD=C920,DEV=0" in p.command
+    assert p.state["audio_fallback"] is False and p.state["audio_setting"] == "HD Pro Webcam C920"
+
+
+def test_plan_mic_none_is_silent():
+    p = plan_pipeline(Config(mic="none"), [WEBCAM], [USBMIC], qm_webcam, SW)
+    assert p.state["audio"]["kind"] == "silent" and "anullsrc=channel_layout=stereo:sample_rate=48000" in p.command
+    assert p.state["audio_setting"] == "none"
+
+
+def test_plan_missing_mic_falls_back_and_says_so():
+    p = plan_pipeline(Config(mic="Gone Mic"), [WEBCAM], [USBMIC], qm_webcam, SW)
+    assert p.state["audio"]["kind"] == "usb-mic" and p.state["audio_fallback"] is True
+
+
+def test_plan_default_state_has_audio_fields():
+    p = plan_pipeline(Config(), [], [], qm_empty, SW)
+    assert p.state["audio_fallback"] is False and p.state["audio_setting"] == "auto"
+
+
+def test_plan_publishes_over_tls_when_encryption_is_on():
+    p = plan_pipeline(Config(stream_encryption=True), [WEBCAM], [], qm_webcam, SW)
+    assert p.command[-1] == "rtsps://127.0.0.1:8322/camera"
+    assert plan_pipeline(Config(), [WEBCAM], [], qm_webcam, SW).command[-1] == "rtsp://127.0.0.1:8554/camera"

@@ -60,4 +60,9 @@ Most checks use the status page (`http://ezcam.local`). A few use SSH: set `ssh_
 - [ ] **Power cut:** pull the box's power mid-stream and plug it back in. The box starts by itself, and the stream returns within about 2 minutes.
 - [ ] **Webcam:** plug in a USB webcam with the Cam Link unplugged; it's used automatically. Pick it from the Camera dropdown with both plugged in.
 - [ ] **SD card settings:** put `ezcam.conf` on an SD card in the slot, with no USB stick. The status page shows the settings came from it.
+- [ ] **Mic chooser:** with a USB mic and a webcam plugged in, pick the webcam's mic in the Microphone dropdown; the Audio row changes to it after the stream restarts. Pick "No microphone" and the stream goes silent. Pick Automatic and the USB mic returns.
+- [ ] **Cam Link audio:** with the T7 on the Cam Link, "Cam Link 4K (camera's HDMI audio)" is listed, and choosing it carries the camera's own sound.
+- [ ] **Stream password:** set `stream_password`. OBS/Streamlabs with the old address shows nothing; with `rtsp://ezcam:PASSWORD@ezcam.local:8554/camera` the picture returns.
+- [ ] **Stream encryption:** set `stream_encryption = true`. The address `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` plays in OBS and in **Streamlabs** (not yet confirmed anywhere), and `rtsp://ezcam.local:8554/camera` no longer connects. Note the NUC's CPU use with encryption on.
+- [ ] **Protected preview:** with either setting on, the status page shows "Open preview"; the new tab asks for `ezcam` and the stream password.
 - [ ] **Onboard mic ignored:** with no USB mic, the status page shows "No mic (silent audio)", never the NUC's headphone/mic jack.

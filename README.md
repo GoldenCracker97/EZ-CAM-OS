@@ -108,6 +108,55 @@ camera = HD Pro Webcam C920
 
 If the chosen camera is unplugged, the box switches back to the automatic choice and says so on the status page.
 
+## Choosing the microphone
+
+By default the box picks the microphone itself: a dedicated **USB mic** if one is plugged in, otherwise the **webcam's built-in mic**, otherwise silent audio. To override that, use the **Microphone** dropdown on the status page, or set it in `ezcam.conf`:
+
+```
+mic = HD Pro Webcam C920
+```
+
+- `mic = auto` is the default behaviour above.
+- `mic = none` sends silent audio, for when the mic is on the streaming computer instead.
+- With a Cam Link, the camera's own sound (carried over HDMI) appears in the list as **Cam Link 4K**. Automatic never picks it.
+
+If the chosen microphone is unplugged, the box switches back to the automatic choice and says so on the status page. Changing the microphone restarts the stream for a few seconds.
+
+## Security
+
+Out of the box, anyone on your home network can watch the stream and open the status page. The box can't be reached from the internet unless you forward a port to it on your router (don't). To lock it down, add these to `ezcam.conf`:
+
+```
+stream_password = MyStreamPass1
+stream_encryption = true
+web_password = MyPagePass
+setup_hotspot_password = MyHotspotPass
+```
+
+| Setting | What it protects |
+|---|---|
+| `stream_password` | Watching the stream needs the user name `ezcam` and this password. Use 8 or more letters, numbers or `. _ -`. |
+| `stream_encryption` | The stream is encrypted on your network, so captured traffic can't be watched. |
+| `web_password` | The status page asks for this password (any user name). |
+| `setup_hotspot_password` | Replaces the public default password of the `EZCam-Setup` hotspot. |
+
+The stream address changes with these settings. The status page always shows the right one:
+
+| Settings | Address for Streamlabs / OBS |
+|---|---|
+| neither | `rtsp://ezcam.local:8554/camera` |
+| password | `rtsp://ezcam:PASSWORD@ezcam.local:8554/camera` |
+| encryption | `rtsps://ezcam.local:8322/camera` |
+| both | `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` |
+
+Replace `PASSWORD` with your stream password. Keep `rtsp_transport=tcp` in the FFmpeg Options.
+
+With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. With encryption, the browser warns once about the box's own certificate; that is expected, because the box makes its certificate itself.
+
+The **Security** card on the status page lists which of these are still open.
+
+What this does not cover: the status page itself is not encrypted, and `ezcam.conf` (with your WiFi password) is stored as plain text on the stick and on the box.
+
 ## If the box can't join your WiFi
 
 About 90 seconds after starting without a network, the box creates its own WiFi network:
@@ -144,7 +193,7 @@ Open **http://ezcam.local**:
 | Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |
 | Streamlabs: Not connected | Check the address in your Media Source (see step 5). |
 
-**Recent logs** at the bottom of the status page show what the box is doing.
+**Recent logs** at the bottom of the status page show what the box is doing. **Restart the box**, just above them, reboots it without pulling the power.
 
 ## Settings reference
 
@@ -156,9 +205,12 @@ Open **http://ezcam.local**:
 | `hostname` | `ezcam` | The box's name: `http://<hostname>.local`. |
 | `video_bitrate_mbps` | `12` | Stream quality, 1–50. Lower it if the picture stutters over weak WiFi. |
 | `camera` | `auto` | `auto`, or a camera name as shown on the status page. |
+| `mic` | `auto` | `auto`, `none` (silent), or a microphone name as shown on the status page. |
 | `framerate` | `auto` | `auto`, or a number up to 60. |
 | `setup_hotspot_password` | `ezcamsetup` | Password of the `EZCam-Setup` hotspot (8+ characters). |
 | `web_password` | (none) | Password for the status page. Any user name works. |
+| `stream_password` | (none) | Password for watching the stream (user name `ezcam`). 8+ letters, numbers or `. _ -`. |
+| `stream_encryption` | `false` | `true` encrypts the stream; the address becomes `rtsps://…:8322/camera`. |
 | `ssh_enabled` / `ssh_password` | `false` | Remote login for troubleshooting (user `ezcam`). |
 
 The box also reads `ezcam.conf.txt`, uppercase `EZCAM.CONF`, Windows (CRLF) line endings and files saved by Notepad.

@@ -27,6 +27,7 @@ code { font-size: 1rem; padding: .4rem .6rem; border: 1px solid var(--line); bor
 label { display: grid; gap: .25rem; margin-bottom: .75rem; font-size: .9rem; }
 input, select { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
 button { font: inherit; font-weight: 600; padding: .45rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+button.quiet { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .hint { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
 a { color: var(--accent); }
 pre { white-space: pre-wrap; font-size: .75rem; max-height: 24rem; overflow: auto; }

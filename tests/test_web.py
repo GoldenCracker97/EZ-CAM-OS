@@ -41,6 +41,9 @@ class FakeSystem:
     def cameras(self):
         return [WEBCAM]
 
+    def mics(self):
+        return [("AT2020USB+", "usb-mic"), ("Cam Link 4K", "camera-audio")]
+
     def hotspot_active(self):
         return self.hotspot
 
@@ -180,7 +183,8 @@ def test_status_includes_saved_settings(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", camera="HD Pro Webcam C920",
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
-    assert s == {"wifi_ssid": "Home", "hostname": "ezcam", "video_bitrate_mbps": 20, "camera": "HD Pro Webcam C920"}
+    assert s == {"wifi_ssid": "Home", "hostname": "ezcam", "video_bitrate_mbps": 20,
+                 "camera": "HD Pro Webcam C920", "mic": "auto"}
 
 
 def test_control_characters_rejected(client, fake):
@@ -192,3 +196,96 @@ def test_control_characters_rejected(client, fake):
 
 def test_non_text_setting_values_rejected(client):
     assert client.post("/api/settings", json={"camera": {"a": 1}}).status_code == 400
+
+
+def test_wifi_status_never_triggers_a_scan(monkeypatch):
+    """`nmcli device wifi` rescans by default when results are >30 s old, which stalls the stream."""
+    from ezcam.web import system as websystem
+
+    seen = []
+
+    def fake_out(args, timeout=10):
+        seen.append(args)
+        return "yes:Home:70\n"
+
+    monkeypatch.setattr(websystem, "_out", fake_out)
+    assert websystem.System().wifi_status() == {"ssid": "Home", "signal": 70}
+    cmd = seen[0]
+    assert cmd[cmd.index("--rescan") + 1] == "no"
+
+
+def test_request_log_is_quiet():
+    import logging
+
+    from ezcam.web import quiet_request_log
+
+    logging.getLogger("werkzeug").setLevel(logging.INFO)
+    quiet_request_log()
+    assert logging.getLogger("werkzeug").level == logging.WARNING
+
+
+def test_mics_list(client):
+    data = client.get("/api/mics").json
+    assert data[0] == {"name": "auto", "kind": "auto"} and data[-1] == {"name": "none", "kind": "none"}
+    assert {"name": "AT2020USB+", "kind": "usb-mic"} in data
+    assert {"name": "Cam Link 4K", "kind": "camera-audio"} in data
+
+
+def test_save_mic_setting(client, fake):
+    r = client.post("/api/settings", json={"mic": "AT2020USB+"})
+    assert r.json["ok"] and fake.actions == [["pipeline"]]
+    assert load_saved(fake.saved).config.mic == "AT2020USB+"
+    assert client.get("/api/status").json["settings"]["mic"] == "AT2020USB+"
+
+
+def test_status_page_has_mic_dropdown(client):
+    assert b'id="mic_select"' in client.get("/", headers={"Host": "192.168.1.50"}).data
+
+
+def test_reboot_needs_confirmation(client, fake):
+    assert client.post("/api/reboot", json={}).status_code == 400
+    assert client.post("/api/reboot", data="confirm=true").status_code == 400   # plain form posts are refused
+    assert not fake.rebooted
+
+
+def test_reboot_restarts_the_box(client, fake):
+    r = client.post("/api/reboot", json={"confirm": True})
+    assert r.json == {"ok": True} and fake.rebooted
+
+
+def test_reboot_respects_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.post("/api/reboot", json={"confirm": True}).status_code == 401
+    assert not fake.rebooted
+
+
+def test_status_page_has_restart_button(client):
+    assert b'id="reboot"' in client.get("/", headers={"Host": "192.168.1.50"}).data
+
+
+def test_preview_is_embedded_when_stream_is_open(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b'<iframe src="http://192.168.1.50:8889/camera"' in page
+
+
+def test_preview_is_a_link_when_stream_is_protected(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1", stream_encryption=True)))
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b"<iframe" not in page and b'href="https://192.168.1.50:8889/camera"' in page
+    assert b"My-Stream_Pass.1" not in page and b"ezcam" in page
+
+
+def test_password_only_preview_link_stays_http(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b'href="http://192.168.1.50:8889/camera"' in page
+
+
+def test_status_never_returns_the_stream_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
+    body = client.get("/api/status").get_data(as_text=True)
+    assert "My-Stream_Pass.1" not in body and "security_notes" in body
+
+
+def test_stream_password_cannot_be_set_from_the_web_form(client):
+    assert client.post("/api/settings", json={"stream_password": "My-Stream_Pass.1"}).status_code == 400

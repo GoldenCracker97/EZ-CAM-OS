@@ -7,6 +7,8 @@ StartLimitIntervalSec=0
 [Service]
 ExecStart=/usr/bin/python3 -m ezcam.runner
 Restart=always
+# FFmpeg exits with 255 when stopped by a signal; that is a normal stop, not a failure.
+SuccessExitStatus=255
 RestartSec=2
 RestartSteps=4
 RestartMaxDelaySec=10

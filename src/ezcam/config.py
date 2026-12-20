@@ -20,9 +20,12 @@ class Config:
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
     camera: str = "auto"
+    mic: str = "auto"  # auto, none, or a microphone name
     framerate: int | None = None  # None means auto
     setup_hotspot_password: str = "ezcamsetup"
     web_password: str = ""
+    stream_password: str = ""
+    stream_encryption: bool = False
     ssh_enabled: bool = False
     ssh_password: str = ""
 
@@ -39,10 +42,12 @@ VERBATIM_KEYS = {
     "wifi_password",
     "setup_hotspot_password",
     "web_password",
+    "stream_password",
     "ssh_password",
 }
 _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
+_STREAM_PASSWORD_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 _QUOTED_RE = re.compile(r'^"(.*)"\s*(#.*)?$')
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0"}
@@ -137,6 +142,13 @@ def parse(text: str) -> ParseResult:
         else:
             values["camera"] = "auto" if v.lower() == "auto" else v
 
+    if "mic" in raw:
+        v = raw["mic"]
+        if not v:
+            bad("mic", "is empty")
+        else:
+            values["mic"] = v.lower() if v.lower() in ("auto", "none") else v
+
     if "framerate" in raw:
         v = raw["framerate"]
         if v.lower() == "auto":
@@ -155,6 +167,23 @@ def parse(text: str) -> ParseResult:
 
     if "web_password" in raw:
         values["web_password"] = raw["web_password"]
+
+    if raw.get("stream_password"):
+        v = raw["stream_password"]
+        if _STREAM_PASSWORD_RE.match(v):
+            values["stream_password"] = v
+        else:
+            warnings.append("stream_password must be 8-64 letters, numbers or . _ - ; "
+                            "it was ignored, so the stream has NO password")
+
+    if "stream_encryption" in raw:
+        v = raw["stream_encryption"].lower()
+        if v in _TRUE:
+            values["stream_encryption"] = True
+        elif v in _FALSE:
+            values["stream_encryption"] = False
+        else:
+            bad("stream_encryption", "must be true or false")
 
     if "ssh_password" in raw:
         values["ssh_password"] = raw["ssh_password"]
@@ -219,11 +248,19 @@ def to_text(cfg: Config) -> str:
         "# auto = Cam Link if present, else first webcam;\n"
         "# or a camera name as shown on the status page\n"
         f"{line('camera')}\n"
+        "# auto = USB mic if present, else the webcam's mic; none = silent;\n"
+        "# or a microphone name as shown on the status page\n"
+        f"{line('mic')}\n"
         "# auto = use whatever the camera reports\n"
         f"{line('framerate')}\n"
         f"{line('setup_hotspot_password')}\n"
         "# empty = no password on the status page\n"
         f"{line('web_password')}\n"
+        "# empty = anyone on your network can watch the stream;\n"
+        "# 8+ letters, numbers or . _ -  (the viewer user name is ezcam)\n"
+        f"{line('stream_password')}\n"
+        "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
+        f"{line('stream_encryption')}\n"
         f"{line('ssh_enabled')}\n"
         "# needed (8+ characters) when ssh_enabled = true; user name is ezcam\n"
         f"{line('ssh_password')}\n"

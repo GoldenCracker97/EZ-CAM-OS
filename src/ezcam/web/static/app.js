@@ -17,7 +17,7 @@ async function refresh() {
     $("stream_url").textContent = s.stream_url;
     $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
     $("resolution").textContent = s.resolution || "–";
-    $("audio").textContent = s.audio_label;
+    $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
     $("encoder").textContent = s.encoder_label;
     $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
     $("streamlabs").textContent = s.streamlabs_connected ? "Connected" : "Not connected";
@@ -28,6 +28,9 @@ async function refresh() {
     $("uptime").textContent = fmtUptime(s.uptime_s);
     const w = $("warnings");
     w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+    const notes = s.security_notes || [];
+    $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+    $("security_ok").hidden = notes.length > 0;
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       const form = $("settings"), sel = $("camera_select");
@@ -38,6 +41,11 @@ async function refresh() {
         sel.add(new Option(`${s.settings.camera} (not connected)`, s.settings.camera));
       }
       sel.value = s.settings.camera;
+      const mic = $("mic_select");
+      if (![...mic.options].some((o) => o.value === s.settings.mic)) {
+        mic.add(new Option(`${s.settings.mic} (not connected)`, s.settings.mic));
+      }
+      mic.value = s.settings.mic;
       settingsLoaded = true;
     }
   } catch (e) {
@@ -53,6 +61,19 @@ async function loadCameras() {
     const o = document.createElement("option");
     o.value = c.name;
     o.textContent = c.kind === "auto" ? "Automatic (Cam Link first)" : `${c.name} (${c.kind === "camlink" ? "Cam Link" : "webcam"})`;
+    return o;
+  }));
+}
+
+const MIC_LABELS = {"webcam-mic": " (webcam)", "camera-audio": " (camera's HDMI audio)", "usb-mic": ""};
+
+async function loadMics() {
+  const mics = await (await fetch("/api/mics")).json();
+  $("mic_select").replaceChildren(...mics.map((m) => {
+    const o = document.createElement("option");
+    o.value = m.name;
+    o.textContent = m.kind === "auto" ? "Automatic (USB mic first)"
+      : m.kind === "none" ? "No microphone (silent)" : m.name + (MIC_LABELS[m.kind] || "");
     return o;
   }));
 }
@@ -77,6 +98,7 @@ $("copy").addEventListener("click", async () => {
 });
 
 $("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
+$("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
 
 $("settings").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -89,9 +111,23 @@ $("settings").addEventListener("submit", (e) => {
   f.wifi_password.value = "";
 });
 
+$("reboot").addEventListener("click", async () => {
+  if (!confirm("Restart the box now? The stream stops for about a minute.")) return;
+  const out = $("reboot_result");
+  try {
+    const r = await fetch("/api/reboot", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({confirm: true})});
+    const data = await r.json();
+    out.textContent = data.ok ? "Restarting… this page reconnects by itself in about a minute."
+      : (data.error || "Could not restart.");
+  } catch (e) {
+    out.textContent = "Could not reach the box.";
+  }
+});
+
 $("logs_box").addEventListener("toggle", async (e) => {
   if (e.target.open) $("logs").textContent = await (await fetch("/api/logs")).text();
 });
 
-loadCameras().catch(() => {}).then(refresh);
+Promise.all([loadCameras().catch(() => {}), loadMics().catch(() => {})]).then(refresh);
 setInterval(refresh, 2000);

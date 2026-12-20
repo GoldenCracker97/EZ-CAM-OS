@@ -43,17 +43,16 @@ def test_preset_enables_services():
     assert "disable ssh.service" in t
 
 
-def test_mediamtx_config():
-    y = (EXTRA / "etc/mediamtx.yml").read_text()
-    assert "rtspAddress: :8554" in y and "apiAddress: 127.0.0.1:9997" in y and "webrtcAddress: :8889" in y
-    assert re.search(r"paths:\s*\n\s+camera:\s*\n\s+source: publisher", y)
-    assert "rtmp: false" in y and "hls: false" in y and "srt: false" in y
+def test_mediamtx_config_is_generated_before_start():
+    t = (UNITS / "mediamtx.service").read_text()
+    assert "ExecStartPre=/usr/bin/python3 -m ezcam.mediamtx" in t
+    assert "ExecStart=/usr/local/bin/mediamtx /run/ezcam/mediamtx.yml" in t
+    assert "ezcam-config.service" in t.split("After=")[1].splitlines()[0]
+    assert not (EXTRA / "etc/mediamtx.yml").exists()      # no static, unprotected config to fall back to
 
 
-def test_mediamtx_publish_only_from_box():
-    y = (EXTRA / "etc/mediamtx.yml").read_text()
-    publish_block = y.split("- action: publish")[0].rsplit("- user:", 1)[1]
-    assert '127.0.0.1' in publish_block
+def test_openssl_is_in_the_image():
+    assert "\n        openssl\n" in (SYS / "mkosi.conf").read_text()
 
 
 def test_fstab_data_partition():
@@ -120,3 +119,8 @@ def test_release_attaches_sample_settings_file():
     t = (ROOT / ".github/workflows/ci.yml").read_text()
     assert 'cp src/ezcam/ezcam.conf.example "$RUNNER_TEMP/ezcam.conf"' in t
     assert 'gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" --clobber' in t
+
+
+def test_stopping_the_stream_on_purpose_is_not_a_failure():
+    # FFmpeg exits with 255 when it is stopped by a signal (a restart, a camera or mic change).
+    assert "SuccessExitStatus=255" in (UNITS / "ezcam-pipeline.service").read_text()

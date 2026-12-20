@@ -1,0 +1,141 @@
+"""Write MediaMTX's config from the saved settings: `python3 -m ezcam.mediamtx`.
+
+Runs as the pre-start step of mediamtx.service, so every (re)start of the
+stream server picks up the current stream password and encryption setting.
+If the config can't be produced, nothing is written and the server does not
+start: a protected stream must never fall back to an open one.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+from pathlib import Path
+
+from .config import Config, load_saved
+from .paths import MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
+
+log = logging.getLogger("ezcam.mediamtx")
+
+STREAM_USER = "ezcam"
+PLAIN_PORT, TLS_PORT = 8554, 8322
+
+
+def publish_url(cfg: Config) -> str:
+    """Where the box's own FFmpeg publishes."""
+    if cfg.stream_encryption:
+        return f"rtsps://127.0.0.1:{TLS_PORT}/camera"
+    return f"rtsp://127.0.0.1:{PLAIN_PORT}/camera"
+
+
+def stream_address(cfg: Config) -> str:
+    """The address to show the user. Uses the word PASSWORD, never the real one."""
+    scheme, port = ("rtsps", TLS_PORT) if cfg.stream_encryption else ("rtsp", PLAIN_PORT)
+    login = f"{STREAM_USER}:PASSWORD@" if cfg.stream_password else ""
+    return f"{scheme}://{login}{cfg.hostname}.local:{port}/camera"
+
+
+def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path) -> str:
+    if cfg.stream_password:
+        viewers = f"  - user: {STREAM_USER}\n    pass: {json.dumps(cfg.stream_password)}\n"
+    else:
+        viewers = "  - user: any\n    pass:\n"
+    encrypted = cfg.stream_encryption
+    return (
+        "# Written by EZ-RTSP-OS at each start of the stream server. Do not edit.\n"
+        "logLevel: info\n"
+        "\n"
+        "authMethod: internal\n"
+        "authInternalUsers:\n"
+        "  # Only the box itself may publish the stream or use the API.\n"
+        "  - user: any\n"
+        "    pass:\n"
+        '    ips: ["127.0.0.1", "::1"]\n'
+        "    permissions:\n"
+        "      - action: publish\n"
+        "      - action: api\n"
+        "  # Who may watch.\n"
+        f"{viewers}"
+        "    ips: []\n"
+        "    permissions:\n"
+        "      - action: read\n"
+        "\n"
+        "api: true\n"
+        "apiAddress: 127.0.0.1:9997\n"
+        "\n"
+        "rtsp: true\n"
+        "rtspTransports: [tcp, udp]\n"
+        f'rtspEncryption: "{"strict" if encrypted else "no"}"\n'
+        f"rtspAddress: :{PLAIN_PORT}\n"
+        f"rtspsAddress: :{TLS_PORT}\n"
+        f"rtspServerKey: {key_path}\n"
+        f"rtspServerCert: {cert_path}\n"
+        "\n"
+        "rtmp: false\n"
+        "hls: false\n"
+        "srt: false\n"
+        "moq: false\n"
+        "\n"
+        "webrtc: true\n"
+        "webrtcAddress: :8889\n"
+        f"webrtcEncryption: {'true' if encrypted else 'false'}\n"
+        f"webrtcServerKey: {key_path}\n"
+        f"webrtcServerCert: {cert_path}\n"
+        "\n"
+        "paths:\n"
+        "  camera:\n"
+        "    source: publisher\n"
+    )
+
+
+def tls_dir() -> Path:
+    """Keep the certificate on the data partition so it survives restarts and updates."""
+    data = SAVED_CONFIG.parent
+    return (data if os.path.ismount(data) else RUN_DIR) / "tls"
+
+
+def ensure_certificate(directory: Path, hostname: str, run=subprocess.run) -> tuple[Path, Path]:
+    """Make a self-signed certificate once; later calls reuse it."""
+    directory = Path(directory)
+    key, cert = directory / "server.key", directory / "server.crt"
+    if key.exists() and cert.exists() and key.stat().st_size and cert.stat().st_size:
+        return key, cert
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+    result = run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
+                  "-keyout", str(key), "-out", str(cert), "-subj", f"/CN={hostname}.local"],
+                 capture_output=True, timeout=120)
+    if result.returncode != 0 or not key.exists() or not cert.exists():
+        raise RuntimeError("could not create the stream certificate")
+    os.chmod(key, 0o600)
+    return key, cert
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    cfg = load_saved(SAVED_CONFIG).config
+    directory = tls_dir()
+    key, cert = directory / "server.key", directory / "server.crt"
+    try:
+        if cfg.stream_encryption:
+            key, cert = ensure_certificate(directory, cfg.hostname)
+        text = render_config(cfg, key, cert)
+        MEDIAMTX_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        tmp = MEDIAMTX_CONFIG.with_name(MEDIAMTX_CONFIG.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, MEDIAMTX_CONFIG)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        log.error("Stream server settings could not be written (%s); the stream stays off", e)
+        MEDIAMTX_CONFIG.unlink(missing_ok=True)
+        return 1
+    log.info("Stream server: password %s, encryption %s",
+             "on" if cfg.stream_password else "off", "on" if cfg.stream_encryption else "off")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

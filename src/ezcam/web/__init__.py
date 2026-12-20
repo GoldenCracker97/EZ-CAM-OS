@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import hmac
+import logging
 import time
 from pathlib import Path
 
@@ -12,15 +13,21 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from ..apply import actions_for
 from ..config import load_saved, to_text
 from ..configsource import apply_text
+from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, summarize
 
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "video_bitrate_mbps", "hostname", "camera"}
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "video_bitrate_mbps", "hostname", "camera", "mic"}
 CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt",
                  "/library/test/success.html"]
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
 STICK_FAILED = ("Your USB stick or SD card couldn't be updated, so it will override this change "
                 "next time it's plugged in.")
+
+
+def quiet_request_log() -> None:
+    """Keep per-request lines (the page polls every 2 s) out of the box's logs."""
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
 def create_app(system) -> Flask:
@@ -55,7 +62,13 @@ def create_app(system) -> Flask:
         cfg = config()
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid)
-        return render_template("status.html", host=bare_host(), hostname=cfg.hostname)
+        scheme = "https" if cfg.stream_encryption else "http"
+        return render_template("status.html", host=bare_host(), hostname=cfg.hostname,
+                               stream_url=stream_address(cfg),
+                               preview_url=f"{scheme}://{bare_host()}:8889/camera",
+                               preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
+                               stream_protected=bool(cfg.stream_password),
+                               stream_encrypted=cfg.stream_encryption)
 
     @app.get("/api/status")
     def api_status():
@@ -69,13 +82,20 @@ def create_app(system) -> Flask:
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate)
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "hostname": cfg.hostname,
-                           "video_bitrate_mbps": cfg.video_bitrate_mbps, "camera": cfg.camera}
+                           "video_bitrate_mbps": cfg.video_bitrate_mbps, "camera": cfg.camera,
+                           "mic": cfg.mic}
         return jsonify(out)
 
     @app.get("/api/cameras")
     def api_cameras():
         return jsonify([{"name": "auto", "kind": "auto"}] +
                        [{"name": c.name, "kind": c.kind} for c in system.cameras()])
+
+    @app.get("/api/mics")
+    def api_mics():
+        return jsonify([{"name": "auto", "kind": "auto"}] +
+                       [{"name": name, "kind": kind} for name, kind in system.mics()] +
+                       [{"name": "none", "kind": "none"}])
 
     def clean(values: dict) -> bool:
         """Only plain single-line text or numbers: a line break would add lines to ezcam.conf."""
@@ -113,6 +133,16 @@ def create_app(system) -> Flask:
         out = save(values, apply=False)
         system.reboot_soon()
         return jsonify(out)
+
+    @app.post("/api/reboot")
+    def api_reboot():
+        # Only a JSON request with an explicit confirmation: a link or a plain form on
+        # some other web page must not be able to restart the box.
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        system.reboot_soon()
+        return jsonify({"ok": True})
 
     @app.get("/api/logs")
     def api_logs():
