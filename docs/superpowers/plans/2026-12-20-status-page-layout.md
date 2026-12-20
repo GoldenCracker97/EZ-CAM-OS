@@ -168,3 +168,43 @@ def test_view_switch_sets_cookie_and_returns_home(client):
 - [ ] **Step 4: Run all tests** (both ways) — Expected: pass.
 
 - [ ] **Step 5: Commit** ("Status page: layout checks at iPhone 16 and desktop sizes; README pictures").
+
+---
+
+## Part 2: v0.2.0 additions
+
+**Spec:** `docs/superpowers/specs/2026-12-20-v020-additions-design.md`. These tasks come before Task 1 above
+(the page tasks then lay the new controls out with everything else).
+
+### Task A: Camera and mic lists update themselves
+- Test (`tests/test_web.py`): `/api/status` has `devices == {"cameras": [names], "mics": [names]}`.
+- `app.js`: keep the last `devices` JSON; when it changes, rerun `loadCameras()` / `loadMics()` (they keep the choice).
+- Commit.
+
+### Task B: Second camera measured and shown on the Live tab
+- Tests: `graph.build_video_graph` adds `metadata=mode=add:key=ezcam.pip:value=1,metadata=mode=print:key=ezcam.pip:file=udp\\://127.0.0.1\\:9994?pkt_size=64` to the PiP branch only; `watchdog.PipFrames.rate(now)` returns packets per second over the last 5 s and `None` when none for 10 s; the health snapshot gets `pip_fps` and `pip_expected_fps`; `status.summarize` returns `pip_label` ("<name>, 1280x720 @ 30 fps") and a stutter warning naming the second camera when `pip_fps < 0.85 * expected` for a report.
+- Runner state: `pipeline.state["pip"] = {"name", "width", "height", "fps"}` when PiP is on.
+- Page: Status card row "Second camera", Box health row "Second camera frames" (hidden when no PiP).
+- Commit.
+
+### Task C: Frame rate per camera
+- Tests (`tests/test_camctl.py`, `tests/test_runner.py`, `tests/test_web.py`): `camctl.save_framerate(key, value|None)` / `camctl.saved_framerate(key) -> int | None` in the same store (key `"framerate"` under the camera; never sent to v4l2-ctl); `plan_pipeline` uses the camera's saved frame rate before `cfg.framerate`; `POST /api/camera/framerate {"value": "auto"|24..60}` saves for the current camera and restarts the stream; presets `dim`/`night` set 30 for the current camera only (no longer the general setting); `/api/camera/controls` returns `framerate`.
+- Page: "Frame rate for this camera" select on the Camera picture card.
+- Commit.
+
+### Task D: WiFi band
+- Tests: config `wifi_band` in (`auto`, `2.4`, `5`), default `auto`, bad value warned; `ezcam.conf.example` documents it; `network.wifi_keyfile` (or the function writing the profile) writes `band=a` for 5, `band=bg` for 2.4, nothing for auto; it is in the web settings keys and a change applies the network action.
+- Page: select on the WiFi card.
+- Commit.
+
+### Task E: Go back to an older version
+- Tests (`tests/test_update.py`, fakes for `bootctl`, lsblk, GitHub):
+  - `older_releases(env, cfg, build) -> list[str]`: releases older than the running one with all files attached, newest first, at most 10.
+  - `previous_on_box(env, booted) -> str | None`: the other version whose boot file exists and whose slot carries its label.
+  - `go_back(env, cfg, build, version)`: if `version == previous_on_box`: no download; else download and write into the spare slot like `install` (no "newer" check; never the running version); then `bootctl set-oneshot <id>` (id from `bootctl list --json=short` by path), write `/data/update/going-back.json` `{"target", "from"}`, reboot. Refused while busy or on trial.
+  - `install` no longer prunes a boot file named in a going-back note.
+  - `bless`: booted == target and healthy → remove other boot files, clear note, event "Went back to vX"; booted == from → event "Going back to vX did not work; still on vY", clear note.
+  - Web: `POST /api/update/go-back {"version", "confirm": true}`; `/api/update` adds `previous` and `older`.
+- Page: Update card: "Go back to vX" button and an older-version select + Install.
+- VM test (`tests/vm/smoke.sh`): after the self-update step, go back to the previous version; wait until booted and accepted.
+- Commit.
