@@ -95,6 +95,9 @@ preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -u 'ezcam:Smoke-Test_1.p
 if curl -s -m 30 http://127.0.0.1:18080/api/logs/download | grep -E "(boot|efi)\.(auto)?mount"; then
   echo "FAIL: the system mounted the boot partition by itself"; fail=1
 fi
+if curl -s -m 30 http://127.0.0.1:18080/api/logs/download | grep -q "serial-getty@ttyS0"; then
+  echo "FAIL: a login prompt was started on the serial console"; fail=1
+fi
 [[ $fail == 0 ]] || exit 1
 
 echo "==> 4/6 Updating over the existing install, then booting without the stick"

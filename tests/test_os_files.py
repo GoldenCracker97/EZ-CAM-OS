@@ -180,3 +180,10 @@ def test_readme_pictures_exist():
     readme = (ROOT / "README.md").read_text()
     pictures = re.findall(r'<img src="([^"]+)"', readme)
     assert pictures and all((ROOT / p).is_file() for p in pictures)
+
+
+def test_no_login_prompt_on_the_serial_console():
+    # The kernel logs to ttyS0 (console=), which makes systemd start a login prompt there. A box
+    # without a serial port restarts it every 10 s and fills the logs.
+    assert "systemctl mask serial-getty@ttyS0.service" in (SYS / "mkosi.postinst.chroot").read_text()
+    assert 'grep -q "serial-getty@ttyS0"' in (ROOT / "tests/vm/smoke.sh").read_text()

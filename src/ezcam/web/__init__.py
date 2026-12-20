@@ -17,7 +17,7 @@ from ..config import Config, load_saved, parse, to_text
 from ..configsource import apply_text
 from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
-from ..status import bitrate_mbps, summarize
+from ..status import bitrate_mbps, health_summary, summarize
 from ..update import BUSY_PHASES, NOT_READY
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
@@ -114,7 +114,8 @@ def create_app(system) -> Flask:
             sample["prev"] = cur
         cfg = config()
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
-                        system.wifi_status(), system.uptime_s(), bitrate)
+                        system.wifi_status(), system.uptime_s(), bitrate,
+                        health=health_summary(system.health_state(), time.time()))
         out["version"] = system.version()
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps,
@@ -242,7 +243,8 @@ def create_app(system) -> Flask:
         """Everything needed to look into a problem, as one text file. No passwords."""
         cfg = config()
         status = summarize(cfg, system.pipeline_state(), system.config_state(), system.path_info(),
-                           system.wifi_status(), system.uptime_s(), None)
+                           system.wifi_status(), system.uptime_s(), None,
+                           health=health_summary(system.health_state(), time.time()))
         stamp = time.strftime("%Y%m%d-%H%M%S")
         text = (
             "EZ-RTSP-OS logs\n"

@@ -1,5 +1,5 @@
 from ezcam.config import Config
-from ezcam.status import bitrate_mbps, summarize
+from ezcam.status import bitrate_mbps, health_summary, summarize
 
 PIPE_CAMLINK = {
     "camera": {"id": "x", "name": "Cam Link 4K", "kind": "camlink", "width": 1920, "height": 1080,
@@ -15,7 +15,8 @@ CFG_STATE = {"source": "usb", "stick_label": "STICK", "warnings": ["w1"]}
 
 def summary(pipeline=PIPE_CAMLINK, path_info=None, cfg=Config(hostname="cam"), **kw):
     return summarize(cfg, pipeline, kw.get("config_state", CFG_STATE), path_info,
-                     kw.get("wifi", {"ssid": "Home", "signal": 70}), 12.0, kw.get("bitrate", 11.94))
+                     kw.get("wifi", {"ssid": "Home", "signal": 70}), 12.0, kw.get("bitrate", 11.94),
+                     health=kw.get("health"))
 
 
 def test_streaming_summary():
@@ -111,3 +112,46 @@ def test_security_notes_point_at_the_settings_on_the_page():
     notes = security_notes(Config())
     assert len(notes) == 4
     assert all("Settings" in n and "_" not in n for n in notes)
+
+
+# ---------- box health ----------
+
+SNAP = {"at": 1000.0, "cpu_percent": 55.2, "temp_c": 44.4, "mem_used_mb": 2000, "mem_total_mb": 8000, "wifi_dbm": -40,
+        "stream": {"camera_fps": 24.04, "encode_fps": 30.0, "repeated": 30, "dropped": 0, "seconds": 5,
+                   "stutter": True, "expected_fps": 30}}
+
+
+def test_health_summary_rounds_for_the_page():
+    assert health_summary(SNAP, now=1004.0) == {
+        "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
+        "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
+        "stutter": True}
+
+
+def test_health_summary_ignores_old_or_missing_numbers():
+    assert health_summary(SNAP, now=1020.0) is None        # the watchdog stopped writing
+    assert health_summary({}, now=1000.0) is None
+    assert health_summary({"at": "soon"}, now=1000.0) is None
+
+
+def test_health_summary_without_a_stream():
+    h = health_summary({**SNAP, "stream": None}, now=1000.0)
+    assert h["cpu_percent"] == 55 and h["camera_fps"] is None and h["stutter"] is False
+
+
+def test_stutter_is_a_warning_that_names_the_cause():
+    slow_camera = summary(health=health_summary(SNAP, now=1000.0))
+    assert slow_camera["warnings"] == ["w1", "The picture is stuttering: the camera is delivering 24 of 30 "
+                                             "frames per second."]
+    slow_box = dict(SNAP, stream={**SNAP["stream"], "camera_fps": 30.0, "encode_fps": 21.2, "repeated": 0})
+    assert summary(health=health_summary(slow_box, now=1000.0))["warnings"][-1] == (
+        "The picture is stuttering: the box is encoding 21 of 30 frames per second.")
+    other = dict(SNAP, stream={**SNAP["stream"], "camera_fps": 30.0, "dropped": 12, "repeated": 0})
+    assert summary(health=health_summary(other, now=1000.0))["warnings"][-1] == (
+        "The picture is stuttering: 0 frames repeated, 12 dropped in the last 5 seconds.")
+
+
+def test_no_stutter_warning_when_smooth_or_unknown():
+    smooth = dict(SNAP, stream={**SNAP["stream"], "stutter": False})
+    assert summary(health=health_summary(smooth, now=1000.0))["warnings"] == ["w1"]
+    assert summary()["warnings"] == ["w1"] and summary()["health"] is None

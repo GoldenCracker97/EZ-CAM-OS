@@ -29,6 +29,15 @@ async function refresh() {
     $("uptime").textContent = fmtUptime(s.uptime_s);
     const w = $("warnings");
     w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+    const h = s.health || {};
+    const frames = $("health_frames");
+    frames.textContent = h.camera_fps == null ? "–"
+      : `${h.camera_fps}${h.expected_fps ? " of " + h.expected_fps : ""} per second` + (h.stutter ? " (stuttering)" : "");
+    frames.className = h.stutter ? "bad" : "";
+    $("health_cpu").textContent = h.cpu_percent == null ? "–" : `${h.cpu_percent}%`;
+    $("health_temp").textContent = h.temp_c == null ? "–" : `${h.temp_c} °C`;
+    $("health_mem").textContent = h.mem_used_mb == null ? "–"
+      : `${(h.mem_used_mb / 1024).toFixed(1)} of ${(h.mem_total_mb / 1024).toFixed(1)} GB`;
     const notes = s.security_notes || [];
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;

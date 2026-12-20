@@ -27,6 +27,40 @@ def bitrate_mbps(prev: tuple[float, int] | None, cur: tuple[float, int]) -> floa
     return (cur[1] - prev[1]) * 8 / (cur[0] - prev[0]) / 1_000_000
 
 
+def health_summary(health: dict, now: float, max_age_s: float = 15) -> dict | None:
+    """The watchdog's newest numbers, rounded for the page; None when it has stopped reporting."""
+    at = health.get("at")
+    if not isinstance(at, (int, float)) or now - at > max_age_s:
+        return None
+    stream = health.get("stream") or {}
+
+    def whole(key):
+        return round(health[key]) if isinstance(health.get(key), (int, float)) else None
+
+    def tenth(key):
+        return round(stream[key], 1) if isinstance(stream.get(key), (int, float)) else None
+
+    return {"cpu_percent": whole("cpu_percent"), "temp_c": whole("temp_c"),
+            "mem_used_mb": whole("mem_used_mb"), "mem_total_mb": whole("mem_total_mb"),
+            "camera_fps": tenth("camera_fps"), "encode_fps": tenth("encode_fps"),
+            "expected_fps": stream.get("expected_fps"), "repeated": stream.get("repeated"),
+            "dropped": stream.get("dropped"), "seconds": stream.get("seconds"),
+            "stutter": bool(stream.get("stutter"))}
+
+
+def stutter_warning(health: dict | None) -> str | None:
+    if not health or not health["stutter"]:
+        return None
+    expected, camera, encode = health["expected_fps"], health["camera_fps"], health["encode_fps"]
+    if expected and encode is not None and encode < 0.9 * expected:
+        why = f"the box is encoding {encode:.0f} of {expected:g} frames per second."
+    elif expected and camera is not None and camera < 0.97 * expected:
+        why = f"the camera is delivering {camera:.0f} of {expected:g} frames per second."
+    else:
+        why = f"{health['repeated']} frames repeated, {health['dropped']} dropped in the last {health['seconds']} seconds."
+    return "The picture is stuttering: " + why
+
+
 def security_notes(cfg: Config) -> list[str]:
     """What is still open, in plain words. Empty when every protection is on."""
     notes = []
@@ -42,7 +76,7 @@ def security_notes(cfg: Config) -> list[str]:
 
 
 def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict | None,
-              wifi: dict | None, uptime_s: float, bitrate: float | None) -> dict:
+              wifi: dict | None, uptime_s: float, bitrate: float | None, health: dict | None = None) -> dict:
     camera = pipeline.get("camera")
     if path_info and path_info.get("ready"):
         camera_status = "streaming"
@@ -69,6 +103,10 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         audio_label = "No mic (silent audio)"
 
     readers = (path_info or {}).get("readers") or []
+    warnings = list(config_state.get("warnings") or [])
+    stutter = stutter_warning(health)
+    if stutter:
+        warnings.append(stutter)
     return {
         "stream_url": stream_address(cfg),
         "stream_protected": bool(cfg.stream_password),
@@ -91,5 +129,6 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "uptime_s": uptime_s,
         "config_source": {"source": config_state.get("source", "default"),
                           "stick_label": config_state.get("stick_label")},
-        "warnings": list(config_state.get("warnings") or []),
+        "warnings": warnings,
+        "health": health,
     }

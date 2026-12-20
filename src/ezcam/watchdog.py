@@ -6,12 +6,15 @@ logs stutter: repeated or dropped frames, with what the box was doing then.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 import subprocess
 import time
 
-from .health import HealthMonitor, ProgressListener, cpu_percent, max_temp_c, read_cpu_times, wifi_level_dbm
-from .paths import PIPELINE_STATE
+from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
+                     wifi_level_dbm)
+from .paths import HEALTH_STATE, PIPELINE_STATE
 from .state import read_json
 from .status import fetch_path_info
 
@@ -66,6 +69,8 @@ class HealthReporter:
         self.quiet_s = quiet_s
         self.last_at: float | None = None
         self.cpu_before = None
+        self.page_cpu_before = None
+        self.expected_fps = None
 
     def _read(self, path: str) -> str:
         try:
@@ -82,11 +87,35 @@ class HealthReporter:
             return []
         at, report = got
         self.last_at = at
+        self.expected_fps = expected_fps
         cpu_now = read_cpu_times(self._read("/proc/stat"))
         cpu = cpu_percent(self.cpu_before, cpu_now)
         self.cpu_before = cpu_now
         return self.monitor.feed(at, report, expected_fps=expected_fps, cpu=cpu, temp=self.temp(),
                                  wifi=wifi_level_dbm(self._read("/proc/net/wireless")))
+
+
+    def snapshot(self, wall_now: float) -> dict:
+        """The numbers the status page shows: the box right now, and the stream's newest interval."""
+        cpu_now = read_cpu_times(self._read("/proc/stat"))
+        cpu = cpu_percent(self.page_cpu_before, cpu_now)
+        self.page_cpu_before = cpu_now
+        mem = mem_used_mb(self._read("/proc/meminfo"))
+        stream = self.monitor.latest
+        return {"at": wall_now, "cpu_percent": cpu, "temp_c": self.temp(),
+                "mem_used_mb": mem[0] if mem else None, "mem_total_mb": mem[1] if mem else None,
+                "wifi_dbm": wifi_level_dbm(self._read("/proc/net/wireless")),
+                "stream": dict(stream, expected_fps=self.expected_fps) if stream else None}
+
+
+def write_snapshot(snapshot: dict, path=HEALTH_STATE) -> None:
+    """Plain write: the file is tiny, lives in memory (/run) and is rewritten every few seconds."""
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(snapshot))
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def main() -> int:
@@ -108,10 +137,11 @@ def main() -> int:
             subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
         if listener is None:
             time.sleep(INTERVAL_S)
-            continue
-        got = listener.wait(INTERVAL_S)              # this is also the pause between checks
-        for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
-            log.info(line)
+        else:
+            got = listener.wait(INTERVAL_S)          # this is also the pause between checks
+            for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
+                log.info(line)
+        write_snapshot(reporter.snapshot(time.time()))
 
 
 if __name__ == "__main__":

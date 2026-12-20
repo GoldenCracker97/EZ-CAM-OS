@@ -77,6 +77,8 @@ class FakeFiles:
             return STAT.format(busy=self.busy, idle=self.idle)
         if path == "/proc/net/wireless":
             return WIRELESS
+        if path == "/proc/meminfo":
+            return "MemTotal: 8192000 kB\nMemAvailable: 6144000 kB\n"
         raise OSError(path)
 
 
@@ -118,3 +120,37 @@ def test_health_reporter_survives_unreadable_files():
     for t in range(0, 61, 5):
         rep.step(float(t), (float(t), report(t * 30)), None)
     assert rep.step(65.0, (65.0, report(1800 + 150, dup=40)), None) == ["Stutter: 40 frames repeated, 0 dropped in 5s"]
+
+
+def test_snapshot_for_the_status_page_has_box_and_stream_numbers():
+    files = FakeFiles()
+    rep = HealthReporter(read_text=files.read, temp=lambda: 44.4)
+    first = rep.snapshot(1000.0)
+    assert first["cpu_percent"] is None and first["stream"] is None      # nothing to compare with yet
+    files.tick(55, 45)
+    rep.step(0.0, (0.0, report(0)), 30)
+    rep.step(5.0, (5.0, report(150)), 30)
+    snap = rep.snapshot(1002.0)
+    assert snap == {"at": 1002.0, "cpu_percent": 55.0, "temp_c": 44.4, "mem_used_mb": 2000, "mem_total_mb": 8000,
+                    "wifi_dbm": -61,
+                    "stream": {"camera_fps": 30.0, "encode_fps": 30.0, "repeated": 0, "dropped": 0, "seconds": 5,
+                               "stutter": False, "expected_fps": 30}}
+
+
+def test_snapshot_has_no_stream_numbers_once_the_stream_stopped():
+    files = FakeFiles()
+    rep = HealthReporter(read_text=files.read, temp=lambda: None)
+    rep.step(0.0, (0.0, report(0)), 30)
+    rep.step(5.0, (5.0, report(150)), 30)
+    assert rep.snapshot(1.0)["stream"] is not None
+    rep.step(30.0, None, 30)
+    assert rep.snapshot(2.0)["stream"] is None
+
+
+def test_snapshot_survives_unreadable_files():
+    def broken(path):
+        raise OSError(path)
+
+    snap = HealthReporter(read_text=broken, temp=lambda: None).snapshot(5.0)
+    assert snap == {"at": 5.0, "cpu_percent": None, "temp_c": None, "mem_used_mb": None, "mem_total_mb": None,
+                    "wifi_dbm": None, "stream": None}

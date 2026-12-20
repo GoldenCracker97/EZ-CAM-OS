@@ -23,6 +23,7 @@ class FakeSystem:
         self.update = {}
         self.update_checks = 0
         self.update_installs = 0
+        self.health = {}
 
     def saved_config_path(self):
         return self.saved
@@ -41,6 +42,9 @@ class FakeSystem:
 
     def uptime_s(self):
         return 5.0
+
+    def health_state(self):
+        return self.health
 
     def cameras(self):
         return [WEBCAM]
@@ -553,3 +557,21 @@ def test_release_whose_files_are_not_ready_is_checked_again_soon(client, fake):
     fake.update["checked_at"] = time.time() - 60
     client.get("/api/update")
     assert fake.update_checks == 1
+
+
+# ---------- box health ----------
+
+def test_status_has_box_health_when_the_watchdog_reports(client, fake):
+    assert client.get("/api/status").get_json()["health"] is None
+    fake.health = {"at": time.time(), "cpu_percent": 55.2, "temp_c": 44.4, "mem_used_mb": 2000, "mem_total_mb": 8000,
+                   "wifi_dbm": -40, "stream": {"camera_fps": 24.0, "encode_fps": 30.0, "repeated": 30, "dropped": 0,
+                                               "seconds": 5, "stutter": True, "expected_fps": 30}}
+    s = client.get("/api/status").get_json()
+    assert s["health"]["cpu_percent"] == 55 and s["health"]["camera_fps"] == 24.0
+    assert any("stuttering" in w for w in s["warnings"])
+
+
+def test_page_has_a_box_health_card(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    for needle in ("Box health", 'id="health_frames"', 'id="health_cpu"', 'id="health_temp"', 'id="health_mem"'):
+        assert needle in page
