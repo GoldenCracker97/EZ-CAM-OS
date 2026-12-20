@@ -163,6 +163,9 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
                         "until then the processor encodes the stream at 30 fps at most, and it may stutter.")
     if pipeline.get("codec_fallback"):
         warnings.append("HEVC is not supported by this graphics chip, so the stream uses H.264.")
+    if pipeline.get("codec_slow"):
+        warnings.append("HEVC could not keep up at this frame rate on this graphics chip, so the stream switched to "
+                        "H.264. Choose H.264 under Settings, or HEVC at 30 fps.")
     if ((health or {}).get("mic_silent_s") or 0) >= 60 and not cfg.mic_muted and kind in ("usb-mic", "webcam-mic",
                                                                                               "camera-audio"):
         warnings.append("The microphone has been silent for over a minute. Is it muted on the mic itself, turned "

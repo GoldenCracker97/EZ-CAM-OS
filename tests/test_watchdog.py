@@ -502,7 +502,30 @@ def test_one_pass_survives_failing_jobs_and_still_checks_for_stalls(monkeypatch,
             raise RuntimeError("recording api")
 
     out = wd._loop_once(wd.Safely(), Detector(), wd.HealthReporter(), None, wd.ViewerWatch(), wd.DeviceWatch(),
-                        wd.FpsGuard(), wd.ViewerDropWatch(), wd.SrtWatch(), Recorder(), wd.TwitchRunner(),
+                        wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(), Recorder(), wd.TwitchRunner(),
                         wd.AudioLevels(), wd.RestartWatch(), 0.0, 0.0, None, False, 0.0)
     assert seen == [None]               # the stall check ran despite every other job failing
     assert len(out) == 5
+
+
+# ---------- HEVC that cannot keep up falls back to H.264 (v0.2.0) ----------
+
+def test_codec_guard_falls_back_after_20s_of_hevc_shortfall():
+    from ezcam.watchdog import CodecGuard
+    g = CodecGuard()
+    slow = {"stutter": True, "camera_fps": 22.6}
+    assert g.feed(0, slow, "hevc", 60.0) is False
+    assert g.feed(15, slow, "hevc", 60.0) is False
+    assert g.feed(21, slow, "hevc", 60.0) is True
+    assert g.feed(40, slow, "hevc", 60.0) is False           # once only
+
+
+def test_codec_guard_leaves_h264_and_a_short_hiccup_alone():
+    from ezcam.watchdog import CodecGuard
+    g = CodecGuard()
+    slow, fine = {"stutter": True, "camera_fps": 22.6}, {"stutter": False, "camera_fps": 59.6}
+    assert g.feed(0, slow, "h264", 60.0) is False and g.feed(30, slow, "h264", 60.0) is False
+    assert g.feed(31, slow, "hevc", 60.0) is False
+    assert g.feed(40, fine, "hevc", 60.0) is False           # recovered: the clock starts again
+    assert g.feed(55, slow, "hevc", 60.0) is False and g.feed(70, slow, "hevc", 60.0) is False
+    assert g.feed(76, slow, "hevc", 60.0) is True

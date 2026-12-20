@@ -23,7 +23,7 @@ from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_di
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, ENCODER_CACHE, EXTRAS_STATE, FPS_LIMIT, HWDECODE_STATE, OVERLAYS_DIR,
+from .paths import (BRB_STATE, ENCODER_CACHE, EXTRAS_STATE, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
                     PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
@@ -48,6 +48,7 @@ def plan_pipeline(
     fps_limit: dict | None = None,
     want_extras: bool = False,
     brb_on: bool = False,
+    hevc_slow: bool = False,
 ) -> PipelinePlan:
     """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
     camera, fallback = select_camera(cameras, cfg.camera)
@@ -65,8 +66,11 @@ def plan_pipeline(
         # Hardware encoding is required; without it the processor encodes, capped at 30 fps.
         "emergency": enc.kind != "vaapi",
         "decode_cap": None,
-        "codec": "hevc" if cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc else "h264",
+        "codec": ("hevc" if cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc and not hevc_slow
+                  else "h264"),
         "codec_fallback": cfg.video_codec == "hevc" and enc.kind == "vaapi" and not enc.hevc,
+        # HEVC was tried and the graphics chip could not keep up (the watchdog's CodecGuard)
+        "codec_slow": bool(hevc_slow and cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc),
         "decoder": None,
         "status": "no_camera",
         "updated_at": time.time(),
@@ -263,7 +267,8 @@ def main() -> int:
         enc = guard_hw_decode(_encoder())
         wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
-                             want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")))
+                             want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")),
+                             hevc_slow=HEVC_SLOW.exists())
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:

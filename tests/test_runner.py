@@ -446,3 +446,12 @@ def test_extras_are_switched_off_after_three_quick_failures(tmp_path):
     assert allowed is True
     assert runner.guard_extras(True, now=t, path=state) is False
     assert runner.guard_extras(True, now=t + 1000, path=state) is False      # off until the box restarts
+
+
+def test_hevc_that_could_not_keep_up_runs_as_h264():
+    hevc_chip = EncoderChoice("vaapi", "iHD", True, True)
+    p = plan_pipeline(Config(video_codec="hevc"), [CAMLINK], [], qm_camlink, hevc_chip, hevc_slow=True)
+    assert p.state["codec"] == "h264" and p.state["codec_slow"] is True
+    assert "h264_vaapi" in p.command
+    p = plan_pipeline(Config(video_codec="hevc"), [CAMLINK], [], qm_camlink, hevc_chip)
+    assert p.state["codec"] == "hevc" and p.state["codec_slow"] is False

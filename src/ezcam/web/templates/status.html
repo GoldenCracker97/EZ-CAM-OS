@@ -177,7 +177,9 @@
             </select>
           </label>
           <p class="hint">With HEVC, Streamlabs or OBS must be able to play it,
-            and the preview on this page may not show HEVC in every browser.</p>
+            and the preview on this page may not show HEVC in every browser. Older graphics chips
+            (such as the Celeron J4005's) may not keep up with HEVC at 60 fps; if it can't, the box
+            switches back to H.264 by itself.</p>
           <label>Video bitrate (Mbps, 1–50) <input name="video_bitrate_mbps" type="number" min="1" max="50" placeholder="unchanged"></label>
           <label>Frame rate
             <select name="framerate">

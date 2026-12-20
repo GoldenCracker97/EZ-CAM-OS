@@ -363,3 +363,10 @@ def test_vm_test_checks_recording_and_the_live_card():
     smoke = (ROOT / "tests/vm/smoke.sh").read_text()
     assert "/api/recordings" in smoke and "/api/brb" in smoke
     assert "brb_enabled = true" in (ROOT / "tests/vm/ezcam-test.conf").read_text()
+
+
+def test_noisy_services_cannot_flood_the_log():
+    # MediaMTX wrote 54,000 "without absolute time" warnings in 5 s at one stream start (8 MB of log).
+    for unit in ("mediamtx.service", "ezcam-pipeline.service"):
+        t = (UNITS / unit).read_text()
+        assert "LogRateLimitIntervalSec=" in t and "LogRateLimitBurst=" in t, unit

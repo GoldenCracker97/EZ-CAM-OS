@@ -271,3 +271,8 @@ def test_connected_comes_from_outside_readers_when_known():
     s = summarize(Config(), PIPE_CAMLINK, CFG_STATE, {"ready": True, "readers": []}, None, 1.0, None,
                   outside=[{"kind": "srt", "address": "192.168.1.20"}])
     assert s["streamlabs_connected"] is True
+
+
+def test_hevc_slow_fallback_is_explained():
+    s = summary(dict(PIPE_CAMLINK, codec="h264", codec_slow=True))
+    assert any("HEVC could not keep up" in w for w in s["warnings"])

@@ -26,7 +26,7 @@ from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, m
 from .config import load_saved
 from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
-from .paths import AUDIO_STATE, FPS_LIMIT, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
+from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
 
@@ -162,6 +162,36 @@ class FpsGuard:
             return None
         self.fired = True
         return self.step_to
+
+
+class CodecGuard:
+    """Switches HEVC back to H.264 when the graphics chip cannot encode it fast enough.
+
+    Seen on the Celeron J4005 (UHD 600): HEVC at 1080p60 made the box read the camera at only
+    22 of 60 fps while the processor sat at 34%, so FpsGuard (which looks at the processor)
+    never stepped in. Here a stutter with the camera read below 85% of its rate for 20 s, while
+    HEVC is in use, is enough. Once per watchdog run; a settings change tries HEVC again.
+    """
+
+    def __init__(self, hold_s: float = 20, share: float = 0.85):
+        self.hold_s, self.share = hold_s, share
+        self.since = None
+        self.fired = False
+
+    def feed(self, now: float, stream: dict | None, codec, expected_fps) -> bool:
+        fps = (stream or {}).get("camera_fps")
+        bad = (not self.fired and codec == "hevc" and bool((stream or {}).get("stutter"))
+               and isinstance(fps, (int, float)) and isinstance(expected_fps, (int, float))
+               and fps < expected_fps * self.share)
+        if not bad:
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        if now - self.since < self.hold_s:
+            return False
+        self.fired = True
+        return True
 
 
 class RestartWatch:
@@ -505,6 +535,7 @@ def main() -> int:
     viewers = ViewerWatch()
     devices = DeviceWatch()
     guard = FpsGuard()
+    codec_guard = CodecGuard()
     drops = ViewerDropWatch()
     srt_watch = SrtWatch()
     recorder = RecordingControl(_api_get_camera_config, _api_set_record)
@@ -524,7 +555,7 @@ def main() -> int:
     while True:
         try:
             health_logged, cleaned, srt_last, mic_was_silent, restarts_checked = _loop_once(
-                safe, detector, reporter, listener, viewers, devices, guard, drops, srt_watch, recorder, twitch,
+                safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch, recorder, twitch,
                 levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked)
         except Exception as e:                       # noqa: BLE001 - last resort: never let the watchdog die
             safe.run("loop", _raise, e)
@@ -535,7 +566,8 @@ def _raise(e: Exception):
     raise e
 
 
-def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, drops, srt_watch, recorder, twitch,
+def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch,
+               recorder, twitch,
                levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked):
     """One pass of the watchdog. Each job runs through `safe`, so one failing job (a bad answer
     from the stream server, a device that vanished mid-read) never stops the stall check."""
@@ -602,6 +634,13 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, drop
         write_json_atomic(FPS_LIMIT, {"limit": step, "from": fps})
         event(f"The box could not keep up at {fps:g} fps (CPU {snapshot.get('cpu_percent')}%); lowering the "
               f"frame rate to {step} fps until the next restart or settings change", "warning")
+        subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if safe.run("codec guard", codec_guard.feed, now, reporter.monitor.latest, state.get("codec"),
+                (camera or {}).get("fps"), default=False):
+        write_json_atomic(HEVC_SLOW, {"fps": (reporter.monitor.latest or {}).get("camera_fps")})
+        event(f"HEVC could not keep up: the camera was read at {(reporter.monitor.latest or {}).get('camera_fps')} "
+              f"of {(camera or {}).get('fps'):g} fps; switching the stream to H.264 until the next settings change",
+              "warning")
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if time.monotonic() - health_logged >= HEALTH_LOG_S:
         health_logged = time.monotonic()
