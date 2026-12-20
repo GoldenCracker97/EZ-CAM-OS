@@ -59,5 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Flash the .iso to a USB stick with Rufus, balenaEtcher or GNOME Disks. See the README."
-          gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso --clobber
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Flash the .iso to a USB stick with Rufus, balenaEtcher or GNOME Disks. Put ezcam.conf on a second USB stick or SD card and fill in your WiFi. See the README."
+          # Also attach a ready-to-edit settings file, so nobody has to find it in the source tree.
+          cp src/ezcam/ezcam.conf.example "$RUNNER_TEMP/ezcam.conf"
+          gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" --clobber
