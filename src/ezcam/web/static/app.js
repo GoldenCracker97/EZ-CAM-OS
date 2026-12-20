@@ -41,6 +41,10 @@ async function refresh() {
     live.textContent = s.camera_label;
     live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
     $("stream_url").textContent = s.stream_url;
+    $("srt_url").textContent = s.srt_url || "";
+    $("srt_row").hidden = $("srt_hint").hidden = !s.srt_url;
+    $("srt_note").textContent = s.srt_note || "";
+    $("srt_note").hidden = !s.srt_note;
     $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
     $("resolution").textContent = s.resolution || "–";
     $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
@@ -77,6 +81,7 @@ async function refresh() {
       form.wifi_ssid.value = s.settings.wifi_ssid;
       form.video_bitrate_mbps.value = s.settings.video_bitrate_mbps;
       form.audio_delay_ms.value = s.settings.audio_delay_ms;
+      form.video_codec.value = s.settings.video_codec;
       form.wifi_country.value = s.settings.wifi_country;
       if (![...form.framerate.options].some((o) => o.value === s.settings.framerate)) {
         form.framerate.add(new Option(s.settings.framerate, s.settings.framerate));
@@ -140,15 +145,34 @@ async function post(values) {
   return data;
 }
 
-$("copy").addEventListener("click", async () => {
-  const text = $("stream_url").textContent;
-  try { await navigator.clipboard.writeText(text); } catch (e) {
-    const r = document.createRange(); r.selectNode($("stream_url"));
-    getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+function copyButton(button, source) {
+  $(button).addEventListener("click", async () => {
+    const text = $(source).textContent;
+    try { await navigator.clipboard.writeText(text); } catch (e) {
+      const r = document.createRange(); r.selectNode($(source));
+      getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+    }
+    $(button).textContent = "Copied";
+    setTimeout(() => ($(button).textContent = "Copy"), 1500);
+  });
+}
+copyButton("copy", "stream_url");
+copyButton("copy_srt", "srt_url");
+
+async function loadReport() {
+  try {
+    const r = await (await fetch("/api/report")).json();
+    $("report").tBodies[0].replaceChildren(...r.rows.map((cells) => {
+      const tr = document.createElement("tr");
+      cells.forEach((text, i) => tr.appendChild(Object.assign(document.createElement(i ? "td" : "th"), {textContent: text})));
+      return tr;
+    }));
+  } catch (e) {
+    $("report").tBodies[0].replaceChildren(Object.assign(document.createElement("tr"), {textContent: "Could not be loaded."}));
   }
-  $("copy").textContent = "Copied";
-  setTimeout(() => ($("copy").textContent = "Copy"), 1500);
-});
+}
+loadReport();
+setInterval(loadReport, 60000);
 
 $("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
 $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
@@ -161,7 +185,8 @@ $("settings").addEventListener("submit", (e) => {
     return;
   }
   // Only what was changed on this page is sent, so nothing else is touched.
-  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "framerate",
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
+                      "framerate",
                       "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }

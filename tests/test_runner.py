@@ -384,3 +384,16 @@ def test_jpeg_video_above_30_fps_needs_hardware_decoding():
     assert (p.state["camera"]["fps"], p.state["camera"]["pixfmt"], p.state["decode_cap"]) == (60.0, "MJPG", None)
     p = plan_pipeline(Config(framerate=60), [brio], [], qm, VAAPI)   # chosen by the user: kept, but noted
     assert p.state["camera"]["fps"] == 60.0 and p.state["decode_cap"] is None
+
+
+# ---------- HEVC (v0.1.8) ----------
+
+def test_hevc_is_used_only_when_the_graphics_chip_can():
+    hevc_chip = EncoderChoice("vaapi", "iHD", True, True)
+    p = plan_pipeline(Config(video_codec="hevc"), [CAMLINK], [], qm_camlink, hevc_chip)
+    assert p.state["codec"] == "hevc" and p.state["codec_fallback"] is False
+    assert "hevc_vaapi" in p.command
+    p = plan_pipeline(Config(video_codec="hevc"), [CAMLINK], [], qm_camlink, VAAPI)       # can't
+    assert p.state["codec"] == "h264" and p.state["codec_fallback"] is True
+    p = plan_pipeline(Config(video_codec="hevc"), [CAMLINK], [], qm_camlink, SW)          # emergency mode
+    assert p.state["codec"] == "h264"

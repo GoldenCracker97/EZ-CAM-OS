@@ -6,6 +6,13 @@ on:
     branches: ["main"]
     tags: ["v*"]
   pull_request:
+  # The monthly refresh (refresh.yml) builds and attaches a release it has just created.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: false
+        default: ""
 
 # A newer push to a pull request cancels its older, unfinished run. Main and releases always finish.
 concurrency:
@@ -21,9 +28,11 @@ jobs:
       # This repository uses SHA-256 commit IDs, which actions/checkout can't fetch; plain git can.
       # Fetch the event's own ref: for pull requests that is the merge commit, which a clone lacks.
       - name: Check out
+        env:
+          REF: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
         run: |
           git clone --quiet "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
-          git fetch --quiet origin "$GITHUB_REF"
+          git fetch --quiet origin "$REF"
           git -c advice.detachedHead=false checkout --quiet FETCH_HEAD
       # The image build and VM test take about 16 minutes: skip them when a pull request
       # changes only documentation. (A pull request's ref is a merge commit: ^1 is the base.)
@@ -53,9 +62,11 @@ jobs:
       # This repository uses SHA-256 commit IDs, which actions/checkout can't fetch; plain git can.
       # Fetch the event's own ref: for pull requests that is the merge commit, which a clone lacks.
       - name: Check out
+        env:
+          REF: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
         run: |
           git clone --quiet "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
-          git fetch --quiet origin "$GITHUB_REF"
+          git fetch --quiet origin "$REF"
           git -c advice.detachedHead=false checkout --quiet FETCH_HEAD
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -76,14 +87,15 @@ jobs:
           path: out/ezcam-installer-*.iso
           retention-days: 14
       - name: Attach ISO to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Flash the .iso to a USB stick with Rufus, balenaEtcher or GNOME Disks. Put ezcam.conf on a second USB stick or SD card and fill in your WiFi. See the README."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "Flash the .iso to a USB stick with Rufus, balenaEtcher or GNOME Disks. Put ezcam.conf on a second USB stick or SD card and fill in your WiFi. See the README."
           # Also attach a ready-to-edit settings file, so nobody has to find it in the source tree.
           cp src/ezcam/ezcam.conf.example "$RUNNER_TEMP/ezcam.conf"
           # The .iso is for the first install; the root image, boot file and checksums are what
           # a box downloads when "Install update" is clicked on its status page.
-          gh release upload "$GITHUB_REF_NAME" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" \
+          gh release upload "$TAG" out/ezcam-installer-*.iso "$RUNNER_TEMP/ezcam.conf" \
             out/ezcam-root-*.raw.zst out/ezcam-uki-*.efi out/SHA256SUMS --clobber

@@ -5,10 +5,10 @@ import json
 import urllib.request
 
 from .config import Config
-from .mediamtx import stream_address
+from .mediamtx import srt_address, srt_off_reason, stream_address
 from .paths import MEDIAMTX_API
 
-STREAMLABS_READER_TYPES = {"rtspSession", "rtspsSession"}
+STREAMLABS_READER_TYPES = {"rtspSession", "rtspsSession", "srtConn"}
 CHIPS = {"iHD": "Intel", "i965": "Intel", "radeonsi": "AMD"}
 CAMERA_LABELS = {"streaming": "Streaming", "no_camera": "No camera connected", "no_signal": "No camera signal"}
 
@@ -113,6 +113,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     if pipeline.get("emergency"):
         warnings.append("No hardware video encoder was found. EZ-RTSP-OS needs an Intel or AMD graphics chip; "
                         "until then the processor encodes the stream at 30 fps at most, and it may stutter.")
+    if pipeline.get("codec_fallback"):
+        warnings.append("HEVC is not supported by this graphics chip, so the stream uses H.264.")
     cap = pipeline.get("decode_cap")
     if cap:
         warnings.append(f"Using {cap['limit']} fps: {cap['from']:g} fps from this camera needs the graphics chip to "
@@ -128,6 +130,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     chip = CHIPS.get(pipeline.get("encoder_driver"), "Intel")
     return {
         "stream_url": stream_address(cfg),
+        "srt_url": srt_address(cfg),
+        "srt_note": srt_off_reason(cfg),
         "stream_protected": bool(cfg.stream_password),
         "stream_encrypted": cfg.stream_encryption,
         "preview_embedded": not (cfg.stream_password or cfg.stream_encryption),
@@ -141,7 +145,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "audio_label": audio_label,
         "audio_fallback_note": "Chosen microphone not found, using automatic choice"
         if pipeline.get("audio_fallback") else None,
-        "encoder_label": f"Hardware ({chip})" if pipeline.get("encoder") == "vaapi" else (
+        "encoder_label": f"Hardware ({chip})" + (", HEVC" if pipeline.get("codec") == "hevc" else "")
+        if pipeline.get("encoder") == "vaapi" else (
             "Software (emergency mode)" if pipeline.get("emergency") else "Software"),
         "decode_label": {"hardware": f"Hardware ({chip})", "processor": "Processor"}.get(
             pipeline.get("decoder")) if pipeline.get("camera") else None,

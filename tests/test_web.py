@@ -68,6 +68,12 @@ class FakeSystem:
     def timeline(self, lines):
         return "2026-12-20 07:34:54    Box started: version v0.1.3\n"
 
+    def report(self):
+        return {"day": {"streamed_min": 120, "stutters": 1, "stutter_s": 20, "restarts": 0, "network_drops": 0,
+                        "viewer_frames_lost": 0, "unclean_shutdowns": 0, "automatic_changes": 0},
+                "week": {"streamed_min": 600, "stutters": 3, "stutter_s": 45, "restarts": 1, "network_drops": 1,
+                         "viewer_frames_lost": 2442, "unclean_shutdowns": 0, "automatic_changes": 0}}
+
     def devices_report(self):
         return "USB devices:\n  1-2  0909:001c  AT2020USB+  (12 Mbit/s)\n"
 
@@ -221,7 +227,7 @@ def test_status_includes_saved_settings(client, fake):
                                            video_bitrate_mbps=20)))
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "audio_delay_ms": 0, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                 "audio_delay_ms": 0, "video_codec": "h264", "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                  "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
@@ -736,3 +742,23 @@ def test_version_is_shown_at_the_top_of_every_tab(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     header = page[page.index("<header>"):page.index("</header>")]
     assert '<span class="version" id="header_version" title="Installed version">v0.1.3</span>' in header
+
+
+# ---------- stability report (v0.1.8) ----------
+
+def test_stability_report_api_and_card(client):
+    r = client.get("/api/report").json
+    assert r["week"]["viewer_frames_lost"] == 2442
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    panel = page[page.index('id="panel-system"'):]
+    assert 'id="report"' in panel
+
+
+def test_log_download_has_the_stability_report(client):
+    body = client.get("/api/logs/download").get_data(as_text=True)
+    assert "== Stability ==" in body and body.index("== Stability ==") < body.index("== Connected devices ==")
+
+
+def test_page_shows_the_srt_address_and_offers_hevc(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="srt_url"' in page and '<select name="video_codec">' in page

@@ -45,6 +45,15 @@
       </div>
       <p class="hint">In Streamlabs: add a <b>Media Source</b>, untick “Local File”, paste this address.
         {% if stream_protected %}Replace <b>PASSWORD</b> with your stream password.{% endif %}</p>
+      <h2 class="sub">SRT address</h2>
+      <div class="copyrow" id="srt_row"{% if not srt_url %} hidden{% endif %}>
+        <code id="srt_url">{{ srt_url or "" }}</code>
+        <button id="copy_srt" type="button">Copy</button>
+      </div>
+      <p class="hint" id="srt_hint"{% if not srt_url %} hidden{% endif %}>SRT copes better with WiFi dips. In OBS: a
+        <b>Media Source</b> with this address and <b>Input Format</b> set to <code>mpegts</code>.
+        {% if stream_protected %}Replace each <b>PASSWORD</b> with your stream password.{% endif %}</p>
+      <p class="hint" id="srt_note"{% if not srt_note %} hidden{% endif %}>{{ srt_note or "" }}</p>
     </section>
     </div>
 
@@ -113,6 +122,12 @@
         </fieldset>
         <fieldset>
           <legend>Video</legend>
+          <label>Video codec
+            <select name="video_codec">
+              <option value="h264">H.264 (works everywhere)</option>
+              <option value="hevc">HEVC / H.265 (better picture, same bitrate)</option>
+            </select>
+          </label>
           <label>Video bitrate (Mbps, 1–50) <input name="video_bitrate_mbps" type="number" min="1" max="50" placeholder="unchanged"></label>
           <label>Frame rate
             <select name="framerate">
@@ -176,6 +191,15 @@
       <p id="reboot_result" class="hint">Stops the stream for about a minute.</p>
     </section>
     </div>
+
+    <section class="card">
+      <h2>Stability</h2>
+      <table id="report" class="report">
+        <thead><tr><th></th><th>Last 24 hours</th><th>Last 7 days</th></tr></thead>
+        <tbody><tr><td colspan="3">Loading…</td></tr></tbody>
+      </table>
+      <p class="hint">From the kept logs: how the stream did while the box ran. Details are on the timeline below.</p>
+    </section>
 
     <section class="card">
       <h2>Logs</h2>

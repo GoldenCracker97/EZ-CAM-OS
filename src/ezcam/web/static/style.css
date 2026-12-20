@@ -91,3 +91,10 @@ button.view { background: transparent; color: var(--muted); border: 1px solid va
 button.view.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 a.button { display: inline-block; font-weight: 600; padding: .4rem .9rem; border-radius: 6px; background: var(--accent); color: var(--accent-ink); text-decoration: none; }
 #logs_span { width: auto; display: inline-block; margin: 0 .4rem; }
+
+/* Stability report and the SRT address */
+h2.sub { margin-top: 1.1rem; }
+table.report { width: 100%; border-collapse: collapse; font-size: .9rem; }
+table.report th, table.report td { text-align: right; padding: .3rem .4rem; border-bottom: 1px solid var(--line); }
+table.report tbody th { text-align: left; font-weight: 500; color: var(--muted); }
+table.report thead th { font-size: .75rem; color: var(--muted); font-weight: 600; }

@@ -1,0 +1,55 @@
+name: Monthly security refresh
+
+# Once a month: rebuild from Debian's current packages (security fixes) and publish the
+# result as the next patch release, so boxes offer it on their Update card. Also runnable
+# by hand from the Actions tab.
+on:
+  schedule:
+    - cron: "17 7 3 * *"     # the 3rd of each month, 07:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - name: Create the release
+        id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          latest=$(gh release view --json tagName --jq .tagName)
+          git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" src
+          tag=$(python3 src/scripts/next_version.py "$latest")
+          changes=$(git -C src log --oneline "$latest..origin/main" 2>/dev/null | wc -l || echo 0)
+          notes="Monthly refresh: EZ-RTSP-OS rebuilt with Debian's latest security fixes."
+          if [ "$changes" -gt 0 ]; then
+            notes="$notes It also includes $changes change(s) merged since $latest."
+          fi
+          notes="$notes Install it with the Update button on the box's System tab. The files are attached about 20 minutes after publishing."
+          gh release create "$tag" --target main --title "$tag" --notes "$notes"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release
+    uses: ./.github/workflows/ci.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+
+  # A release without its files would sit on every box's Update card as "not ready".
+  remove-failed:
+    needs: [release, build]
+    if: failure() && needs.release.outputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove the release whose build failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release delete "${{ needs.release.outputs.tag }}" --cleanup-tag --yes

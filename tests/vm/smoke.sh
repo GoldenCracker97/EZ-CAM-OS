@@ -50,7 +50,7 @@ echo "==> 2/6 Booting the installed system with a config stick"
 mkfs.vfat -C "$work/cfg.img" 32768 >/dev/null
 mcopy -i "$work/cfg.img" "$here/ezcam-test.conf" ::EZCAM.CONF
 "${base[@]}" -drive file="$work/cfg.img",if=none,id=stick,format=raw -device usb-storage,drive=stick \
-  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18022-:22,hostfwd=tcp:127.0.0.1:18322-:8322,hostfwd=tcp:127.0.0.1:18554-:8554,hostfwd=tcp:127.0.0.1:18889-:8889 \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18022-:22,hostfwd=tcp:127.0.0.1:18322-:8322,hostfwd=tcp:127.0.0.1:18554-:8554,hostfwd=tcp:127.0.0.1:18889-:8889,hostfwd=udp:127.0.0.1:18890-:8890 \
   -serial file:"$work/boot.log" &
 
 status=""
@@ -130,6 +130,16 @@ starts_after=$(timeline | grep -c "Stream starting" || true)
 if timeline | grep -E "No video for over|restarted .* times|Stream stopped with a problem"; then
   echo "FAIL: the stream had problems during the long run"; exit 1
 fi
+# The same stream over SRT, encrypted with the stream password as passphrase.
+srt_s=30
+timeout $((srt_s + 60)) ffmpeg -nostdin -loglevel error \
+  -i "srt://127.0.0.1:18890?streamid=read:camera:ezcam:Smoke-Test_1.pw&passphrase=Smoke-Test_1.pw" \
+  -t "$srt_s" -map 0:v -f null - -progress "$work/srt.progress" || true
+srt_frames=$(grep -E '^frame=' "$work/srt.progress" 2>/dev/null | tail -1 | cut -d= -f2)
+srt_frames=${srt_frames:-0}
+srt_need=$(python3 -c "print(int(0.8 * $fps * $srt_s))")
+echo "    over SRT the viewer got $srt_frames frames (needs at least $srt_need)"
+(( srt_frames >= srt_need )) || { echo "FAIL: the stream could not be watched over SRT"; exit 1; }
 
 echo "==> 4/6 Updating over the existing install, then booting without the stick"
 pkill -f "ezcam-smoke-$$" || true

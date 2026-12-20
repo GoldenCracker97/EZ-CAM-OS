@@ -13,7 +13,8 @@ KEY, CERT = "/data/tls/server.key", "/data/tls/server.crt"
 def test_default_config_is_open_plain_rtsp():
     y = render_config(Config(), KEY, CERT)
     assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: false" in y
-    assert "rtmp: false" in y and "hls: false" in y and "srt: false" in y and "moq: false" in y
+    assert "rtmp: false" in y and "hls: false" in y and "moq: false" in y
+    assert "\nsrt: true\n" in y                        # SRT for viewers (v0.1.8)
     assert "apiAddress: 127.0.0.1:9997" in y and "webrtcAddress: :8889" in y
     assert "paths:\n  camera:\n    source: publisher" in y
     # anyone may read, but only the box itself may publish or use the API
@@ -120,3 +121,35 @@ def test_viewers_on_weak_wifi_get_a_bigger_queue():
     from ezcam.mediamtx import render_config
 
     assert "\nwriteQueueSize: 8192\n" in render_config(Config(), "k", "c")
+
+
+# ---------- SRT for viewers (v0.1.8) ----------
+
+from ezcam.mediamtx import srt_address, srt_off_reason  # noqa: E402
+
+
+def test_srt_is_on_for_viewers_by_default():
+    t = mediamtx.render_config(Config(), "k", "c")
+    assert "\nsrt: true\nsrtAddress: :8890\nsrtMinLatency: 300ms\n" in t
+    assert srt_address(Config(hostname="cam")) == "srt://cam.local:8890?streamid=read:camera"
+
+
+def test_srt_with_a_password_asks_for_it_in_the_stream_id():
+    assert srt_address(Config(stream_password="Stream-Pass_1")) == \
+        "srt://ezcam.local:8890?streamid=read:camera:ezcam:PASSWORD"
+
+
+def test_srt_with_encryption_uses_the_stream_password_as_passphrase():
+    cfg = Config(stream_password="Smoke-Test_1.pw", stream_encryption=True)
+    t = mediamtx.render_config(cfg, "k", "c")
+    assert '    srtReadPassphrase: "Smoke-Test_1.pw"\n' in t
+    assert srt_address(cfg) == "srt://ezcam.local:8890?streamid=read:camera:ezcam:PASSWORD&passphrase=PASSWORD"
+    assert srt_off_reason(cfg) is None
+
+
+def test_srt_is_off_when_it_could_not_be_encrypted():
+    # Encryption on: SRT needs a passphrase of 10-79 characters, the stream password.
+    for cfg in (Config(stream_encryption=True), Config(stream_password="Short-1a", stream_encryption=True)):
+        assert "\nsrt: false\n" in mediamtx.render_config(cfg, "k", "c")
+        assert srt_address(cfg) is None
+        assert "10 or more characters" in srt_off_reason(cfg)

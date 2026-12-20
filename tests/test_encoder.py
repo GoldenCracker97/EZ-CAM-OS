@@ -144,3 +144,33 @@ def test_amd_graphics_is_tried_after_intel():
     assert DRIVERS == ("iHD", "i965", "radeonsi")
     c = probe(run=fake({"radeonsi"}), exists=yes)
     assert (c.kind, c.driver) == ("vaapi", "radeonsi")
+
+
+# ---------- HEVC (v0.1.8) ----------
+
+def fake_hevc(hevc_ok):
+    def run(args, **kw):
+        if "hevc_vaapi" in args:
+            rc = 0 if hevc_ok else 1
+        else:
+            rc = 0
+        return subprocess.CompletedProcess(args, rc, b"", b"")
+    return run
+
+
+def test_probe_finds_out_whether_hevc_can_be_encoded():
+    assert probe(run=fake_hevc(True), exists=yes).hevc is True
+    assert probe(run=fake_hevc(False), exists=yes).hevc is False
+    assert probe(run=fake(set()), exists=yes).hevc is False
+
+
+def test_hevc_encoder_options():
+    from ezcam.encoder import vaapi_encoder_args
+
+    a = vaapi_encoder_args("12M", "60", codec="hevc")
+    assert a[a.index("-c:v") + 1] == "hevc_vaapi" and a[a.index("-profile:v") + 1] == "main"
+    assert vaapi_encoder_args("12M", "60")[1] == "h264_vaapi"
+
+
+def test_old_cached_choice_without_hevc_still_loads():
+    assert from_dict({"kind": "vaapi", "driver": "iHD", "mjpeg_hw_decode": True}).hevc is False
