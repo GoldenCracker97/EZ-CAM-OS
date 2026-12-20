@@ -15,9 +15,12 @@ You never need a screen or keyboard on the box after the one-time install.
 - **Status page:** `http://ezcam.local`
 - **Settings:** one file, `ezcam.conf`, on any USB stick or SD card, or the status page
 
-<img src="docs/images/status-page.png" alt="The EZCam status page: live preview, stream address, status, security notes, camera and microphone choosers" width="420">
+<p>
+  <img src="docs/images/status-page.png" alt="Top of the EZCam status page: live preview, stream address, status, security notes, camera and microphone choosers" width="380" align="top">
+  <img src="docs/images/status-page-settings.png" alt="Bottom of the EZCam status page: settings for WiFi, video, box name and protection, then update, restart and logs" width="380" align="top">
+</p>
 
-*The status page (shown with sample data). Below this it has the settings, updates, restart and logs.*
+*The status page, top and bottom halves (shown with sample data).*
 
 ---
 
