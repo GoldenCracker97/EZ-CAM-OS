@@ -1,7 +1,8 @@
 """Frame watchdog: `python3 -m ezcam.watchdog`.
 
 Restarts the pipeline when a camera is connected but no video reaches
-MediaMTX for a while (a frozen capture that never exits by itself).
+MediaMTX for a while (a frozen capture that never exits by itself). It also
+logs stutter: repeated or dropped frames, with what the box was doing then.
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import logging
 import subprocess
 import time
 
+from .health import HealthMonitor, ProgressListener, cpu_percent, max_temp_c, read_cpu_times, wifi_level_dbm
 from .paths import PIPELINE_STATE
 from .state import read_json
 from .status import fetch_path_info
@@ -49,17 +51,67 @@ class StallDetector:
         return False
 
 
+def _read_text(path: str) -> str:
+    with open(path) as f:
+        return f.read()
+
+
+class HealthReporter:
+    """Feeds FFmpeg's progress reports to the monitor, with CPU load, temperature and WiFi signal."""
+
+    def __init__(self, read_text=_read_text, temp=max_temp_c, quiet_s: float = 15):
+        self.monitor = HealthMonitor()
+        self.read_text = read_text
+        self.temp = temp
+        self.quiet_s = quiet_s
+        self.last_at: float | None = None
+        self.cpu_before = None
+
+    def _read(self, path: str) -> str:
+        try:
+            return self.read_text(path)
+        except OSError:
+            return ""
+
+    def step(self, now: float, got, expected_fps) -> list[str]:
+        """`got` is (arrival time, report) or None; returns the lines to log."""
+        if got is None:
+            if self.last_at is not None and now - self.last_at > self.quiet_s:
+                self.monitor.reset()                 # no reports: the stream stopped
+                self.last_at = self.cpu_before = None
+            return []
+        at, report = got
+        self.last_at = at
+        cpu_now = read_cpu_times(self._read("/proc/stat"))
+        cpu = cpu_percent(self.cpu_before, cpu_now)
+        self.cpu_before = cpu_now
+        return self.monitor.feed(at, report, expected_fps=expected_fps, cpu=cpu, temp=self.temp(),
+                                 wifi=wifi_level_dbm(self._read("/proc/net/wireless")))
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     detector = StallDetector()
+    reporter = HealthReporter()
+    try:
+        listener = ProgressListener()
+    except OSError as e:
+        log.warning("Stutter logging is off: %s", e)
+        listener = None
     while True:
         state = read_json(PIPELINE_STATE, {})
+        camera = state.get("camera")
         info = fetch_path_info()
         received = info.get("bytesReceived") if info else None
-        if detector.update(time.monotonic(), state.get("camera") is not None, received):
+        if detector.update(time.monotonic(), camera is not None, received):
             log.warning("No video for over %ss; restarting the stream", detector.stall_s)
             subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
-        time.sleep(INTERVAL_S)
+        if listener is None:
+            time.sleep(INTERVAL_S)
+            continue
+        got = listener.wait(INTERVAL_S)              # this is also the pause between checks
+        for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
+            log.info(line)
 
 
 if __name__ == "__main__":

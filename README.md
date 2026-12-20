@@ -203,6 +203,8 @@ Open **http://ezcam.local**:
 
 **Recent logs** at the bottom of the status page show what the box is doing. **Download logs** under it saves everything since the box started, plus its status, as one text file with no passwords in it: handy for attaching to a bug report. **Restart the box**, just above them, reboots it without pulling the power.
 
+**If the picture stutters**, the logs say when and what the box was doing. A line starting with `Stutter:` appears when frames had to be repeated or dropped, with the camera's real frame rate, CPU load, temperature and WiFi signal at that moment; `Stream is smooth again` marks the end. Every five minutes a `Stream health` line sums up the same numbers. Stutter on the viewer's side of the network shows up as the stream server's own `reader is too slow` lines.
+
 ## Settings reference
 
 | Setting | Default | What it does |

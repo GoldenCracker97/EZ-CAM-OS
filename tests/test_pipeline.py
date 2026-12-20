@@ -96,3 +96,11 @@ def test_wide_4k_keeps_aspect_ratio():
 def test_1080p_is_not_scaled():
     cmd = build_ffmpeg_command("/dev/video0", NV12, False, AudioSource("silent", None), SW, 12)
     assert "scale" not in arg_after(cmd, "-vf")
+
+
+def test_ffmpeg_reports_progress_to_the_health_monitor():
+    cmd = build_ffmpeg_command("/dev/video0", Mode("YUYV", 1920, 1080, 30.0), False,
+                               AudioSource("silent", None), EncoderChoice("software", None, False), 12)
+    i = cmd.index("-progress")
+    assert cmd[i:i + 4] == ["-progress", "udp://127.0.0.1:9998", "-stats_period", "5"]
+    assert i < cmd.index("-f")                       # a global option: it goes before the inputs

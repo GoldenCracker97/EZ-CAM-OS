@@ -1,0 +1,214 @@
+"""Stream health: notice stutter and say what the box was doing at the time.
+
+FFmpeg sends a short progress report every few seconds (see pipeline.py) with
+how many frames it has encoded, repeated and dropped. The watchdog feeds those
+reports to HealthMonitor, which writes a log line when the picture stutters and
+a summary every five minutes.
+"""
+from __future__ import annotations
+
+import select
+import socket
+import time
+from pathlib import Path
+
+PROGRESS_HOST = "127.0.0.1"
+PROGRESS_PORT = 9998
+PROGRESS_PERIOD_S = 5
+
+
+def parse_progress(text: str) -> dict | None:
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    try:
+        return {"frame": int(fields["frame"]), "dup": int(fields["dup_frames"]), "drop": int(fields["drop_frames"])}
+    except (KeyError, ValueError):
+        return None
+
+
+class ProgressListener:
+    """Receives FFmpeg's progress reports on a local UDP port."""
+
+    def __init__(self, port: int = PROGRESS_PORT):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((PROGRESS_HOST, port))
+        self.sock.setblocking(False)
+        self.port = self.sock.getsockname()[1]
+
+    def wait(self, timeout: float) -> tuple[float, dict] | None:
+        """Wait up to `timeout` seconds; returns (arrival time, newest report) or None."""
+        newest = None
+        ready, _, _ = select.select([self.sock], [], [], timeout)
+        while ready:
+            try:
+                data = self.sock.recv(65535)
+            except BlockingIOError:
+                break
+            report = parse_progress(data.decode(errors="replace"))
+            if report is not None:
+                newest = (time.monotonic(), report)
+            ready, _, _ = select.select([self.sock], [], [], 0)
+        return newest
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+# ---------- what the box was doing ----------
+
+def read_cpu_times(text: str) -> tuple[int, int] | None:
+    """(busy, total) from the first line of /proc/stat."""
+    first = text.splitlines()[0].split() if text.strip() else []
+    if len(first) < 6 or first[0] != "cpu":
+        return None
+    try:
+        values = [int(v) for v in first[1:9]]
+    except ValueError:
+        return None
+    idle = values[3] + (values[4] if len(values) > 4 else 0)   # idle + waiting for the disk
+    return sum(values) - idle, sum(values)
+
+
+def cpu_percent(before, after) -> float | None:
+    if not before or not after or after[1] <= before[1]:
+        return None
+    return round(100.0 * (after[0] - before[0]) / (after[1] - before[1]), 1)
+
+
+def wifi_level_dbm(text: str) -> int | None:
+    """Signal level of the first interface in /proc/net/wireless."""
+    for line in text.splitlines()[2:]:
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].endswith(":"):
+            try:
+                return int(float(parts[3]))
+            except ValueError:
+                return None
+    return None
+
+
+def max_temp_c(root: Path = Path("/sys/class/thermal")) -> float | None:
+    temps = []
+    for zone in Path(root).glob("thermal_zone*/temp"):
+        try:
+            temps.append(int(zone.read_text().strip()) / 1000)
+        except (OSError, ValueError):
+            continue
+    return max(temps) if temps else None
+
+
+def _context(cpu, temp, wifi, cpu_peak=None) -> str:
+    parts = []
+    if cpu is not None:
+        parts.append(f"CPU {cpu:.0f}%" + (f" (peak {cpu_peak:.0f}%)" if cpu_peak is not None else ""))
+    if temp is not None:
+        parts.append(f"{temp:.0f}°C")
+    if wifi is not None:
+        parts.append(f"WiFi {wifi} dBm")
+    return "".join(", " + p for p in parts)
+
+
+# ---------- the monitor ----------
+
+class HealthMonitor:
+    def __init__(self, warmup_s: float = 10, repeat_s: float = 60, calm_s: float = 15, summary_s: float = 300):
+        self.warmup_s = warmup_s      # FFmpeg always repeats a few frames while it starts
+        self.repeat_s = repeat_s      # a long stutter is logged this often
+        self.calm_s = calm_s          # smooth for this long = the stutter is over
+        self.summary_s = summary_s
+        self.reset()
+
+    def reset(self) -> None:
+        """Forget everything (no reports for a while: the stream stopped)."""
+        self._rebaseline()
+        self.sum_start: float | None = None
+        self._clear_summary()
+
+    def _rebaseline(self) -> None:
+        self.prev: tuple[float, dict] | None = None
+        self.started: float | None = None
+        self._clear_episode()
+
+    def _clear_episode(self) -> None:
+        self.in_stutter = False
+        self.calm = 0.0
+        self.last_log = 0.0
+        self.pend = [0, 0, 0.0]       # repeated, dropped, seconds since the last line
+        self.total = [0, 0, 0.0]      # the same for the whole stutter
+
+    def _clear_summary(self) -> None:
+        self.sum = {"dt": 0.0, "camera_frames": 0, "dup": 0, "drop": 0, "cpu": 0.0, "cpu_n": 0, "cpu_peak": None}
+
+    def feed(self, now: float, report: dict, expected_fps=None, cpu=None, temp=None, wifi=None) -> list[str]:
+        """Take one progress report; returns the lines to log."""
+        if self.prev is None or report["frame"] < self.prev[1]["frame"]:
+            self._rebaseline()                       # first report, or FFmpeg was restarted
+            self.prev, self.started = (now, report), now
+            if self.sum_start is None:
+                self.sum_start = now
+            return []
+        then, last = self.prev
+        self.prev = (now, report)
+        dt = now - then
+        if dt <= 0:
+            return []
+        frames, dup, drop = (report[k] - last[k] for k in ("frame", "dup", "drop"))
+        camera_frames = frames - dup + drop
+
+        s = self.sum
+        s["dt"] += dt
+        s["camera_frames"] += camera_frames
+        s["dup"] += dup
+        s["drop"] += drop
+        if cpu is not None:
+            s["cpu"] += cpu
+            s["cpu_n"] += 1
+            s["cpu_peak"] = cpu if s["cpu_peak"] is None else max(s["cpu_peak"], cpu)
+
+        out = []
+        if now - self.started >= self.warmup_s:
+            out += self._judge(now, dt, frames, dup, drop, camera_frames, expected_fps, cpu, temp, wifi)
+        if now - self.sum_start >= self.summary_s:
+            avg_cpu = s["cpu"] / s["cpu_n"] if s["cpu_n"] else None
+            out.append(f"Stream health, last {round(s['dt'] / 60)} min: camera {s['camera_frames'] / s['dt']:.1f} fps, "
+                       f"{s['dup']} frames repeated, {s['drop']} dropped" + _context(avg_cpu, temp, wifi, s["cpu_peak"]))
+            self.sum_start = now
+            self._clear_summary()
+        return out
+
+    def _judge(self, now, dt, frames, dup, drop, camera_frames, expected_fps, cpu, temp, wifi) -> list[str]:
+        limit = max(5, round(0.03 * expected_fps * dt)) if expected_fps else 5
+        slow_encode = bool(expected_fps) and frames / dt < 0.9 * expected_fps
+        bad = dup >= limit or drop >= limit or slow_encode
+        if not bad:
+            if not self.in_stutter:
+                return []
+            self.calm += dt
+            if self.calm < self.calm_s:
+                return []
+            line = (f"Stream is smooth again: the stutter lasted about {round(self.total[2])}s "
+                    f"({self.total[0]} frames repeated, {self.total[1]} dropped)")
+            self._clear_episode()
+            return [line]
+
+        self.calm = 0.0
+        for counts in (self.pend, self.total):
+            counts[0] += dup
+            counts[1] += drop
+            counts[2] += dt
+        why = ""
+        if expected_fps:
+            if slow_encode:
+                why = f" (the box encoded {frames / dt:.1f} of {expected_fps:g} fps)"
+            else:
+                why = f" (camera delivered {camera_frames / dt:.1f} of {expected_fps:g} fps)"
+        if not self.in_stutter:
+            self.in_stutter = True
+            line = f"Stutter: {dup} frames repeated, {drop} dropped in {round(dt)}s" + why
+        elif now - self.last_log >= self.repeat_s:
+            line = (f"Stutter continues: {self.pend[0]} frames repeated, {self.pend[1]} dropped "
+                    f"in the last {round(self.pend[2])}s" + why)
+        else:
+            return []
+        self.last_log = now
+        self.pend = [0, 0, 0.0]
+        return [line + _context(cpu, temp, wifi)]

@@ -54,3 +54,67 @@ def test_counter_reset_after_pipeline_restart_counts_as_progress():
         d.update(t, True, t * 100_000)          # healthy, counter reaches 6,000,000
     for i, t in enumerate(range(62, 120, 2)):   # new publisher: counter restarts from 0 and grows
         assert not d.update(t, True, i * 100_000), t
+
+
+# ---------- stream health reports ----------
+
+from ezcam.watchdog import HealthReporter  # noqa: E402
+
+STAT = "cpu  {busy} 0 0 {idle} 0 0 0 0 0 0\n"
+WIRELESS = "h1\nh2\nwlan0: 0000   58.  -61.  -256        0      0      0      0      0        0\n"
+
+
+class FakeFiles:
+    def __init__(self):
+        self.busy, self.idle = 0, 0
+
+    def tick(self, busy, idle):
+        self.busy += busy
+        self.idle += idle
+
+    def read(self, path):
+        if path == "/proc/stat":
+            return STAT.format(busy=self.busy, idle=self.idle)
+        if path == "/proc/net/wireless":
+            return WIRELESS
+        raise OSError(path)
+
+
+def report(frame, dup=0):
+    return {"frame": frame, "dup": dup, "drop": 0}
+
+
+def test_health_reporter_adds_cpu_temperature_and_wifi():
+    files = FakeFiles()
+    rep = HealthReporter(read_text=files.read, temp=lambda: 66.0)
+    frame = 0
+    for t in range(0, 61, 5):
+        files.tick(100, 100)
+        frame = t * 30
+        assert rep.step(float(t), (float(t), report(frame)), 30) == []
+    files.tick(190, 10)
+    out = rep.step(65.0, (65.0, report(frame + 150, dup=40)), 30)
+    assert len(out) == 1
+    assert out[0].startswith("Stutter: 40 frames repeated")
+    assert out[0].endswith("CPU 95%, 66°C, WiFi -61 dBm")
+
+
+def test_health_reporter_forgets_a_stream_that_went_quiet():
+    files = FakeFiles()
+    rep = HealthReporter(read_text=files.read, temp=lambda: None)
+    for t in range(0, 61, 5):
+        rep.step(float(t), (float(t), report(t * 30)), 30)
+    assert rep.step(70.0, None, 30) == []                  # a short gap is fine
+    assert rep.step(80.0, None, 30) == []                  # over 15 s without a report: the stream stopped
+    assert rep.step(200.0, (200.0, report(99999, dup=5000)), 30) == []
+    assert rep.step(205.0, (205.0, report(99999 + 150, dup=5000)), 30) == []
+
+
+def test_health_reporter_survives_unreadable_files():
+    def broken(path):
+        raise OSError(path)
+
+    rep = HealthReporter(read_text=broken, temp=lambda: None)
+    for t in range(0, 61, 5):
+        rep.step(float(t), (float(t), report(t * 30)), None)
+    assert rep.step(65.0, (65.0, report(1800 + 150, dup=40)), None) == ["Stutter: 40 frames repeated, 0 dropped in 5s"]
