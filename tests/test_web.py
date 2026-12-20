@@ -212,7 +212,7 @@ def test_status_includes_saved_settings(client, fake):
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
                  "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
-                 "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
+                 "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
 def test_control_characters_rejected(client, fake):
@@ -591,3 +591,43 @@ def test_page_is_split_into_three_tabs(client, fake):
         'id="panel-settings"', 'id="security"', 'id="camera_select"', 'id="mic_select"', 'id="settings"',
         'id="panel-system"', 'id="update_check"', 'id="reboot"', 'id="logs_box"')]
     assert order == sorted(order)
+
+
+# ---------- themes ----------
+
+def test_page_uses_the_saved_theme_and_offers_all_of_them(client, fake):
+    from ezcam.config import THEMES
+
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert '<html lang="en" data-theme="default">' in page
+    for key, label in THEMES.items():
+        assert f'<option value="{key}"' in page and label in page
+    assert client.post("/api/settings", json={"theme": "christmas"}).status_code == 200
+    assert "theme = christmas" in fake.saved.read_text() and fake.actions == []
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
+    assert '<html lang="en" data-theme="christmas">' in page
+    assert client.get("/api/status").get_json()["settings"]["theme"] == "christmas"
+
+
+def test_unknown_theme_is_refused(client, fake):
+    r = client.post("/api/settings", json={"theme": "neon"})
+    assert r.status_code == 400 and r.get_json()["error"].startswith("Not saved.")
+    assert not fake.saved.exists() or "neon" not in fake.saved.read_text()
+
+
+def test_setup_page_uses_the_theme_too(client, fake):
+    client.post("/api/settings", json={"theme": "purple-green"})
+    fake.hotspot = True
+    assert b'data-theme="purple-green"' in client.get("/", headers={"Host": "example.com"}).data
+
+
+def test_stylesheet_has_every_theme():
+    from pathlib import Path
+
+    import ezcam
+    from ezcam.config import THEMES
+
+    css = (Path(ezcam.__file__).parent / "web/static/style.css").read_text()
+    for key in THEMES:
+        if key != "default":
+            assert f':root[data-theme="{key}"]' in css

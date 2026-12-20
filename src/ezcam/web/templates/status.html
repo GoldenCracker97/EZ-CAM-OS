@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ theme }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -122,6 +122,13 @@
         <fieldset>
           <legend>Box</legend>
           <label>Box name <input name="hostname" autocomplete="off"></label>
+          <label>Page theme
+            <select name="theme">
+              {% for key, label in themes.items() %}<option value="{{ key }}"{% if key == theme %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <p class="hint">Pick one to try it on this page; Save keeps it for everyone who opens the page.</p>
         </fieldset>
         </div>
         <fieldset>

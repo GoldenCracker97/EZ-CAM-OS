@@ -233,6 +233,7 @@ Open **http://ezcam.local**:
 | `web_password` | (none) | Password for the status page. Any user name works. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`). 8+ letters, numbers or `. _ -`. |
 | `stream_encryption` | `false` | `true` encrypts the stream; the address becomes `rtsps://…:8322/camera`. |
+| `theme` | `default` | Look of the status page: `default` (light or dark, like your device), `christmas`, `purple-green` or `orange-black`. Also under **Settings → Box → Page theme**, where picking one previews it before you save. |
 | `ssh_enabled` / `ssh_password` | `false` | Remote login for troubleshooting (user `ezcam`). |
 
 The box also reads `ezcam.conf.txt`, uppercase `EZCAM.CONF`, Windows (CRLF) line endings and files saved by Notepad.

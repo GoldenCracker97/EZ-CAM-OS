@@ -157,7 +157,7 @@ $("settings").addEventListener("submit", (e) => {
     return;
   }
   // Only what was changed on this page is sent, so nothing else is touched.
-  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "framerate"]) {
+  for (const name of ["wifi_ssid", "hostname", "wifi_country", "video_bitrate_mbps", "framerate", "theme"]) {
     if (f[name].value && f[name].value !== String(was[name])) values[name] = f[name].value;
   }
   if (f.stream_encryption.checked !== was.stream_encryption) values.stream_encryption = f.stream_encryption.checked;
@@ -182,6 +182,9 @@ $("settings").addEventListener("submit", (e) => {
     else { settingsLoaded = false; refresh(); }
   }).catch(() => { $("save_result").textContent = "Could not reach the box."; });
 });
+
+// Try a theme straight away; it is only kept once Save is pressed.
+$("settings").theme.addEventListener("change", (e) => { document.documentElement.dataset.theme = e.target.value; });
 
 $("reboot").addEventListener("click", async () => {
   if (!confirm("Restart the box now? The stream stops for about a minute.")) return;

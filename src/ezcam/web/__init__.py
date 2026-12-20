@@ -13,7 +13,7 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
 
 from ..apply import actions_for
-from ..config import Config, load_saved, parse, to_text
+from ..config import THEMES, Config, load_saved, parse, to_text
 from ..configsource import apply_text
 from ..mediamtx import stream_address
 from ..network import HOTSPOT_ADDRESS
@@ -24,7 +24,7 @@ from ..update import BUSY_PHASES, NOT_READY
 # without a password those would let anyone on the network give themselves a login to the box.
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
-                 "stream_encryption"}
+                 "stream_encryption", "theme"}
 LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")
 CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt",
                  "/library/test/success.html"]
@@ -95,14 +95,14 @@ def create_app(system) -> Flask:
     def index():
         cfg = config()
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
-            return render_template("setup.html", ssid=cfg.wifi_ssid)
+            return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
         scheme = "https" if cfg.stream_encryption else "http"
         return render_template("status.html", host=bare_host(), hostname=cfg.hostname,
                                stream_url=stream_address(cfg),
                                preview_url=f"{scheme}://{bare_host()}:8889/camera",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
-                               stream_encrypted=cfg.stream_encryption)
+                               stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES)
 
     @app.get("/api/status")
     def api_status():
@@ -120,7 +120,7 @@ def create_app(system) -> Flask:
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps,
                            "framerate": "auto" if cfg.framerate is None else str(cfg.framerate),
-                           "camera": cfg.camera, "mic": cfg.mic,
+                           "camera": cfg.camera, "mic": cfg.mic, "theme": cfg.theme,
                            "stream_encryption": cfg.stream_encryption,
                            # passwords are never sent to the page, only whether they are set
                            "web_password_set": bool(cfg.web_password),
