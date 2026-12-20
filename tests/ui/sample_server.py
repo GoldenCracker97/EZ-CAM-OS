@@ -31,6 +31,7 @@ f.path_info = lambda: {"ready": True, "readers": [{"type": "rtspSession", "id": 
                        "bytesReceived": int((time.monotonic() - t0) * 12_000_000 / 8)}
 f.outside_readers = lambda: [{"kind": "rtsp", "address": "192.168.1.20"}]
 f.uptime_s = lambda: 3 * 3600 + 12 * 60
+f.version = lambda: "v0.2.0"
 f.update = {"installed": "v0.2.0", "latest": "v0.2.0", "available": False, "can_install": False, "reason": "",
             "phase": "idle", "checked_at": 9e9, "booted": "v0.2.0", "accepted": "v0.2.0", "previous": "v0.1.9",
             "older": ["v0.1.9", "v0.1.7"]}
