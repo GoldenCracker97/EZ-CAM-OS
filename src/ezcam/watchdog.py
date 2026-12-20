@@ -10,7 +10,9 @@ from collections import Counter
 import json
 import logging
 import os
+import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -189,6 +191,47 @@ def _n_restarts() -> int | None:
         return None
 
 
+class ViewerDropWatch:
+    """Sums the stream server's "reader is too slow" drops: a viewer whose network fell behind.
+
+    Only that viewer loses frames; the stream itself is fine. One timeline line a minute at most.
+    """
+
+    _DROP = re.compile(r"reader is too slow, discarding (\d+) frames")
+
+    def __init__(self, window_s: float = 60):
+        self.window_s = window_s
+        self.frames = 0
+        self.since = None
+        self.lock = threading.Lock()
+
+    def feed(self, line: str, now: float) -> None:
+        m = self._DROP.search(line)
+        if m:
+            with self.lock:
+                self.frames += int(m.group(1))
+                if self.since is None:
+                    self.since = now
+
+    def flush(self, now: float) -> str | None:
+        with self.lock:
+            if self.since is None or now - self.since < self.window_s:
+                return None
+            frames, self.frames, self.since = self.frames, 0, None
+        return (f"A viewer's network fell behind: {frames} frames were dropped for that viewer in the last "
+                "minute. The stream itself was fine")
+
+    def follow(self) -> None:
+        """Read the stream server's log as it is written (in a background thread)."""
+        try:
+            proc = subprocess.Popen(["journalctl", "-u", "mediamtx", "-f", "-n", "0", "-o", "cat"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return
+        for line in proc.stdout:
+            self.feed(line, time.monotonic())
+
+
 class DeviceWatch:
     """Says when a camera or microphone is plugged in or out (names, as the page shows them)."""
 
@@ -262,6 +305,8 @@ def main() -> int:
     viewers = ViewerWatch()
     devices = DeviceWatch()
     guard = FpsGuard()
+    drops = ViewerDropWatch()
+    threading.Thread(target=drops.follow, daemon=True).start()
     restarts = RestartWatch()
     restarts_checked = 0.0
     event(*hang_protection_line())
@@ -297,6 +342,9 @@ def main() -> int:
             if warning:
                 event(warning, "warning")
         snapshot["restarts_last_hour"] = restarts.count(now)
+        dropped = drops.flush(now)
+        if dropped:
+            event(dropped, "warning")
         write_snapshot(snapshot)
         auto = load_saved(SAVED_CONFIG).config.framerate is None and not FPS_LIMIT.exists()
         step = guard.feed(now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)

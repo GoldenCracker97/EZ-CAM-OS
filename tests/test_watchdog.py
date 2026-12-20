@@ -269,3 +269,31 @@ def test_restart_watch_ignores_a_counter_reset():
     w = RestartWatch()
     w.update(0.0, 7)
     assert w.update(60.0, 0) is None and w.count(60.0) == 0
+
+
+# ---------- viewers whose network falls behind ----------
+
+from ezcam.watchdog import ViewerDropWatch  # noqa: E402
+
+LINES = [
+    "2026/12/20 03:15:23 WAR [RTSP] [session 8068e269] reader is too slow, discarding 324 frames",
+    "2026/12/20 03:15:24 WAR [RTSP] [session 8068e269] reader is too slow, discarding 1256 frames",
+    "2026/12/20 03:15:24 INF [path camera] stream is available and online, 2 tracks (H264, MPEG-4 Audio)",
+    "2026/12/20 03:15:25 WAR [RTSP] [session 8068e269] reader is too slow, discarding 862 frames",
+]
+
+
+def test_viewer_drops_are_summed_over_a_minute():
+    w = ViewerDropWatch()
+    for i, line in enumerate(LINES):
+        w.feed(line, now=100.0 + i)
+    assert w.flush(130.0) is None
+    assert w.flush(160.0) == ("A viewer's network fell behind: 2442 frames were dropped for that viewer in the last "
+                              "minute. The stream itself was fine")
+    assert w.flush(220.0) is None
+
+
+def test_other_stream_server_lines_are_ignored():
+    w = ViewerDropWatch()
+    w.feed(LINES[2], now=1.0)
+    assert w.flush(100.0) is None

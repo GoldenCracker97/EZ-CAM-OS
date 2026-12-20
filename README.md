@@ -331,6 +331,7 @@ Open **http://ezcam.local**:
 | `The last shutdown was not clean` | The power was cut or the box crashed; the last few seconds of logs may be missing. |
 | `Hardware JPEG decoding kept failing` | The processor now decodes the webcam's video, which is heavier. |
 | `Network connection lost` | WiFi dropped; the box reconnects by itself. |
+| `A viewer's network fell behind: …` | The streaming computer's connection couldn't keep up, so that viewer lost frames; the stream itself was fine. Move the streaming computer or the box closer to the router, use a cable, or lower the bitrate. |
 
 When asking for help, attach the file from **System → Logs → Download logs**.
 
