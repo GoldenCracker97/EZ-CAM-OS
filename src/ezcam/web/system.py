@@ -62,6 +62,10 @@ class System:
         return _out(["journalctl", "-n", str(lines), "--no-pager", "-o", "short",
                      "-u", "ezcam-*", "-u", "mediamtx"], timeout=15) or "No logs available."
 
+    def full_logs(self) -> str:
+        """The whole journal since the box started (all services and the kernel)."""
+        return _out(["journalctl", "-b", "--no-pager", "-o", "short-iso"], timeout=60) or "No logs available.\n"
+
     def run_actions(self, actions, cfg) -> None:
         run_actions(actions, cfg)
 

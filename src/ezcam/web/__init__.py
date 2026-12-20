@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import hmac
+import json
 import logging
 import time
 from pathlib import Path
@@ -183,6 +184,24 @@ def create_app(system) -> Flask:
     @app.get("/api/logs")
     def api_logs():
         return Response(system.logs(200), mimetype="text/plain")
+
+    @app.get("/api/logs/download")
+    def api_logs_download():
+        """Everything needed to look into a problem, as one text file. No passwords."""
+        cfg = config()
+        status = summarize(cfg, system.pipeline_state(), system.config_state(), system.path_info(),
+                           system.wifi_status(), system.uptime_s(), None)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        text = (
+            "EZ-RTSP-OS logs\n"
+            f"Version: {system.version()}\n"
+            f"Saved at: {time.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
+            "\n== Status ==\n" + json.dumps(status, indent=2, sort_keys=True) + "\n"
+            "\n== Update ==\n" + json.dumps(update_state(), indent=2, sort_keys=True) + "\n"
+            "\n== Logs since the box started ==\n" + system.full_logs()
+        )
+        return Response(text, mimetype="text/plain", headers={
+            "Content-Disposition": f'attachment; filename="ezcam-logs-{cfg.hostname}-{stamp}.txt"'})
 
     @app.get("/ezcam.conf.example")
     def example():

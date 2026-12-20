@@ -53,6 +53,9 @@ class FakeSystem:
     def logs(self, lines):
         return "log line\n"
 
+    def full_logs(self):
+        return "full log line 1\nfull log line 2\n"
+
     def run_actions(self, actions, cfg):
         self.actions.append(actions)
 
@@ -377,3 +380,28 @@ def test_update_state_includes_what_happened_at_startup(client, fake):
     fake.update_boot = {"booted": "v0.1.3", "accepted": "v0.1.3", "failed": "v0.1.4"}
     r = client.get("/api/update").json
     assert r["failed"] == "v0.1.4" and r["accepted"] == "v0.1.3" and r["booted"] == "v0.1.3"
+
+
+# ---------- log download ----------
+
+def test_log_download_is_a_text_file_with_status_and_full_logs(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", hostname="cam2",
+                                           stream_password="My-Stream_Pass.1", web_password="")))
+    r = client.get("/api/logs/download")
+    assert r.status_code == 200 and r.mimetype == "text/plain"
+    cd = r.headers["Content-Disposition"]
+    assert "attachment" in cd and "ezcam-logs-cam2-" in cd and cd.rstrip('"').endswith(".txt")
+    body = r.get_data(as_text=True)
+    assert "EZ-RTSP-OS logs" in body and "Version: v0.1.3" in body
+    assert '"camera_status"' in body                    # the status summary is included
+    assert "full log line" in body                      # and the whole log, not just the last lines
+    assert "hunter22" not in body and "My-Stream_Pass.1" not in body
+
+
+def test_log_download_respects_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.get("/api/logs/download").status_code == 401
+
+
+def test_status_page_has_log_download_link(client):
+    assert b'href="/api/logs/download"' in client.get("/", headers={"Host": "192.168.1.50"}).data

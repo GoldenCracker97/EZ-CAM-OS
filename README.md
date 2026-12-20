@@ -201,7 +201,7 @@ Open **http://ezcam.local**:
 | Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |
 | Streamlabs: Not connected | Check the address in your Media Source (see step 5). |
 
-**Recent logs** at the bottom of the status page show what the box is doing. **Restart the box**, just above them, reboots it without pulling the power.
+**Recent logs** at the bottom of the status page show what the box is doing. **Download logs** under it saves everything since the box started, plus its status, as one text file with no passwords in it: handy for attaching to a bug report. **Restart the box**, just above them, reboots it without pulling the power.
 
 ## Settings reference
 
