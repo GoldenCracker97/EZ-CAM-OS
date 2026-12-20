@@ -317,6 +317,30 @@ def create_app(system) -> Flask:
               else "Stop streaming to Twitch pressed on the status page")
         return jsonify({"ok": True})
 
+    @app.get("/sync")
+    def sync_page():
+        return render_template("sync.html", theme=config().theme)
+
+    @app.post("/api/sync/start")
+    def api_sync_start():
+        if not system.start_sync(config()):
+            return jsonify({"ok": False, "error": "A test is already running, or the stream is not on."}), 409
+        return jsonify({"ok": True})
+
+    @app.get("/api/sync")
+    def api_sync():
+        return jsonify(system.sync_state())
+
+    @app.post("/api/sync/apply")
+    def api_sync_apply():
+        s = system.sync_state()
+        if s.get("state") != "done" or not isinstance(s.get("suggested_ms"), int):
+            return jsonify({"ok": False, "error": "There is no measured result to use."}), 409
+        out = save({"audio_delay_ms": str(s["suggested_ms"])})
+        if out.get("ok"):
+            event(f"Lip-sync test: sound delay set to {s['suggested_ms']} ms (measured {s['offset_ms']} ms)")
+        return jsonify(out), 200 if out.get("ok") else 400
+
     @app.get("/api/audio")
     def api_audio():
         """The mic level, polled a few times a second while the Live tab is open."""

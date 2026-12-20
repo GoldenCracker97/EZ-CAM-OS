@@ -91,6 +91,12 @@ class FakeSystem:
     def set_twitch_control(self, data):
         self._twitch = data
 
+    def sync_state(self):
+        return getattr(self, "sync", {})
+
+    def start_sync(self, cfg):
+        return False
+
     def audio_state(self):
         return getattr(self, "audio", {})
 
@@ -993,3 +999,33 @@ def test_twitch_status_label(client, fake):
     assert twitch_label(Config(twitch_mode="manual"), {"live": False}) == "Needs a stream key"
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert 'id="twitch_card"' in page and 'name="twitch_stream_key"' in page and 'name="twitch_mode"' in page
+
+
+# ---------- lip-sync test (v0.1.9) ----------
+
+def test_sync_page_for_the_phone(client):
+    r = client.get("/sync", headers={"Host": "192.168.1.50"})
+    page = r.get_data(as_text=True)
+    assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and "AudioContext" in page
+
+
+def test_sync_measurement_start_status_and_apply(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", audio_delay_ms=100)))
+    started = []
+    fake.start_sync = lambda cfg: started.append(cfg.audio_delay_ms) or True
+    fake.sync = {"state": "done", "offset_ms": -120, "pairs": 6, "error": None, "current_ms": 100, "suggested_ms": 220}
+    assert client.post("/api/sync/start").json["ok"] and started == [100]
+    assert client.get("/api/sync").json["suggested_ms"] == 220
+    assert client.post("/api/sync/apply").json["ok"]
+    assert load_saved(fake.saved).config.audio_delay_ms == 220
+
+
+def test_sync_cannot_start_twice(client, fake):
+    fake.start_sync = lambda cfg: False
+    r = client.post("/api/sync/start")
+    assert r.status_code == 409
+
+
+def test_nothing_to_apply_without_a_result(client, fake):
+    fake.sync = {"state": "failed", "offset_ms": None, "error": "Saw 0 flashes"}
+    assert client.post("/api/sync/apply").status_code == 409

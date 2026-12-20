@@ -194,3 +194,10 @@ def test_srt_only_that_cannot_be_encrypted_keeps_rtsp_open():
     assert stream_protocols(cfg) == {"rtsp"}
     assert "\nrtspsAddress: :8322\n" in mediamtx.render_config(cfg, "k", "c")
     assert "RTSP stays on" in srt_off_reason(cfg)
+
+
+def test_stream_server_keeps_the_senders_timing_for_lip_sync():
+    # Measured through MediaMTX: with arrival times, readers got the sound about 220 ms later than it
+    # was captured relative to the picture; with the sender's own timing, the true -120 ms came through.
+    t = mediamtx.render_config(Config(), "k", "c")
+    assert "\n    source: publisher\n    useAbsoluteTimestamp: true\n" in t

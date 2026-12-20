@@ -147,6 +147,9 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "paths:\n"
         "  camera:\n"
         "    source: publisher\n"
+        # Keep the box's own timing (from its RTCP reports) instead of stamping packets on arrival:
+        # arrival stamping put the sound about 220 ms behind the picture for readers.
+        "    useAbsoluteTimestamp: true\n"
         + (f"    srtReadPassphrase: {json.dumps(cfg.stream_password)}\n"
            if cfg.stream_encryption and "srt" in protocols else "")
         + _record_config(cfg, data_ok)
