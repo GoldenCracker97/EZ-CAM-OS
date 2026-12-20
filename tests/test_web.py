@@ -19,6 +19,9 @@ class FakeSystem:
         self.hotspot = False
         self.rebooted = False
         self.stick = "/dev/sdb1"
+        self.update = {}
+        self.update_checks = 0
+        self.update_installs = 0
 
     def saved_config_path(self):
         return self.saved
@@ -59,6 +62,18 @@ class FakeSystem:
 
     def reboot_soon(self):
         self.rebooted = True
+
+    def version(self):
+        return "v0.1.3"
+
+    def update_state(self):
+        return dict(self.update)
+
+    def start_update_check(self):
+        self.update_checks += 1
+
+    def start_update_install(self):
+        self.update_installs += 1
 
 
 @pytest.fixture
@@ -289,3 +304,69 @@ def test_status_never_returns_the_stream_password(client, fake):
 
 def test_stream_password_cannot_be_set_from_the_web_form(client):
     assert client.post("/api/settings", json={"stream_password": "My-Stream_Pass.1"}).status_code == 400
+
+
+# ---------- self-update ----------
+
+def test_update_state_is_reported(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True,
+                   "reason": "", "phase": "idle", "checked_at": 1.0}
+    r = client.get("/api/update").json
+    assert r["latest"] == "v0.1.4" and r["can_install"] is True and r["installed"] == "v0.1.3"
+
+
+def test_update_state_before_any_check_names_the_installed_version(client, fake):
+    r = client.get("/api/update").json
+    assert r["installed"] == "v0.1.3" and r["available"] is False and r["phase"] == "idle"
+    assert fake.update_checks == 1          # the first look starts a check in the background
+
+
+def test_fresh_update_state_does_not_start_another_check(client, fake):
+    import time
+
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.3", "available": False, "checked_at": time.time()}
+    client.get("/api/update")
+    assert fake.update_checks == 0
+
+
+def test_check_now(client, fake):
+    assert client.post("/api/update/check").json == {"ok": True}
+    assert fake.update_checks == 1
+
+
+def test_install_needs_confirmation(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True}
+    assert client.post("/api/update/install", json={}).status_code == 400
+    assert client.post("/api/update/install", data="confirm=true").status_code == 400
+    assert fake.update_installs == 0
+
+
+def test_install_starts_the_updater(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True}
+    assert client.post("/api/update/install", json={"confirm": True}).json == {"ok": True}
+    assert fake.update_installs == 1
+
+
+def test_install_refused_when_not_possible(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": False,
+                   "reason": "This box needs one install from a USB stick before it can update itself."}
+    r = client.post("/api/update/install", json={"confirm": True})
+    assert r.status_code == 409 and "USB stick" in r.json["error"] and fake.update_installs == 0
+
+
+def test_install_refused_while_one_is_running(client, fake):
+    fake.update = {"installed": "v0.1.3", "latest": "v0.1.4", "available": True, "can_install": True,
+                   "phase": "downloading"}
+    assert client.post("/api/update/install", json={"confirm": True}).status_code == 409
+    assert fake.update_installs == 0
+
+
+def test_update_respects_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.post("/api/update/install", json={"confirm": True}).status_code == 401
+
+
+def test_status_page_has_update_card_and_version(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).data
+    assert b'id="update_install"' in page and b'id="update_check"' in page
+    assert client.get("/api/status").json["version"] == "v0.1.3"

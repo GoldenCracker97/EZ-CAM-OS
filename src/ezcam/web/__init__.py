@@ -21,6 +21,8 @@ SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "video_bitrate_mbps", "hostname",
 CAPTIVE_PATHS = ["/generate_204", "/gen_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt",
                  "/library/test/success.html"]
 EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
+UPDATE_CHECK_MAX_AGE_S = 6 * 3600
+UPDATE_BUSY_PHASES = {"downloading", "verifying", "writing", "restarting"}
 STICK_FAILED = ("Your USB stick or SD card couldn't be updated, so it will override this change "
                 "next time it's plugged in.")
 
@@ -81,6 +83,7 @@ def create_app(system) -> Flask:
         cfg = config()
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate)
+        out["version"] = system.version()
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "camera": cfg.camera,
                            "mic": cfg.mic}
@@ -142,6 +145,39 @@ def create_app(system) -> Flask:
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
         system.reboot_soon()
+        return jsonify({"ok": True})
+
+    def update_state() -> dict:
+        state = {"installed": system.version(), "latest": None, "available": False, "can_install": False,
+                 "reason": "", "message": "", "phase": "idle", "percent": None, "failed": None,
+                 "checked_at": None}
+        state.update(system.update_state())
+        return state
+
+    @app.get("/api/update")
+    def api_update():
+        state = update_state()
+        age = time.time() - (state["checked_at"] or 0)
+        if state["phase"] not in UPDATE_BUSY_PHASES and age > UPDATE_CHECK_MAX_AGE_S:
+            system.start_update_check()      # runs in the background; the page polls for the result
+        return jsonify(state)
+
+    @app.post("/api/update/check")
+    def api_update_check():
+        system.start_update_check()
+        return jsonify({"ok": True})
+
+    @app.post("/api/update/install")
+    def api_update_install():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        state = update_state()
+        if state["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "An update is already being installed."}), 409
+        if not state["can_install"]:
+            return jsonify({"ok": False, "error": state["reason"] or "There is no update to install."}), 409
+        system.start_update_install()
         return jsonify({"ok": True})
 
     @app.get("/api/logs")

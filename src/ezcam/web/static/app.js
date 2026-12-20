@@ -125,9 +125,53 @@ $("reboot").addEventListener("click", async () => {
   }
 });
 
+const UPDATE_BUSY = ["downloading", "verifying", "writing", "restarting"];
+
+async function refreshUpdate() {
+  let u;
+  try { u = await (await fetch("/api/update")).json(); } catch (e) { return; }
+  const busy = UPDATE_BUSY.includes(u.phase);
+  $("update_installed").textContent = `Version ${u.installed} is installed.`;
+  let latest = "";
+  if (u.available) latest = `Version ${u.latest} is available.`;
+  else if (u.latest) latest = "This is the newest version.";
+  else if (u.message) latest = u.message;
+  if (u.failed) latest += ` The update to ${u.failed} did not start properly, so the box went back to this version.`;
+  $("update_latest").textContent = latest;
+  $("update_install").hidden = !(u.available && u.can_install) || busy;
+  $("update_check").hidden = busy;
+  let progress = "";
+  if (busy) progress = (u.message || "Working") + (u.percent != null ? ` (${u.percent}%)` : "") +
+    ". Keep the box powered; it restarts by itself when done.";
+  else if (u.phase === "error") progress = u.message;
+  else if (u.available && !u.can_install) progress = u.reason;
+  $("update_result").textContent = progress;
+}
+
+$("update_check").addEventListener("click", async () => {
+  $("update_latest").textContent = "Checking…";
+  try { await fetch("/api/update/check", {method: "POST"}); } catch (e) { /* shown by the next poll */ }
+  setTimeout(refreshUpdate, 3000);
+});
+
+$("update_install").addEventListener("click", async () => {
+  if (!confirm("Install the update now? The stream keeps running during the download, then the box restarts (about a minute).")) return;
+  try {
+    const r = await fetch("/api/update/install", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({confirm: true})});
+    const data = await r.json();
+    $("update_result").textContent = data.ok ? "Starting the update…" : (data.error || "Could not start the update.");
+  } catch (e) {
+    $("update_result").textContent = "Could not reach the box.";
+  }
+  setTimeout(refreshUpdate, 1500);
+});
+
 $("logs_box").addEventListener("toggle", async (e) => {
   if (e.target.open) $("logs").textContent = await (await fetch("/api/logs")).text();
 });
 
 Promise.all([loadCameras().catch(() => {}), loadMics().catch(() => {})]).then(refresh);
 setInterval(refresh, 2000);
+refreshUpdate();
+setInterval(refreshUpdate, 5000);

@@ -12,6 +12,7 @@ from ..network import parse_hotspot_active, parse_wifi_status
 from ..paths import CONFIG_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from ..state import read_json
 from ..status import fetch_path_info
+from ..update import UPDATE_STATE, read_build_info
 
 
 def _out(args: list[str], timeout: float = 10) -> str:
@@ -69,6 +70,18 @@ class System:
         if not device or not Path(device).exists():
             return None
         return write_back(device, text, SystemMounter(), USB_MOUNT_DIR)
+
+    def version(self) -> str:
+        return read_build_info()["version"]
+
+    def update_state(self) -> dict:
+        return read_json(UPDATE_STATE, {})
+
+    def start_update_check(self) -> None:
+        subprocess.run(["systemctl", "--no-block", "start", "ezcam-update-check.service"])
+
+    def start_update_install(self) -> None:
+        subprocess.run(["systemctl", "--no-block", "start", "ezcam-update.service"])
 
     def reboot_soon(self) -> None:
         subprocess.run(["systemd-run", "--on-active=3", "systemctl", "reboot"])
