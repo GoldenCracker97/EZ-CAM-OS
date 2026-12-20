@@ -297,3 +297,15 @@ def test_other_stream_server_lines_are_ignored():
     w = ViewerDropWatch()
     w.feed(LINES[2], now=1.0)
     assert w.flush(100.0) is None
+
+
+# ---------- what goes on the timeline ----------
+
+def test_regular_summaries_stay_in_the_details():
+    from ezcam.watchdog import timeline_level
+
+    assert timeline_level("Stutter: 63 frames repeated, 0 dropped in 5s (camera delivered 47.0 of 60 fps)") == "warning"
+    assert timeline_level("Stream is smooth again: the stutter lasted about 5s (5 frames repeated, 0 dropped)") == "info"
+    assert timeline_level("Stutter continues: 537 frames repeated, 9 dropped in the last 60s") is None
+    # Every 5 minutes: it filled the timeline (12 lines an hour) and the Health line already has the numbers.
+    assert timeline_level("Stream health, last 5 min: camera 47.8 fps, 3657 frames repeated, 0 dropped") is None

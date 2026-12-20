@@ -191,6 +191,17 @@ def _n_restarts() -> int | None:
         return None
 
 
+def timeline_level(line: str) -> str | None:
+    """How a stream health line goes on the timeline; None keeps it in the details only.
+
+    Stutter starting and ending are news. The reminders while it lasts (every minute) and the
+    regular summaries (every 5 minutes) are detail: the Health line has the same numbers.
+    """
+    if line.startswith(("Stutter continues", "Stream health")):
+        return None
+    return "warning" if line.startswith("Stutter:") else "info"
+
+
 class ViewerDropWatch:
     """Sums the stream server's "reader is too slow" drops: a viewer whose network fell behind.
 
@@ -329,10 +340,11 @@ def main() -> int:
         else:
             got = listener.wait(INTERVAL_S)          # this is also the pause between checks
             for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
-                if line.startswith("Stutter continues"):
-                    log.info(line)                   # once a minute while it lasts: detail, not timeline
+                level = timeline_level(line)
+                if level is None:
+                    log.info(line)
                 else:
-                    event(line, "warning" if line.startswith("Stutter:") else "info")
+                    event(line, level)
         snapshot = reporter.snapshot(time.time())
         now = time.monotonic()
         if now - restarts_checked >= RESTART_CHECK_S:
