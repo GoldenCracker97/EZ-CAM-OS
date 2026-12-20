@@ -1,0 +1,149 @@
+import os
+from pathlib import Path
+
+from ezcam import recordings
+from ezcam.config import Config, parse, to_text
+from ezcam.recordings import cleanup, disk_usage, list_recordings, want_recording
+
+
+def make(folder: Path, name: str, size: int, mtime: float):
+    p = folder / name
+    with open(p, "wb") as f:                 # sparse: the size without using the space
+        f.truncate(size)
+    os.utime(p, (mtime, mtime))
+    return p
+
+
+# ---------- settings ----------
+
+def test_recording_settings_and_defaults():
+    c = parse("").config
+    assert (c.recording, c.recording_mode, c.recording_keep_hours, c.recording_file_minutes, c.recording_max_gb) == \
+        (True, "streaming", 8, 10, 0)
+    c = parse("recording = no\nrecording_mode = always\nrecording_keep_hours = 24\n"
+              "recording_file_minutes = 30\nrecording_max_gb = 40").config
+    assert (c.recording, c.recording_mode, c.recording_keep_hours, c.recording_file_minutes, c.recording_max_gb) == \
+        (False, "always", 24, 30, 40)
+    for bad in ("recording_keep_hours = 0", "recording_keep_hours = 1000", "recording_file_minutes = 90",
+                "recording_mode = sometimes", "recording_max_gb = -1"):
+        r = parse(bad)
+        assert r.warnings, bad
+    text = to_text(Config())
+    for key in ("recording = true", "recording_mode = streaming", "recording_keep_hours = 8",
+                "recording_file_minutes = 10", "recording_max_gb = 0"):
+        assert key in text, key
+    from ezcam.apply import actions_for
+    assert actions_for({"recording_keep_hours"}) == ["stream", "pipeline"]
+
+
+# ---------- the stream server's settings ----------
+
+def test_stream_server_records_to_the_data_partition():
+    from ezcam.mediamtx import render_config
+
+    t = render_config(Config(), "k", "c", data_ok=True)
+    assert "    recordPath: /data/recordings/%path/%Y-%m-%d_%H-%M-%S-%f\n" in t
+    assert "    recordFormat: fmp4\n    recordPartDuration: 1s\n" in t
+    assert "    recordSegmentDuration: 10m\n    recordDeleteAfter: 8h\n" in t
+    assert "    record: false\n" in t                        # "streaming": the watchdog turns it on and off
+    assert "    record: true\n" in render_config(Config(recording_mode="always"), "k", "c", data_ok=True)
+
+
+def test_never_records_without_the_data_partition_or_when_off():
+    from ezcam.mediamtx import render_config
+
+    # Without the data partition the folder would be in memory and fill it.
+    for cfg, ok in ((Config(recording_mode="always"), False), (Config(recording=False, recording_mode="always"), True)):
+        t = render_config(cfg, "k", "c", data_ok=ok)
+        assert "    record: false\n" in t and "recordPath" not in t
+
+
+# ---------- when to record ----------
+
+def test_want_recording():
+    assert want_recording(Config(), viewer=True, data_ok=True) is True
+    assert want_recording(Config(), viewer=False, data_ok=True) is False
+    assert want_recording(Config(recording_mode="always"), viewer=False, data_ok=True) is True
+    assert want_recording(Config(recording=False), viewer=True, data_ok=True) is False
+    assert want_recording(Config(), viewer=True, data_ok=False) is False
+
+
+# ---------- files, space and the meter ----------
+
+def test_list_newest_first_with_the_growing_one_marked(tmp_path):
+    make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 1000, 1000.0)
+    make(tmp_path, "2026-12-20_10-10-00-000000.mp4", 2000, 1600.0)
+    make(tmp_path, "notes.txt", 5, 1000.0)
+    files = list_recordings(tmp_path, now=1605.0)
+    assert [(f["name"], f["size"], f["current"]) for f in files] == [
+        ("2026-12-20_10-10-00-000000.mp4", 2000, True), ("2026-12-20_10-00-00-000000.mp4", 1000, False)]
+    assert files[1]["start"] == "2026-12-20 10:00:00"
+
+
+def test_cleanup_deletes_oldest_until_under_the_cap(tmp_path):
+    for i in range(5):
+        make(tmp_path, f"2026-12-20_10-{i:02d}-00-000000.mp4", 1_000_000_000, 1000.0 + i)
+    removed = cleanup(tmp_path, max_gb=3, disk=lambda p: (100e9, 50e9, 50e9))
+    assert removed == 2
+    assert sorted(p.name for p in tmp_path.iterdir())[0] == "2026-12-20_10-02-00-000000.mp4"
+
+
+def test_cleanup_keeps_a_tenth_of_the_partition_free(tmp_path):
+    for i in range(4):
+        make(tmp_path, f"2026-12-20_10-{i:02d}-00-000000.mp4", 1_000_000_000, 1000.0 + i)
+    free = {"v": 8e9}
+
+    def disk(p):
+        return (100e9, 100e9 - free["v"], free["v"])
+
+    real_unlink = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        free["v"] += self.stat().st_size
+        real_unlink(self, missing_ok=missing_ok)
+
+    import pytest
+    mp = pytest.MonkeyPatch()
+    mp.setattr(Path, "unlink", unlink)
+    try:
+        assert cleanup(tmp_path, max_gb=0, disk=disk) == 2           # 8 GB free -> 10 GB free
+    finally:
+        mp.undo()
+
+
+def test_cleanup_never_touches_the_file_being_written(tmp_path):
+    make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 5_000_000_000, 1000.0)
+    assert cleanup(tmp_path, max_gb=1, disk=lambda p: (100e9, 50e9, 50e9)) == 0
+
+
+def test_disk_usage(tmp_path):
+    make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 3000, 1000.0)
+    d = disk_usage(tmp_path, disk=lambda p: (10_000, 6_000, 4_000))
+    assert d == {"total": 10_000, "used": 6_000, "free": 4_000, "recordings": 3000}
+
+
+# ---------- space available and recording time (v0.1.9) ----------
+
+from ezcam.recordings import estimate  # noqa: E402
+
+GB = 1_000_000_000
+
+
+def test_estimate_space_and_hours_at_the_current_bitrate():
+    disk = {"total": 110 * GB, "used": 30 * GB, "free": 80 * GB, "recordings": 21 * GB}
+    e = estimate(disk, Config(video_bitrate_mbps=12, recording_keep_hours=8))
+    # Recordings may use what they have plus the free space, less the tenth kept free: 21 + 80 - 11 = 90 GB.
+    assert e["available_bytes"] == 90 * GB
+    assert e["bytes_per_hour"] == 5_472_000_000                       # (12 + 0.16) Mbps for an hour
+    assert e["hours"] == 16.4 and e["keep_needs_bytes"] == 43_776_000_000 and e["fits"] is True
+
+
+def test_estimate_respects_the_space_limit_and_warns_when_the_keep_time_wont_fit():
+    disk = {"total": 110 * GB, "used": 30 * GB, "free": 80 * GB, "recordings": 21 * GB}
+    e = estimate(disk, Config(video_bitrate_mbps=20, recording_keep_hours=24, recording_max_gb=40))
+    assert e["available_bytes"] == 40 * GB and e["hours"] == 4.4 and e["fits"] is False
+
+
+def test_estimate_without_the_data_partition():
+    e = estimate({"total": 0, "used": 0, "free": 0, "recordings": 0}, Config())
+    assert e["available_bytes"] == 0 and e["hours"] == 0 and e["fits"] is False

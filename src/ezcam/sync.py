@@ -1,0 +1,125 @@
+"""Lip-sync test: a phone flashes and beeps in front of the camera; the box reads its own
+stream, finds each flash and each beep, and works out how far the sound is ahead of the picture.
+
+The phone's own screen and speaker are not perfectly in step either, so the result is good to
+a few tens of milliseconds: close enough that lips and words look together.
+"""
+from __future__ import annotations
+
+import json
+import re
+import statistics
+import subprocess
+from pathlib import Path
+
+from .config import Config
+from .encoder import EncoderChoice
+from .paths import RENDER_NODE, RUN_DIR
+from .twitch import source_url
+
+SYNC_DIR = RUN_DIR / "sync"
+SYNC_STATE = RUN_DIR / "sync.json"
+CAPTURE_S = 20
+# A reader lines sound and picture up only once the stream server's timing reports arrive (seen
+# after about 10 s through MediaMTX); earlier pairs are skipped.
+SETTLE_S = 11
+MAX_SPREAD_MS = 60
+PAIR_WITHIN_S = 0.5
+MIN_PAIRS = 3
+_TIME = re.compile(r"pts_time:(-?[\d.]+)")
+
+
+def measure_command(cfg: Config, enc: EncoderChoice, folder: Path) -> list[str]:
+    graph = (f"[0:v]scale=64:36,format=gray,signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG"
+             f":file={folder / 'video.txt'}[v];"
+             f"[0:a]asetnsamples=n=480,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,"
+             f"ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file={folder / 'audio.txt'}[a]")
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+    if enc.kind == "vaapi":                      # decode on the graphics chip; frames come back for measuring
+        cmd += ["-hwaccel", "vaapi", "-hwaccel_device", RENDER_NODE]
+    # -t before -i limits the reading, so both outputs end together.
+    return cmd + ["-rtsp_transport", "tcp", "-t", str(CAPTURE_S), "-i", source_url(cfg), "-filter_complex", graph,
+                  "-map", "[v]", "-f", "null", "-", "-map", "[a]", "-f", "null", "-"]
+
+
+def parse_metadata(text: str) -> list[tuple[float, float]]:
+    out, t = [], None
+    for line in text.splitlines():
+        m = _TIME.search(line)
+        if m:
+            t = float(m.group(1))
+        elif "=" in line and t is not None:
+            value = line.split("=", 1)[1].strip()
+            try:
+                v = float(value)
+            except ValueError:
+                continue
+            out.append((t, -100.0 if v == float("-inf") else v))
+    return out
+
+
+def edges(samples: list[tuple[float, float]], min_range: float = 20.0, gap_s: float = 0.4) -> list[float]:
+    """Times where the level jumps from low to high (each flash or beep once)."""
+    if not samples:
+        return []
+    values = [v for _, v in samples]
+    low, high = min(values), max(values)
+    if high - low < min_range:
+        return []
+    mid = (low + high) / 2
+    found, before = [], values[0]
+    for t, v in samples:
+        if before < mid <= v and (not found or t - found[-1] >= gap_s):
+            found.append(round(t, 3))
+        before = v
+    return found
+
+
+def analyse(video: list[tuple[float, float]], audio: list[tuple[float, float]], settle_s: float = 0) -> dict:
+    flashes, beeps = edges(video, min_range=30), edges(audio, min_range=20)
+    offsets = []
+    for f in flashes:
+        if f < settle_s:
+            continue
+        near = min(beeps, key=lambda b: abs(b - f), default=None)
+        if near is not None and abs(near - f) <= PAIR_WITHIN_S:
+            offsets.append(near - f)
+    if len(offsets) < MIN_PAIRS:
+        return {"offset_ms": None, "pairs": len(offsets),
+                "error": f"Saw {len(flashes)} flashes and heard {len(beeps)} beeps. Hold the phone close to the "
+                         "camera, facing it, with its sound up, and try again."}
+    if (max(offsets) - min(offsets)) * 1000 > MAX_SPREAD_MS:
+        return {"offset_ms": None, "pairs": len(offsets),
+                "error": "The timing kept changing during the test. Keep the phone still and try again."}
+    return {"offset_ms": round(statistics.median(offsets) * 1000), "pairs": len(offsets), "error": None}
+
+
+def suggested_delay(offset_ms: int, current: int) -> int:
+    """offset_ms < 0: the sound comes first, so hold it back by that much more."""
+    return max(0, min(2000, int(round((current - offset_ms) / 10) * 10)))
+
+
+def write_state(state: dict, path: Path = SYNC_STATE) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(path)
+
+
+def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, state: Path = SYNC_STATE,
+                    run=subprocess.run) -> dict:
+    folder.mkdir(parents=True, exist_ok=True)
+    write_state({"state": "measuring"}, state)
+    try:
+        run(measure_command(cfg, enc, folder), capture_output=True, timeout=CAPTURE_S + 30)
+        video = parse_metadata((folder / "video.txt").read_text())
+        audio = parse_metadata((folder / "audio.txt").read_text())
+        result = analyse(video, audio, settle_s=SETTLE_S)
+    except (OSError, subprocess.SubprocessError) as e:
+        result = {"offset_ms": None, "pairs": 0, "error": f"The stream could not be read ({e})."}
+    if result["offset_ms"] is None:
+        out = {"state": "failed", **result}
+    else:
+        out = {"state": "done", **result, "current_ms": cfg.audio_delay_ms,
+               "suggested_ms": suggested_delay(result["offset_ms"], cfg.audio_delay_ms)}
+    write_state(out, state)
+    return out

@@ -350,3 +350,16 @@ def test_release_notes_list_pull_request_titles():
     out = subprocess.run(["python3", str(ROOT / "scripts/release_notes.py")], input=log, capture_output=True,
                          text=True).stdout
     assert out == "- v0.1.8: SRT, stability report\n- Fix a typo in the README\n"
+
+
+def test_twitch_output_unit_is_started_only_by_the_watchdog():
+    t = (UNITS / "ezcam-twitch.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.twitch" in t and "Restart=always" in t
+    assert "StartLimitIntervalSec=0" in t and "[Install]" not in t        # never started at boot by itself
+    assert "ezcam-twitch" not in (EXTRA / "usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
+
+
+def test_vm_test_checks_recording_and_the_live_card():
+    smoke = (ROOT / "tests/vm/smoke.sh").read_text()
+    assert "/api/recordings" in smoke and "/api/brb" in smoke
+    assert "brb_enabled = true" in (ROOT / "tests/vm/ezcam-test.conf").read_text()

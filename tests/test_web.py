@@ -1,4 +1,5 @@
 import base64
+import struct
 import time
 from pathlib import Path
 
@@ -13,6 +14,7 @@ WEBCAM = Camera("046d:085e@1-2", "HD Pro Webcam C920", "/dev/video2", "webcam", 
 
 class FakeSystem:
     def __init__(self, tmp: Path):
+        self.tmp = tmp
         self.saved = tmp / "ezcam.conf"
         self.actions = []
         self.write_back_result = True
@@ -74,6 +76,62 @@ class FakeSystem:
                 "week": {"streamed_min": 600, "stutters": 3, "stutter_s": 45, "restarts": 1, "network_drops": 1,
                          "viewer_frames_lost": 2442, "srt_packets_lost": 0, "unclean_shutdowns": 0,
                          "automatic_changes": 0}}
+
+    def camera_controls(self):
+        return None, []
+
+    def set_camera_control(self, name, value):
+        return False
+
+    def reset_camera_controls(self):
+        return False
+
+    def twitch_control(self):
+        return getattr(self, "_twitch", {"manual": False, "stop_backup": 0})
+
+    def set_twitch_control(self, data):
+        self._twitch = data
+
+    def sync_state(self):
+        return getattr(self, "sync", {})
+
+    def start_sync(self, cfg):
+        return False
+
+    def overlays_dir(self):
+        d = self.tmp / "overlays"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def brb_state(self):
+        return getattr(self, "brb", {"on": False})
+
+    def set_brb_state(self, data):
+        self.brb = data
+
+    def send_video_command(self, command):
+        return False
+
+    def audio_state(self):
+        return getattr(self, "audio", {})
+
+    def recordings_dir(self):
+        d = self.tmp / "recordings"
+        if not d.exists():
+            d.mkdir()
+            (d / "2026-12-20_10-00-00-000000.mp4").write_bytes(b"old")
+            (d / "notes.txt").write_bytes(b"x")
+        return d
+
+    def recordings(self):
+        return [{"name": "2026-12-20_10-10-00-000000.mp4", "start": "2026-12-20 10:10:00", "size": 1_000_000_000,
+                 "current": True},
+                {"name": "2026-12-20_10-00-00-000000.mp4", "start": "2026-12-20 10:00:00", "size": 20_000_000_000,
+                 "current": False}]
+
+    def disk(self):
+        return {"total": 110_000_000_000, "used": 30_000_000_000, "free": 80_000_000_000,
+                "recordings": 21_000_000_000}
 
     def devices_report(self):
         return "USB devices:\n  1-2  0909:001c  AT2020USB+  (12 Mbit/s)\n"
@@ -225,11 +283,20 @@ def test_setup_wifi_does_not_switch_network_before_replying(client, fake):
 
 def test_status_includes_saved_settings(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", camera="HD Pro Webcam C920",
-                                           video_bitrate_mbps=20)))
+                                           video_bitrate_mbps=20, twitch_stream_key="live_secret_1")))
     s = client.get("/api/status").json["settings"]
-    assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
-                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both", "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
-                 "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
+    expected = {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
+                "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both",
+                "recording": True, "recording_mode": "streaming", "recording_keep_hours": 8,
+                "recording_file_minutes": 10, "recording_max_gb": 0, "mic_gain_db": 0, "mic_muted": False,
+                "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                "theme": "default", "web_password_set": False, "stream_password_set": False,
+                "hotspot_password_default": True, "twitch_mode": "off", "twitch_key_set": True}
+    assert {k: s.get(k) for k in expected} == expected
+    # Passwords and keys are never sent to the page, only whether they are set.
+    assert not {"wifi_password", "web_password", "stream_password", "setup_hotspot_password", "ssh_password",
+                "twitch_stream_key"} & set(s)
+    assert "hunter22" not in str(s) and "live_secret_1" not in str(s)
 
 
 def test_control_characters_rejected(client, fake):
@@ -785,3 +852,244 @@ def test_protocol_choice_on_the_page(client, fake):
     assert client.post("/api/settings", json={"protocol": "srt"}).json["ok"]
     s = client.get("/api/status").json
     assert s["settings"]["protocol"] == "srt" and s["stream_url"] is None and s["srt_url"].startswith("srt://")
+
+
+# ---------- backup recordings (v0.1.9) ----------
+
+def test_recordings_api_lists_files_and_space(client, fake):
+    r = client.get("/api/recordings").json
+    assert r["files"][0]["name"] == "2026-12-20_10-10-00-000000.mp4" and r["files"][0]["current"] is True
+    assert r["disk"] == {"total": 110_000_000_000, "used": 30_000_000_000, "free": 80_000_000_000,
+                         "recordings": 21_000_000_000}
+
+
+def test_a_recording_can_be_downloaded_but_nothing_else(client, fake):
+    r = client.get("/recordings/2026-12-20_10-00-00-000000.mp4")
+    assert r.status_code == 200 and r.data == b"old" and "attachment" in r.headers["Content-Disposition"]
+    for bad in ("../ezcam.conf", "..%2Fezcam.conf", "notes.txt", "2026-12-20_10-00-00-000000.mp4.bak"):
+        assert client.get(f"/recordings/{bad}").status_code == 404, bad
+
+
+def test_recordings_respect_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="secret")))
+    assert client.get("/api/recordings").status_code == 401
+    assert client.get("/recordings/2026-12-20_10-00-00-000000.mp4").status_code == 401
+
+
+def test_recording_settings_and_cards_on_the_page(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    for name in ("recording", "recording_mode", "recording_keep_hours", "recording_file_minutes", "recording_max_gb"):
+        assert f'name="{name}"' in page, name
+    assert 'id="recordings"' in page and 'id="storage_meter"' in page
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    r = client.post("/api/settings", json={"recording_keep_hours": "12", "recording": False})
+    assert r.json["ok"]
+    c = load_saved(fake.saved).config
+    assert (c.recording_keep_hours, c.recording) == (12, False)
+
+
+# ---------- microphone on the Live tab (v0.1.9) ----------
+
+def test_audio_level_api(client, fake):
+    fake.audio = {"at": time.time(), "peak_db": -12.0, "rms_db": -18.0}
+    assert client.get("/api/audio").json == {"peak_db": -12.0, "rms_db": -18.0}
+    fake.audio = {"at": time.time() - 10, "peak_db": -12.0, "rms_db": -18.0}       # stale
+    assert client.get("/api/audio").json == {"peak_db": None, "rms_db": None}
+
+
+def test_mute_and_gain_from_the_live_tab(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    live = page[page.index('id="panel-live"'):page.index('id="panel-settings"')]
+    assert 'id="mic_meter"' in live and 'id="mic_mute"' in live and 'id="mic_gain"' in live
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/settings", json={"mic_muted": True}).json["ok"]
+    assert load_saved(fake.saved).config.mic_muted is True and fake.actions[-1] == ["mic"]
+
+
+# ---------- camera controls and lighting presets (v0.1.9) ----------
+
+CTRLS = [{"name": "brightness", "label": "Brightness", "type": "int", "min": 0, "max": 255, "step": 1, "default": 128,
+          "value": 128, "inactive": False, "menu": {}},
+         {"name": "gain", "label": "Gain", "type": "int", "min": 0, "max": 255, "step": 1, "default": 0, "value": 0,
+          "inactive": False, "menu": {}},
+         {"name": "auto_exposure", "label": "Exposure mode", "type": "menu", "min": 0, "max": 3, "step": 1,
+          "default": 3, "value": 3, "inactive": False, "menu": {"1": "Manual Mode", "3": "Aperture Priority Mode"}}]
+
+
+@pytest.fixture
+def cam(fake):
+    fake.controls = {c["name"]: dict(c) for c in CTRLS}
+    fake.set_calls = []
+    fake.camera_name = "Logitech BRIO"
+
+    def camera_controls():
+        return fake.camera_name, [dict(c) for c in fake.controls.values()]
+
+    def set_camera_control(name, value):
+        fake.set_calls.append((name, value))
+        if name not in fake.controls:
+            return False
+        fake.controls[name]["value"] = int(value)
+        return True
+
+    def reset_camera_controls():
+        fake.set_calls.append(("reset", None))
+        return True
+
+    fake.camera_controls, fake.set_camera_control, fake.reset_camera_controls = (
+        camera_controls, set_camera_control, reset_camera_controls)
+    return fake
+
+
+def test_camera_controls_are_listed_and_set_live(client, cam):
+    r = client.get("/api/camera/controls").json
+    assert r["camera"] == "Logitech BRIO" and [c["name"] for c in r["controls"]] == ["brightness", "gain", "auto_exposure"]
+    r = client.post("/api/camera/controls", json={"name": "brightness", "value": 150})
+    assert r.status_code == 200 and r.json["ok"] and cam.set_calls == [("brightness", 150)]
+    assert client.post("/api/camera/controls", json={"name": "led1_mode", "value": 1}).status_code == 400
+    assert client.post("/api/camera/controls", json={"name": "brightness", "value": "x"}).status_code == 400
+
+
+def test_camera_controls_reset_needs_confirmation(client, cam):
+    assert client.post("/api/camera/controls/reset", json={}).status_code == 400
+    assert client.post("/api/camera/controls/reset", json={"confirm": True}).json["ok"]
+    assert cam.set_calls == [("reset", None)]
+
+
+def test_lighting_preset_sets_controls_and_frame_rate(client, cam, caplog):
+    import logging
+
+    save_atomic(cam.saved, to_text(Config(wifi_ssid="Home")))
+    with caplog.at_level(logging.INFO):
+        r = client.post("/api/camera/preset", json={"preset": "night"})
+    assert r.json["ok"]
+    assert ("gain", 255) in cam.set_calls and ("brightness", 179) in cam.set_calls
+    assert load_saved(cam.saved).config.framerate == 30          # longer exposure per frame in the dark
+    assert "Lighting preset: Night" in [rec.message for rec in caplog.records]
+    client.post("/api/camera/preset", json={"preset": "bright"})
+    assert load_saved(cam.saved).config.framerate is None
+    assert client.post("/api/camera/preset", json={"preset": "disco"}).status_code == 400
+
+
+def test_camera_card_on_the_settings_tab(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    settings = page[page.index('id="panel-settings"'):page.index('id="panel-system"')]
+    assert 'id="camera_controls"' in settings and 'data-preset="dim"' in settings and 'id="camera_reset"' in settings
+
+
+# ---------- straight to Twitch (v0.1.9) ----------
+
+def test_twitch_key_is_never_shown(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", twitch_mode="manual", twitch_stream_key="live_secret_1")))
+    s = client.get("/api/status").json
+    assert s["settings"]["twitch_key_set"] is True and s["settings"]["twitch_mode"] == "manual"
+    assert "live_secret_1" not in client.get("/api/status").get_data(as_text=True)
+    assert "live_secret_1" not in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert "live_secret_1" not in client.get("/api/logs/download").get_data(as_text=True)
+
+
+def test_go_live_and_stop_buttons(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", twitch_mode="manual", twitch_stream_key="live_1")))
+    assert client.post("/api/twitch", json={"action": "start"}).json["ok"]
+    assert fake.twitch_control() == {"manual": True, "stop_backup": 0}
+    assert client.post("/api/twitch", json={"action": "stop"}).json["ok"]
+    assert fake.twitch_control() == {"manual": False, "stop_backup": 1}
+    assert client.post("/api/twitch", json={"action": "dance"}).status_code == 400
+
+
+def test_twitch_needs_a_key_before_going_live(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", twitch_mode="manual")))
+    r = client.post("/api/twitch", json={"action": "start"})
+    assert r.status_code == 409 and "stream key" in r.json["error"]
+
+
+def test_twitch_status_label(client, fake):
+    from ezcam.status import twitch_label
+
+    assert twitch_label(Config(), None) == "Off"
+    assert twitch_label(Config(twitch_mode="backup", twitch_stream_key="k"), {"live": False}) == \
+        "Ready as backup (if Streamlabs or OBS drops out)"
+    assert twitch_label(Config(twitch_mode="backup", twitch_stream_key="k"), {"live": True, "reason": "backup"}) == \
+        "Live from the box (backup)"
+    assert twitch_label(Config(twitch_mode="manual"), {"live": False}) == "Needs a stream key"
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="twitch_card"' in page and 'name="twitch_stream_key"' in page and 'name="twitch_mode"' in page
+
+
+# ---------- lip-sync test (v0.1.9) ----------
+
+def test_sync_page_for_the_phone(client):
+    r = client.get("/sync", headers={"Host": "192.168.1.50"})
+    page = r.get_data(as_text=True)
+    assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and "AudioContext" in page
+
+
+def test_sync_measurement_start_status_and_apply(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", audio_delay_ms=100)))
+    started = []
+    fake.start_sync = lambda cfg: started.append(cfg.audio_delay_ms) or True
+    fake.sync = {"state": "done", "offset_ms": -120, "pairs": 6, "error": None, "current_ms": 100, "suggested_ms": 220}
+    assert client.post("/api/sync/start").json["ok"] and started == [100]
+    assert client.get("/api/sync").json["suggested_ms"] == 220
+    assert client.post("/api/sync/apply").json["ok"]
+    assert load_saved(fake.saved).config.audio_delay_ms == 220
+
+
+def test_sync_cannot_start_twice(client, fake):
+    fake.start_sync = lambda cfg: False
+    r = client.post("/api/sync/start")
+    assert r.status_code == 409
+
+
+def test_nothing_to_apply_without_a_result(client, fake):
+    fake.sync = {"state": "failed", "offset_ms": None, "error": "Saw 0 flashes"}
+    assert client.post("/api/sync/apply").status_code == 409
+
+
+# ---------- overlays and the Be Right Back card (v0.1.9) ----------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 400, 200) + b"\0" * 40
+
+
+def test_upload_and_remove_the_logo_and_card(client, fake):
+    over = fake.overlays_dir()
+    r = client.post("/api/overlay/logo", data=PNG, content_type="image/png")
+    assert r.status_code == 200 and (over / "logo.png").read_bytes() == PNG
+    r = client.post("/api/overlay/brb", data=b"\xff\xd8\xff\xe0" + b"\0" * 40, content_type="image/jpeg")
+    assert r.status_code == 200 and (over / "brb.jpg").exists()
+    assert client.post("/api/overlay/logo", data=b"<svg>", content_type="image/svg+xml").status_code == 400
+    assert client.post("/api/overlay/logo", data=b"\xff\xd8\xff\xe0", content_type="image/jpeg").status_code == 400
+    assert client.post("/api/overlay/nonsense", data=PNG).status_code == 404
+    assert client.post("/api/overlay/brb", data=PNG + b"\0" * (6 * 1024 * 1024)).status_code == 413
+    assert client.delete("/api/overlay/brb").status_code == 200 and not (over / "brb.jpg").exists()
+
+
+def test_brb_button_switches_live(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", brb_enabled=True)))
+    sent = []
+    fake.send_video_command = lambda cmd: sent.append(cmd) or True
+    assert client.post("/api/brb", json={"on": True}).json["ok"]
+    assert fake.brb == {"on": True} and sent == ["streamselect map 1"]
+    assert client.post("/api/brb", json={"on": False}).json["ok"] and sent[-1] == "streamselect map 0"
+    assert client.post("/api/brb", json={"on": "yes"}).status_code == 400
+
+
+def test_brb_needs_the_setting(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/brb", json={"on": True}).status_code == 409
+
+
+def test_overlay_settings_on_the_page(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    for name in ("pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
+                 "brb_enabled"):
+        assert f'name="{name}"' in page, name
+    assert 'id="logo_upload"' in page and 'id="brb_upload"' in page and 'id="brb_toggle"' in page
+
+
+def test_recordings_api_estimates_the_recording_time(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", video_bitrate_mbps=12, recording_keep_hours=8)))
+    e = client.get("/api/recordings").json["estimate"]
+    assert e["available_bytes"] == 90_000_000_000 and e["hours"] == 16.4 and e["fits"] is True
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="storage_available"' in page and 'id="recording_estimate"' in page

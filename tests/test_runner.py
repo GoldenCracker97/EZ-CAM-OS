@@ -407,3 +407,42 @@ def test_encoder_line_says_whether_hevc_is_available(monkeypatch, tmp_path, capl
     with caplog.at_level(logging.INFO):
         runner._encoder(exists=lambda p: True)
     assert "Encoder: vaapi (driver iHD), JPEG decoding: yes, HEVC: yes" in [r.message for r in caplog.records]
+
+
+# ---------- extras from the settings (v0.1.9) ----------
+
+def test_extras_from_settings(tmp_path):
+    from ezcam.devices import Camera
+
+    brio = Camera("046d:085e@2-1", "Logitech BRIO", "/dev/video0", "webcam", "2-1", "046d", "085e")
+    c920 = Camera("046d:082d@1-1", "HD Pro Webcam C920", "/dev/video2", "webcam", "1-1", "046d", "082d")
+    over = tmp_path / "overlays"
+    over.mkdir()
+    import struct
+    (over / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 400, 200) + b"\0" * 20)
+
+    def qm(dev):
+        return [Mode("MJPG", 1920, 1080, 30.0), Mode("MJPG", 1280, 720, 30.0), Mode("MJPG", 1280, 720, 60.0)], False
+
+    cfg = Config(pip_camera="HD Pro Webcam C920", logo_enabled=True, brb_enabled=True)
+    ex = runner.extras_for(cfg, brio, [brio, c920], qm, HWDEC, overlays=over, brb_on=True)
+    assert ex.pip_dev == "/dev/video2" and ex.pip_mode == Mode("MJPG", 1280, 720, 30.0) and ex.pip_hw_decode
+    assert ex.logo_path == str(over / "logo.png") and ex.logo_size == (400, 200)
+    assert ex.brb_on and ex.brb_path.endswith("brb-default.png")              # no card uploaded: the built-in one
+    # The main camera can't also be the corner camera; a missing logo file means no logo.
+    none = runner.extras_for(Config(pip_camera="Logitech BRIO", logo_enabled=True), brio, [brio], qm, HWDEC,
+                             overlays=tmp_path / "empty", brb_on=False)
+    assert not none.any()
+
+
+def test_extras_are_switched_off_after_three_quick_failures(tmp_path):
+    state = tmp_path / "extras.json"
+    allowed = True
+    t = 100.0
+    for _ in range(3):
+        allowed = runner.guard_extras(True, now=t, path=state)
+        runner.note_extras_start(True, now=t, path=state)
+        t += 8
+    assert allowed is True
+    assert runner.guard_extras(True, now=t, path=state) is False
+    assert runner.guard_extras(True, now=t + 1000, path=state) is False      # off until the box restarts

@@ -11,18 +11,22 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
 import urllib.request
 from pathlib import Path
 
+from .audio import LEVELS_PORT, AudioLevels
 from .devices import list_cameras, list_mics
 from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .config import load_saved
-from .paths import FPS_LIMIT, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
+from .twitch import TwitchControl
+from .recordings import RECORDINGS_DIR, cleanup, want_recording
+from .paths import AUDIO_STATE, FPS_LIMIT, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import STREAMLABS_READER_TYPES, fetch_path_info
 
@@ -30,6 +34,7 @@ log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
 HEALTH_LOG_S = 60
 RESTART_CHECK_S = 60
+MIC_SILENT_S = 60
 
 
 class StallDetector:
@@ -203,6 +208,128 @@ def timeline_level(line: str) -> str | None:
     return "warning" if line.startswith("Stutter:") else "info"
 
 
+def write_audio_state(levels, now: float, wall: float, path=AUDIO_STATE) -> None:
+    """The mic level for the page, which polls it a few times a second (tmpfs, tiny)."""
+    latest = levels.latest(now) or {"peak_db": None, "rms_db": None}
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"at": wall, **latest}))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def mic_silence_line(was_silent: bool, silent_s: float) -> tuple[str, str] | None:
+    if not was_silent and silent_s >= MIC_SILENT_S:
+        return "The microphone has been silent for over a minute", "warning"
+    if was_silent and silent_s < MIC_SILENT_S:
+        return "The microphone has sound again", "info"
+    return None
+
+
+def listen_for_levels(levels, port: int = LEVELS_PORT) -> None:
+    """Background thread: read the stream's level reports and keep the page's copy fresh."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", port))
+        sock.settimeout(0.2)
+    except OSError as e:
+        log.warning("Mic level reading is off: %s", e)
+        return
+    while True:
+        try:
+            levels.feed(sock.recv(65536), time.monotonic())
+        except socket.timeout:
+            pass
+        except OSError:
+            time.sleep(1)
+        write_audio_state(levels, time.monotonic(), time.time())
+
+
+class TwitchRunner:
+    """Starts and stops ezcam-twitch.service as TwitchControl decides, and says so on the timeline."""
+
+    REASONS = {"always": "always on", "manual": "started on the page",
+               "backup": "backup: Streamlabs or OBS dropped out"}
+
+    def __init__(self, run=subprocess.run):
+        self.run = run
+        self.control = TwitchControl()
+        self.live = False
+        self.reason = None
+        self.stops_seen = 0
+
+    def update(self, now: float, cfg, viewer: bool, streaming: bool, control: dict) -> None:
+        self.control.manual = bool(control.get("manual"))
+        if int(control.get("stop_backup") or 0) > self.stops_seen:
+            self.stops_seen = int(control.get("stop_backup") or 0)
+            self.control.stop_backup()
+        want = self.control.decide(now, cfg, viewer, streaming)
+        if want == self.live:
+            return
+        self.live = want
+        if want:
+            self.reason = cfg.twitch_mode
+            self.run(["systemctl", "--no-block", "start", "ezcam-twitch.service"])
+            event(f"Live on Twitch from the box ({self.REASONS.get(cfg.twitch_mode, cfg.twitch_mode)})",
+                  "warning" if cfg.twitch_mode == "backup" else "info")
+        else:
+            self.reason = None
+            self.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])
+            event("Stopped streaming to Twitch from the box")
+
+    def state(self) -> dict:
+        return {"live": self.live, "reason": self.reason}
+
+
+class RecordingControl:
+    """Switches backup recording on while Streamlabs or OBS is connected (recording_mode
+    "streaming"), through the stream server's API. Looks again every `check_s`, because a
+    restarted stream server comes back with recording off."""
+
+    def __init__(self, get_state, set_record, check_s: float = 30):
+        self.get_state, self.set_record, self.check_s = get_state, set_record, check_s
+        self.on = None
+        self.checked = None
+
+    def update(self, now: float, cfg, viewer: bool, data_ok: bool) -> None:
+        if cfg.recording_mode == "always" and cfg.recording:
+            return                                   # the stream server records by itself
+        want = want_recording(cfg, viewer, data_ok)
+        if want == self.on and self.checked is not None and now - self.checked < self.check_s:
+            return
+        self.checked = now
+        state = self.get_state()
+        if state is None:
+            return                                   # the stream server is not answering
+        if bool(state.get("record")) != want and self.set_record(want):
+            if want:
+                event(f"Recording started: keeping the last {cfg.recording_keep_hours} h on the box")
+            elif self.on:
+                event("Recording stopped: Streamlabs or OBS disconnected" if cfg.recording and data_ok
+                      else "Recording stopped")
+        self.on = want
+
+
+def _api_get_camera_config(api: str = MEDIAMTX_API) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"{api}/v3/config/paths/get/camera", timeout=2) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None
+
+
+def _api_set_record(record: bool, api: str = MEDIAMTX_API) -> bool:
+    req = urllib.request.Request(f"{api}/v3/config/paths/patch/camera", method="PATCH",
+                                 data=json.dumps({"record": record}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=2):
+            return True
+    except OSError:
+        return False
+
+
 class SrtWatch:
     """The SRT viewers' link quality since the last look: packets resent, lost and too late."""
 
@@ -359,6 +486,13 @@ def main() -> int:
     guard = FpsGuard()
     drops = ViewerDropWatch()
     srt_watch = SrtWatch()
+    recorder = RecordingControl(_api_get_camera_config, _api_set_record)
+    twitch = TwitchRunner()
+    subprocess.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])   # start from a known state
+    levels = AudioLevels()
+    threading.Thread(target=listen_for_levels, args=(levels,), daemon=True).start()
+    mic_was_silent = False
+    cleaned = 0.0
     srt_last = None
     threading.Thread(target=drops.follow, daemon=True).start()
     restarts = RestartWatch()
@@ -400,7 +534,24 @@ def main() -> int:
         dropped = drops.flush(now)
         if dropped:
             event(dropped, "warning")
+        cfg = load_saved(SAVED_CONFIG).config
+        data_ok = os.path.ismount(SAVED_CONFIG.parent)
+        recorder.update(now, cfg, viewers.connected, data_ok)
+        twitch.update(now, cfg, viewers.connected, bool(info and info.get("ready")), read_json(TWITCH_CONTROL, {}))
+        snapshot["twitch"] = twitch.state()
+        if data_ok and now - cleaned >= 60:
+            cleaned = now
+            n = cleanup(RECORDINGS_DIR, cfg.recording_max_gb)
+            if n:
+                event(f"Recordings: deleted the {n} oldest files to keep space free", "warning")
         snapshot["srt"] = srt_last                   # updated once a minute below
+        silent_s = levels.silent_for(now)
+        quiet = (state.get("audio") or {}).get("kind") in ("usb-mic", "webcam-mic", "camera-audio") and not cfg.mic_muted
+        snapshot["mic_silent_s"] = round(silent_s) if quiet else 0
+        line = mic_silence_line(mic_was_silent, snapshot["mic_silent_s"])
+        if line:
+            event(*line)
+            mic_was_silent = not mic_was_silent
         write_snapshot(snapshot)
         auto = load_saved(SAVED_CONFIG).config.framerate is None and not FPS_LIMIT.exists()
         step = guard.feed(now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)

@@ -11,16 +11,20 @@ import os
 import subprocess
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Callable
 
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
-from .camctl import hold_frame_rate
+from .audio import audio_filter
+from .camctl import apply_saved, camera_key, hold_frame_rate
+from .graph import DEFAULT_BRB, Extras, png_size
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import ENCODER_CACHE, FPS_LIMIT, HWDECODE_STATE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
+from .paths import (BRB_STATE, ENCODER_CACHE, EXTRAS_STATE, FPS_LIMIT, HWDECODE_STATE, OVERLAYS_DIR,
+                    PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
 
@@ -42,6 +46,8 @@ def plan_pipeline(
     query_modes: Callable[[str], tuple[list[Mode], bool]],
     enc: EncoderChoice,
     fps_limit: dict | None = None,
+    want_extras: bool = False,
+    brb_on: bool = False,
 ) -> PipelinePlan:
     """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
     camera, fallback = select_camera(cameras, cfg.camera)
@@ -91,8 +97,11 @@ def plan_pipeline(
     state["status"] = "starting"
     if mode.pixfmt == "MJPG":
         state["decoder"] = "hardware" if enc.kind == "vaapi" and enc.mjpeg_hw_decode else "processor"
+    extras = extras_for(cfg, camera, cameras, query_modes, enc, brb_on=brb_on) if want_extras else Extras()
+    state["extras"] = {"pip": bool(extras.pip_dev), "logo": bool(extras.logo_path), "brb": bool(extras.brb_path)}
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
-                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"])
+                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"],
+                               audio_filter=audio_filter(cfg), extras=extras)
     return PipelinePlan(cmd, state)
 
 
@@ -138,6 +147,60 @@ CPU_DECODE_MAX_FPS = 30  # JPEG video decoded by the processor
 EMERGENCY_FPS = 30      # without a hardware encoder: the most a processor can be trusted with
 QUICK_FAIL_S = 30        # a stream that stops sooner than this counts as a failed start
 QUICK_FAILS_ALLOWED = 3
+
+
+def extras_for(cfg: Config, camera: Camera, cameras: list[Camera], query_modes, enc: EncoderChoice,
+               overlays: Path | None = None, brb_on: bool = False) -> Extras:
+    """The picture's extras from the settings: a second camera, the logo and the BRB card."""
+    overlays = OVERLAYS_DIR if overlays is None else overlays
+    pip = {}
+    if cfg.pip_camera:
+        other = next((c for c in cameras if c.name.lower() == cfg.pip_camera.lower() and c.dev != camera.dev), None)
+        if other is not None:
+            modes, _ = query_modes(other.dev)
+            # A corner picture needs no more than 720p at 30 fps: less USB and less decoding.
+            mode = choose_mode([m for m in modes if m.width <= 1280 and m.height <= 720], 30)
+            if mode is not None:
+                pip = {"pip_dev": other.dev, "pip_mode": mode, "pip_corner": cfg.pip_corner,
+                       "pip_size_pct": cfg.pip_size_pct,
+                       "pip_hw_decode": enc.kind == "vaapi" and enc.mjpeg_hw_decode and mode.pixfmt == "MJPG"}
+    logo = {}
+    logo_path = overlays / "logo.png"
+    if cfg.logo_enabled and png_size(logo_path):
+        logo = {"logo_path": str(logo_path), "logo_size": png_size(logo_path), "logo_corner": cfg.logo_corner,
+                "logo_size_pct": cfg.logo_size_pct}
+    brb = {}
+    if cfg.brb_enabled:
+        card = next((p for p in (overlays / "brb.png", overlays / "brb.jpg") if p.is_file()), DEFAULT_BRB)
+        brb = {"brb_path": str(card), "brb_on": brb_on}
+    return Extras(**pip, **logo, **brb)
+
+
+def note_extras_start(used: bool, now: float | None = None, path=None) -> None:
+    path = EXTRAS_STATE if path is None else path
+    state = read_json(path, {})
+    state["last_start"] = (time.time() if now is None else now) if used else None
+    write_json_atomic(path, state)
+
+
+def guard_extras(wanted: bool, now: float | None = None, path=None) -> bool:
+    """Extras allowed this start? Off until the box restarts after three quick failures, so a
+    graphics chip that can't compose them never takes the stream down."""
+    if not wanted:
+        return False
+    path = EXTRAS_STATE if path is None else path
+    now = time.time() if now is None else now
+    state = read_json(path, {})
+    if state.get("off"):
+        return False
+    last = state.get("last_start")
+    fails = state.get("quick_fails", 0) + 1 if last is not None and now - last < QUICK_FAIL_S else 0
+    off = fails >= QUICK_FAILS_ALLOWED
+    write_json_atomic(path, {"quick_fails": fails, "last_start": None, "off": off})
+    if off:
+        event("The second camera, logo or Be Right Back card kept stopping the stream; they are off until the "
+              "box restarts", "warning")
+    return not off
 
 
 def note_stream_start(hw_decode: bool, now: float | None = None, path=None) -> None:
@@ -198,7 +261,9 @@ def main() -> int:
     while True:
         cfg = load_saved(SAVED_CONFIG).config
         enc = guard_hw_decode(_encoder())
-        plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None))
+        wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
+        plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
+                             want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")))
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:
@@ -206,8 +271,11 @@ def main() -> int:
             camera = plan.state["camera"]
             if camera.get("kind") == "webcam" and hold_frame_rate(camera["dev"]):
                 event(f"{camera['name']} set to keep its frame rate in dim light")
+            if apply_saved(camera["dev"], camera_key(camera)):
+                log.info("%s: saved picture settings applied", camera["name"])
             event(start_line(plan.state, enc))
             note_stream_start("-hwaccel" in plan.command)
+            note_extras_start("-filter_complex" in plan.command)
             log.info("Starting stream: %s", " ".join(plan.command))
             os.execvp(plan.command[0], plan.command)
         if plan.state["status"] != last_status:

@@ -53,7 +53,7 @@
         <button id="copy_srt" type="button">Copy</button>
       </div>
       <p class="hint" id="srt_hint"{% if not srt_url %} hidden{% endif %}>SRT copes better with WiFi dips. In OBS: a
-        <b>Media Source</b> with this address and <b>Input Format</b> set to <code>mpegts</code>.
+        <b>Media Source</b> with this address and <b>Input Format</b> set to <b>mpegts</b>.
         {% if stream_protected %}Replace each <b>PASSWORD</b> with your stream password.{% endif %}</p>
       <p class="hint" id="srt_note"{% if not srt_note %} hidden{% endif %}>{{ srt_note or "" }}</p>
     </section>
@@ -77,6 +77,37 @@
       <ul id="warnings" class="warnings"></ul>
     </section>
 
+    <section class="card" id="brb_card" hidden>
+      <h2>Be right back</h2>
+      <p><button id="brb_toggle" type="button">Show the Be Right Back card</button>
+        <span id="brb_result" class="hint"></span></p>
+      <p class="hint">Switches the picture to the card and back at once. The microphone stays on; mute it below if you like.</p>
+    </section>
+
+    <section class="card" id="twitch_card" hidden>
+      <h2>Twitch from the box</h2>
+      <p id="twitch_state">–</p>
+      <p><button id="twitch_go" type="button">Go live on Twitch</button>
+        <button id="twitch_stop" type="button" class="quiet">Stop</button>
+        <span id="twitch_result" class="hint"></span></p>
+      <p class="hint">Streams this camera and microphone straight to your channel, without Streamlabs or OBS:
+        no overlays or scenes. Don't use it while Streamlabs or OBS is live on the same channel.</p>
+    </section>
+
+    <section class="card">
+      <h2>Microphone</h2>
+      <div id="mic_meter" class="meter level" role="meter" aria-label="Microphone level" aria-valuemin="-60" aria-valuemax="0">
+        <span class="meter-level"></span><span class="meter-peak"></span>
+      </div>
+      <p id="mic_level" class="hint">–</p>
+      <div class="mic-row">
+        <button id="mic_mute" type="button" class="quiet">Mute</button>
+        <label class="grow">Gain <span id="mic_gain_text">0 dB</span>
+          <input id="mic_gain" type="range" min="-20" max="20" step="1" value="0"></label>
+      </div>
+      <p class="hint">Mute and gain change the stream at once, without a restart.</p>
+    </section>
+
     <section class="card">
       <h2>Box health</h2>
       <dl class="status">
@@ -93,6 +124,20 @@
    </div>
 
    <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" class="panel" hidden>
+    <section class="card">
+      <h2>Camera picture</h2>
+      <p class="presets">
+        <button type="button" class="quiet" data-preset="bright">Bright room</button>
+        <button type="button" class="quiet" data-preset="dim">Dim room</button>
+        <button type="button" class="quiet" data-preset="night">Night</button>
+      </p>
+      <p class="hint">Presets set the camera's gain and brightness for the light you have. Dim room and Night
+        also choose 30 fps, which lets in twice the light of 60 (the stream restarts for a moment).</p>
+      <div id="camera_controls" class="controls"><p class="hint">Loading…</p></div>
+      <p><button id="camera_reset" type="button" class="quiet">Reset to the camera's defaults</button>
+        <span id="camera_result" class="hint"></span></p>
+    </section>
+
     <section class="card">
       <h2>Security</h2>
       <ul id="security" class="warnings"></ul>
@@ -150,7 +195,63 @@
           <label>SRT delay (ms, 120–2000) <input name="srt_latency_ms" type="number" min="120" max="2000" step="10" placeholder="unchanged"></label>
           <label>Sound delay (ms, 0–2000) <input name="audio_delay_ms" type="number" min="0" max="2000" step="10" placeholder="unchanged"></label>
           <p class="hint">If the sound comes before the picture in Streamlabs or OBS, hold it back by this much.
-            Start around 100 and adjust.</p>
+            Or let the box measure it: open <a href="/sync">ezcam.local/sync</a> on your phone and hold it in front of
+            the camera.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Picture extras</legend>
+          <label>Second camera in a corner
+            <select name="pip_camera"><option value="">None</option></select>
+          </label>
+          <label>Its corner <select name="pip_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
+              <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
+          <label>Its width (% of the picture, 10–50) <input name="pip_size_pct" type="number" min="10" max="50" placeholder="unchanged"></label>
+          <label class="check"><input type="checkbox" name="logo_enabled"> Show my logo</label>
+          <label>Logo corner <select name="logo_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
+              <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
+          <label>Logo width (% of the picture, 3–40) <input name="logo_size_pct" type="number" min="3" max="40" placeholder="unchanged"></label>
+          <p>Logo picture (PNG, see-through parts stay see-through): <input type="file" id="logo_upload" accept="image/png">
+            <button type="button" class="quiet" id="logo_remove">Remove</button> <span id="logo_note" class="hint"></span></p>
+          <label class="check"><input type="checkbox" name="brb_enabled"> Be right back button on the Live tab</label>
+          <p>Be Right Back card (PNG or JPEG; without one, a plain card is used):
+            <input type="file" id="brb_upload" accept="image/png,image/jpeg">
+            <button type="button" class="quiet" id="brb_remove">Use the plain card</button> <span id="brb_note" class="hint"></span></p>
+          <p class="hint">These are drawn on the graphics chip. If they keep stopping the stream, the box turns them off
+            until it restarts and says so on the timeline. A second camera needs its own USB port.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Straight to Twitch</legend>
+          <label>Mode
+            <select name="twitch_mode">
+              <option value="off">Off</option>
+              <option value="manual">Manual: Go live button on the Live tab</option>
+              <option value="backup">Backup: take over if Streamlabs or OBS drops out mid-stream</option>
+              <option value="always">Always: the box is the streamer</option>
+            </select>
+          </label>
+          <label>Stream key <input name="twitch_stream_key" type="password" placeholder="unchanged" autocomplete="off"></label>
+          <label class="check"><input type="checkbox" name="remove_twitch_key"> Remove the stream key</label>
+          <label>Bitrate (Mbps, 1–10) <input name="twitch_bitrate_mbps" type="number" min="1" max="10" placeholder="unchanged"></label>
+          <label>Backup lasts at most (minutes, 1–120) <input name="twitch_backup_minutes" type="number" min="1" max="120" placeholder="unchanged"></label>
+          <label>Server <input name="twitch_server" autocomplete="off" placeholder="rtmps://live.twitch.tv/app"></label>
+          <p class="hint">The key is on Twitch under Creator Dashboard, Settings, Stream. It is never shown here.
+            Backup only takes over after Streamlabs or OBS had been connected for 5 minutes, so closing it at the
+            end of a stream starts the box for at most the time above. Use Stop on the Live tab to end it.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Backup recording</legend>
+          <label class="check"><input type="checkbox" name="recording"> Keep the stream on the box's drive</label>
+          <label>When
+            <select name="recording_mode">
+              <option value="streaming">While Streamlabs or OBS is connected (spares the drive)</option>
+              <option value="always">Always, whenever the camera is on</option>
+            </select>
+          </label>
+          <label>Keep the last (hours, 1–168) <input name="recording_keep_hours" type="number" min="1" max="168" placeholder="unchanged"></label>
+          <label>Each file covers (minutes, 1–60) <input name="recording_file_minutes" type="number" min="1" max="60" placeholder="unchanged"></label>
+          <label>Space for recordings (GB, 0 = no limit) <input name="recording_max_gb" type="number" min="0" max="2000" placeholder="unchanged"></label>
+          <p class="hint">A tenth of the drive is always kept free; the oldest recordings go first.</p>
+          <p id="recording_estimate" class="hint"></p>
         </fieldset>
         <fieldset>
           <legend>Box</legend>
@@ -204,6 +305,20 @@
       <p id="reboot_result" class="hint">Stops the stream for about a minute.</p>
     </section>
     </div>
+
+    <section class="card">
+      <h2>Recordings</h2>
+      <div id="storage_meter" class="meter" role="img" aria-label="Drive space">
+        <span class="meter-rec"></span><span class="meter-other"></span>
+      </div>
+      <p id="storage_text" class="hint">Loading…</p>
+      <p id="storage_available"><b>–</b></p>
+      <table id="recordings" class="report">
+        <thead><tr><th>Started</th><th>Size</th><th></th></tr></thead>
+        <tbody><tr><td colspan="3">Loading…</td></tr></tbody>
+      </table>
+      <p class="hint">Files play in VLC or any video player. Recording settings are on the Settings tab.</p>
+    </section>
 
     <section class="card">
       <h2>Stability</h2>

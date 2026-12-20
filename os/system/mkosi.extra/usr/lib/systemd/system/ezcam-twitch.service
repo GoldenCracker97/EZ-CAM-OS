@@ -1,0 +1,10 @@
+[Unit]
+Description=EZCam: straight to Twitch (started and stopped by the watchdog)
+After=mediamtx.service ezcam-pipeline.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -m ezcam.twitch
+# A dropped connection to Twitch is retried while the watchdog wants it on.
+Restart=always
+RestartSec=5

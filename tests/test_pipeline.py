@@ -135,3 +135,24 @@ def test_no_delay_by_default_and_none_for_silence():
 def test_hevc_stream_uses_the_hevc_encoder():
     cmd = build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("usb-mic", MIC), VAAPI, 12, codec="hevc")
     assert cmd[cmd.index("-c:v") + 1] == "hevc_vaapi"
+
+
+# ---------- extras: second camera, logo, Be Right Back card (v0.1.9) ----------
+
+from ezcam.graph import Extras  # noqa: E402
+
+
+def test_extras_switch_to_a_filter_graph_with_inputs_after_the_mic():
+    ex = Extras(logo_path="/data/overlays/logo.png", logo_size=(400, 200), brb_path="/a/brb.png")
+    cmd = build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("usb-mic", MIC), VAAPI, 12, extras=ex)
+    assert "-vf" not in cmd and "-filter_complex" in cmd
+    assert cmd[cmd.index("-map") + 1] == "[vout]" and "1:a:0" in cmd
+    i = cmd.index("plughw:CARD=Mic,DEV=0")
+    assert cmd[i + 1:i + 9] == ["-framerate", "30", "-i", "/data/overlays/logo.png", "-framerate", "30", "-i", "/a/brb.png"]
+    g = cmd[cmd.index("-filter_complex") + 1]
+    assert g.startswith("[0:v]format=nv12,hwupload[m0]") and "[2:v]scale=" in g and "[3:v]scale=1920:1080" in g
+
+
+def test_no_extras_keeps_the_simple_command():
+    cmd = build_ffmpeg_command("/dev/video0", MJPG, False, AudioSource("usb-mic", MIC), VAAPI, 12, extras=Extras())
+    assert "-filter_complex" not in cmd and cmd[cmd.index("-vf") + 1] == "format=nv12,hwupload"

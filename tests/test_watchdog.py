@@ -342,3 +342,108 @@ def test_health_line_includes_the_srt_link():
     snap = {"cpu_percent": 40, "temp_c": 53, "mem_used_mb": 800, "mem_total_mb": 7091, "wifi_dbm": -50,
             "stream": None, "srt": {"viewers": 1, "resent": 12, "lost": 12, "dropped": 0, "rtt_ms": 4}}
     assert health_line(snap).endswith("; SRT: 1 viewer, 12 packets resent, 0 too late, 4 ms round trip")
+
+
+# ---------- backup recording (v0.1.9) ----------
+
+from ezcam.watchdog import RecordingControl  # noqa: E402
+
+
+class FakeApi:
+    def __init__(self, record=False):
+        self.record = record
+        self.patches = []
+
+    def get(self):
+        return {"record": self.record}
+
+    def patch(self, record):
+        self.patches.append(record)
+        self.record = record
+        return True
+
+
+def test_recording_follows_the_streaming_software(caplog):
+    import logging
+
+    from ezcam.config import Config
+
+    api = FakeApi()
+    rc = RecordingControl(api.get, api.patch)
+    with caplog.at_level(logging.INFO):
+        rc.update(0.0, Config(), viewer=False, data_ok=True)
+        rc.update(5.0, Config(), viewer=True, data_ok=True)
+        rc.update(10.0, Config(), viewer=True, data_ok=True)
+        rc.update(15.0, Config(), viewer=False, data_ok=True)
+    assert api.patches == [True, False]
+    lines = [r.message for r in caplog.records]
+    assert "Recording started: keeping the last 8 h on the box" in lines
+    assert "Recording stopped: Streamlabs or OBS disconnected" in lines
+
+
+def test_recording_is_switched_back_on_after_the_stream_server_restarts():
+    from ezcam.config import Config
+
+    api = FakeApi()
+    rc = RecordingControl(api.get, api.patch, check_s=30)
+    rc.update(0.0, Config(), viewer=True, data_ok=True)
+    api.record = False                                   # the stream server restarted with record: false
+    rc.update(10.0, Config(), viewer=True, data_ok=True)
+    assert api.patches == [True]                         # not looked at again yet
+    rc.update(31.0, Config(), viewer=True, data_ok=True)
+    assert api.patches == [True, True]
+
+
+def test_always_mode_is_left_to_the_stream_server():
+    from ezcam.config import Config
+
+    api = FakeApi(record=True)
+    rc = RecordingControl(api.get, api.patch)
+    rc.update(0.0, Config(recording_mode="always"), viewer=False, data_ok=True)
+    assert api.patches == []
+
+
+# ---------- microphone level (v0.1.9) ----------
+
+def test_audio_snapshot_for_the_page(tmp_path):
+    from ezcam.audio import AudioLevels
+    from ezcam.watchdog import write_audio_state
+
+    a = AudioLevels()
+    a.feed(b"lavfi.astats.Overall.Peak_level=-12.0\nlavfi.astats.Overall.RMS_level=-18.0\n", now=100.0)
+    path = tmp_path / "audio.json"
+    write_audio_state(a, now=100.2, wall=5000.0, path=path)
+    import json
+    assert json.loads(path.read_text()) == {"at": 5000.0, "peak_db": -12.0, "rms_db": -18.0}
+
+
+def test_mic_silence_line():
+    from ezcam.watchdog import mic_silence_line
+
+    assert mic_silence_line(was_silent=False, silent_s=65) == ("The microphone has been silent for over a minute",
+                                                               "warning")
+    assert mic_silence_line(was_silent=True, silent_s=70) is None
+    assert mic_silence_line(was_silent=True, silent_s=0) == ("The microphone has sound again", "info")
+    assert mic_silence_line(was_silent=False, silent_s=10) is None
+
+
+# ---------- straight to Twitch (v0.1.9) ----------
+
+def test_twitch_runner_starts_and_stops_the_service(caplog):
+    import logging
+
+    from ezcam.config import Config
+    from ezcam.watchdog import TwitchRunner
+
+    ran = []
+    t = TwitchRunner(run=lambda args, **kw: ran.append(args))
+    cfg = Config(twitch_mode="manual", twitch_stream_key="live_1")
+    with caplog.at_level(logging.INFO):
+        t.update(0.0, cfg, viewer=False, streaming=True, control={"manual": True, "stop_backup": 0})
+        t.update(2.0, cfg, viewer=False, streaming=True, control={"manual": True, "stop_backup": 0})
+        t.update(4.0, cfg, viewer=False, streaming=True, control={"manual": False, "stop_backup": 0})
+    assert ran == [["systemctl", "--no-block", "start", "ezcam-twitch.service"],
+                   ["systemctl", "--no-block", "stop", "ezcam-twitch.service"]]
+    assert [r.message for r in caplog.records] == ["Live on Twitch from the box (started on the page)",
+                                                   "Stopped streaming to Twitch from the box"]
+    assert t.state() == {"live": False, "reason": None}
