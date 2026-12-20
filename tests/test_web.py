@@ -76,6 +76,9 @@ class FakeSystem:
                          "viewer_frames_lost": 2442, "srt_packets_lost": 0, "unclean_shutdowns": 0,
                          "automatic_changes": 0}}
 
+    def audio_state(self):
+        return getattr(self, "audio", {})
+
     def recordings_dir(self):
         d = self.tmp / "recordings"
         if not d.exists():
@@ -248,7 +251,8 @@ def test_status_includes_saved_settings(client, fake):
     s = client.get("/api/status").json["settings"]
     assert s == {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
                  "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both", "recording": True, "recording_mode": "streaming",
-                 "recording_keep_hours": 8, "recording_file_minutes": 10, "recording_max_gb": 0, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
+                 "recording_keep_hours": 8, "recording_file_minutes": 10, "recording_max_gb": 0, "mic_gain_db": 0,
+                 "mic_muted": False, "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                  "theme": "default", "web_password_set": False, "stream_password_set": False, "hotspot_password_default": True}
 
 
@@ -839,3 +843,21 @@ def test_recording_settings_and_cards_on_the_page(client, fake):
     assert r.json["ok"]
     c = load_saved(fake.saved).config
     assert (c.recording_keep_hours, c.recording) == (12, False)
+
+
+# ---------- microphone on the Live tab (v0.1.9) ----------
+
+def test_audio_level_api(client, fake):
+    fake.audio = {"at": time.time(), "peak_db": -12.0, "rms_db": -18.0}
+    assert client.get("/api/audio").json == {"peak_db": -12.0, "rms_db": -18.0}
+    fake.audio = {"at": time.time() - 10, "peak_db": -12.0, "rms_db": -18.0}       # stale
+    assert client.get("/api/audio").json == {"peak_db": None, "rms_db": None}
+
+
+def test_mute_and_gain_from_the_live_tab(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    live = page[page.index('id="panel-live"'):page.index('id="panel-settings"')]
+    assert 'id="mic_meter"' in live and 'id="mic_mute"' in live and 'id="mic_gain"' in live
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/settings", json={"mic_muted": True}).json["ok"]
+    assert load_saved(fake.saved).config.mic_muted is True and fake.actions[-1] == ["mic"]

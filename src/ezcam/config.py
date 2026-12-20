@@ -20,6 +20,8 @@ class Config:
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
     audio_delay_ms: int = 0
+    mic_gain_db: int = 0  # -20 to +20 dB, changed live
+    mic_muted: bool = False  # changed live
     recording: bool = True  # keep the stream on the box's drive as a backup
     recording_mode: str = "streaming"  # streaming: while Streamlabs or OBS is connected; always
     recording_keep_hours: int = 8  # oldest recordings are deleted after this
@@ -162,6 +164,19 @@ def parse(text: str) -> ParseResult:
             values["audio_delay_ms"] = int(v)
         else:
             bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
+
+    if "mic_gain_db" in raw:
+        v = raw["mic_gain_db"].strip()
+        if re.fullmatch(r"[+-]?\d{1,2}", v) and -20 <= int(v) <= 20:
+            values["mic_gain_db"] = int(v)
+        else:
+            bad("mic_gain_db", "must be a whole number of dB from -20 to 20")
+    if "mic_muted" in raw:
+        v = raw["mic_muted"].lower()
+        if v in _TRUE | _FALSE:
+            values["mic_muted"] = v in _TRUE
+        else:
+            bad("mic_muted", "must be true or false")
 
     if "recording" in raw:
         v = raw["recording"].lower()
@@ -346,6 +361,9 @@ def to_text(cfg: Config) -> str:
         "# auto = USB mic if present, else the webcam's mic; none = silent;\n"
         "# or a microphone name as shown on the status page\n"
         f"{line('mic')}\n"
+        "# microphone gain in dB (-20 to 20) and mute: both change live, without a restart\n"
+        f"{line('mic_gain_db')}\n"
+        f"{line('mic_muted')}\n"
         "# auto = use whatever the camera reports\n"
         f"{line('framerate')}\n"
         "# holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture\n"

@@ -15,6 +15,7 @@ from typing import Callable
 
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
+from .audio import audio_filter
 from .camctl import hold_frame_rate
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
@@ -92,7 +93,8 @@ def plan_pipeline(
     if mode.pixfmt == "MJPG":
         state["decoder"] = "hardware" if enc.kind == "vaapi" and enc.mjpeg_hw_decode else "processor"
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
-                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"])
+                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"],
+                               audio_filter=audio_filter(cfg))
     return PipelinePlan(cmd, state)
 
 

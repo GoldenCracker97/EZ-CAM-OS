@@ -92,6 +92,7 @@ async function refresh() {
       form.video_codec.value = s.settings.video_codec;
       form.srt_latency_ms.value = s.settings.srt_latency_ms;
       form.protocol.value = s.settings.protocol;
+      if (!micLoaded) { showMic(s.settings.mic_muted, s.settings.mic_gain_db); micLoaded = true; }
       form.recording.checked = s.settings.recording;
       form.recording_mode.value = s.settings.recording_mode;
       form.recording_keep_hours.value = s.settings.recording_keep_hours;
@@ -349,3 +350,48 @@ Promise.all([loadCameras().catch(() => {}), loadMics().catch(() => {})]).then(re
 setInterval(refresh, 2000);
 refreshUpdate();
 setInterval(refreshUpdate, 5000);
+
+
+// ---------- Microphone: level meter, mute and gain (live, no restart) ----------
+let micMuted = false, micLoaded = false;
+
+async function saveMic(values) {
+  const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify(values)});
+  return (await r.json()).ok;
+}
+
+function showMic(muted, gain) {
+  micMuted = muted;
+  $("mic_mute").textContent = muted ? "Unmute" : "Mute";
+  $("mic_mute").classList.toggle("on", muted);
+  $("mic_gain").value = gain;
+  $("mic_gain_text").textContent = (gain > 0 ? "+" : "") + gain + " dB";
+}
+
+$("mic_mute").addEventListener("click", async () => {
+  const want = !micMuted;
+  if (await saveMic({mic_muted: want})) showMic(want, Number($("mic_gain").value));
+});
+$("mic_gain").addEventListener("input", () => {
+  const g = Number($("mic_gain").value);
+  $("mic_gain_text").textContent = (g > 0 ? "+" : "") + g + " dB";
+});
+$("mic_gain").addEventListener("change", () => saveMic({mic_gain_db: String($("mic_gain").value)}));
+
+function pct(db) { return db == null ? 0 : Math.max(0, Math.min(100, (db + 60) * 100 / 60)); }
+
+async function pollMic() {
+  if (!$("panel-live").hidden) {
+    try {
+      const a = await (await fetch("/api/audio")).json();
+      $("mic_meter").querySelector(".meter-level").style.width = pct(a.rms_db) + "%";
+      $("mic_meter").querySelector(".meter-peak").style.left = pct(a.peak_db) + "%";
+      $("mic_meter").classList.toggle("hot", a.peak_db != null && a.peak_db > -3);
+      $("mic_level").textContent = micMuted ? "Muted" : a.peak_db == null ? "No sound"
+        : `Peak ${a.peak_db} dB` + (a.peak_db > -3 ? " (too loud: lower the gain)" : "");
+    } catch (e) { /* the next poll tries again */ }
+  }
+  setTimeout(pollMic, 250);
+}
+pollMic();

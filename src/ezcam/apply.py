@@ -11,6 +11,7 @@ PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_dela
 STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol", "recording", "recording_mode",
                "recording_keep_hours", "recording_file_minutes"}
 SSH_KEYS = {"ssh_enabled", "ssh_password"}
+MIC_KEYS = {"mic_gain_db", "mic_muted"}       # sent to the running stream, no restart
 ALL_ACTIONS = ["network", "pipeline", "ssh"]
 
 
@@ -24,6 +25,8 @@ def actions_for(changed: set[str]) -> list[str]:
         actions.append("pipeline")
     if changed & SSH_KEYS:
         actions.append("ssh")
+    if changed & MIC_KEYS and "pipeline" not in actions:
+        actions.append("mic")
     return actions
 
 
@@ -37,6 +40,10 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
     if "pipeline" in actions:
         FPS_LIMIT.unlink(missing_ok=True)            # a settings change undoes a lowered frame rate
         run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if "mic" in actions:
+        from .control import set_mic
+
+        set_mic(cfg)
     if "ssh" in actions:
         if cfg.ssh_enabled:
             run(["chpasswd"], input=f"ezcam:{cfg.ssh_password}\n", text=True)

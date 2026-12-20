@@ -27,9 +27,9 @@ from ..update import BUSY_PHASES, NOT_READY
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
-BOOL_KEYS = {"stream_encryption", "recording"}
+BOOL_KEYS = {"stream_encryption", "recording", "mic_muted"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "video_bitrate_mbps", "audio_delay_ms",
-                 "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode",
+                 "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted",
                  "recording_keep_hours", "recording_file_minutes", "recording_max_gb",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
@@ -131,6 +131,7 @@ def create_app(system) -> Flask:
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
                            "protocol": cfg.protocol, "recording": cfg.recording,
+                           "mic_gain_db": cfg.mic_gain_db, "mic_muted": cfg.mic_muted,
                            "recording_mode": cfg.recording_mode, "recording_keep_hours": cfg.recording_keep_hours,
                            "recording_file_minutes": cfg.recording_file_minutes,
                            "recording_max_gb": cfg.recording_max_gb,
@@ -252,6 +253,14 @@ def create_app(system) -> Flask:
         event("Update requested on the status page")
         system.start_update_install()
         return jsonify({"ok": True})
+
+    @app.get("/api/audio")
+    def api_audio():
+        """The mic level, polled a few times a second while the Live tab is open."""
+        a = system.audio_state()
+        if not isinstance(a.get("at"), (int, float)) or time.time() - a["at"] > 2:
+            return jsonify({"peak_db": None, "rms_db": None})
+        return jsonify({"peak_db": a.get("peak_db"), "rms_db": a.get("rms_db")})
 
     @app.get("/api/recordings")
     def api_recordings():

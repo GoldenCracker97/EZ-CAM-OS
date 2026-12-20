@@ -28,6 +28,7 @@ def build_ffmpeg_command(
     url: str = RTSP_PUBLISH_URL,
     audio_delay_ms: int = 0,
     codec: str = "h264",
+    audio_filter: str = "aresample=async=1000",
 ) -> list[str]:
     vaapi = enc.kind == "vaapi"
     mjpeg = mode.pixfmt == "MJPG"
@@ -77,6 +78,6 @@ def build_ffmpeg_command(
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
                 "-b:v", rate, "-maxrate", rate, "-bufsize", rate, "-g", gop,
                 "-keyint_min", gop, "-bf", "0", "-pix_fmt", "yuv420p"]
-    cmd += ["-af", "aresample=async=1000", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
+    cmd += ["-af", audio_filter, "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
     cmd += ["-f", "rtsp", "-rtsp_transport", "tcp", url]
     return cmd

@@ -17,6 +17,9 @@ camera = auto
 # auto = USB mic if present, else the webcam's mic; none = silent;
 # or a microphone name as shown on the status page
 mic = auto
+# microphone gain in dB (-20 to 20) and mute: both change live, without a restart
+mic_gain_db = 0
+mic_muted = false
 # auto = use whatever the camera reports
 framerate = auto
 # holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture

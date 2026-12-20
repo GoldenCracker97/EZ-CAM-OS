@@ -11,19 +11,21 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
 import urllib.request
 from pathlib import Path
 
+from .audio import LEVELS_PORT, AudioLevels
 from .devices import list_cameras, list_mics
 from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .config import load_saved
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
-from .paths import FPS_LIMIT, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
+from .paths import AUDIO_STATE, FPS_LIMIT, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import STREAMLABS_READER_TYPES, fetch_path_info
 
@@ -31,6 +33,7 @@ log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
 HEALTH_LOG_S = 60
 RESTART_CHECK_S = 60
+MIC_SILENT_S = 60
 
 
 class StallDetector:
@@ -202,6 +205,44 @@ def timeline_level(line: str) -> str | None:
     if line.startswith(("Stutter continues", "Stream health")):
         return None
     return "warning" if line.startswith("Stutter:") else "info"
+
+
+def write_audio_state(levels, now: float, wall: float, path=AUDIO_STATE) -> None:
+    """The mic level for the page, which polls it a few times a second (tmpfs, tiny)."""
+    latest = levels.latest(now) or {"peak_db": None, "rms_db": None}
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"at": wall, **latest}))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def mic_silence_line(was_silent: bool, silent_s: float) -> tuple[str, str] | None:
+    if not was_silent and silent_s >= MIC_SILENT_S:
+        return "The microphone has been silent for over a minute", "warning"
+    if was_silent and silent_s < MIC_SILENT_S:
+        return "The microphone has sound again", "info"
+    return None
+
+
+def listen_for_levels(levels, port: int = LEVELS_PORT) -> None:
+    """Background thread: read the stream's level reports and keep the page's copy fresh."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", port))
+        sock.settimeout(0.2)
+    except OSError as e:
+        log.warning("Mic level reading is off: %s", e)
+        return
+    while True:
+        try:
+            levels.feed(sock.recv(65536), time.monotonic())
+        except socket.timeout:
+            pass
+        except OSError:
+            time.sleep(1)
+        write_audio_state(levels, time.monotonic(), time.time())
 
 
 class RecordingControl:
@@ -409,6 +450,9 @@ def main() -> int:
     drops = ViewerDropWatch()
     srt_watch = SrtWatch()
     recorder = RecordingControl(_api_get_camera_config, _api_set_record)
+    levels = AudioLevels()
+    threading.Thread(target=listen_for_levels, args=(levels,), daemon=True).start()
+    mic_was_silent = False
     cleaned = 0.0
     srt_last = None
     threading.Thread(target=drops.follow, daemon=True).start()
@@ -460,6 +504,13 @@ def main() -> int:
             if n:
                 event(f"Recordings: deleted the {n} oldest files to keep space free", "warning")
         snapshot["srt"] = srt_last                   # updated once a minute below
+        silent_s = levels.silent_for(now)
+        quiet = (state.get("audio") or {}).get("kind") in ("usb-mic", "webcam-mic", "camera-audio") and not cfg.mic_muted
+        snapshot["mic_silent_s"] = round(silent_s) if quiet else 0
+        line = mic_silence_line(mic_was_silent, snapshot["mic_silent_s"])
+        if line:
+            event(*line)
+            mic_was_silent = not mic_was_silent
         write_snapshot(snapshot)
         auto = load_saved(SAVED_CONFIG).config.framerate is None and not FPS_LIMIT.exists()
         step = guard.feed(now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)

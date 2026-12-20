@@ -13,7 +13,7 @@ from ..apply import run_actions
 from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
-from ..paths import CONFIG_STATE, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
+from ..paths import AUDIO_STATE, CONFIG_STATE, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from ..state import read_json
 from ..status import fetch_path_info
 from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
@@ -105,6 +105,9 @@ class System:
         health = _out(["journalctl", "--merge", "-u", "ezcam-watchdog", "--since", "-7d", *fields], timeout=60)
         self._report = (now, build_report(timeline, health, now))
         return self._report[1]
+
+    def audio_state(self) -> dict:
+        return read_json(AUDIO_STATE, {})
 
     def recordings_dir(self) -> Path:
         return RECORDINGS_DIR

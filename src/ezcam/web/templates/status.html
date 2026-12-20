@@ -53,7 +53,7 @@
         <button id="copy_srt" type="button">Copy</button>
       </div>
       <p class="hint" id="srt_hint"{% if not srt_url %} hidden{% endif %}>SRT copes better with WiFi dips. In OBS: a
-        <b>Media Source</b> with this address and <b>Input Format</b> set to <code>mpegts</code>.
+        <b>Media Source</b> with this address and <b>Input Format</b> set to <b>mpegts</b>.
         {% if stream_protected %}Replace each <b>PASSWORD</b> with your stream password.{% endif %}</p>
       <p class="hint" id="srt_note"{% if not srt_note %} hidden{% endif %}>{{ srt_note or "" }}</p>
     </section>
@@ -75,6 +75,20 @@
         <dt>Up for</dt><dd id="uptime">–</dd>
       </dl>
       <ul id="warnings" class="warnings"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Microphone</h2>
+      <div id="mic_meter" class="meter level" role="meter" aria-label="Microphone level" aria-valuemin="-60" aria-valuemax="0">
+        <span class="meter-level"></span><span class="meter-peak"></span>
+      </div>
+      <p id="mic_level" class="hint">–</p>
+      <div class="mic-row">
+        <button id="mic_mute" type="button" class="quiet">Mute</button>
+        <label class="grow">Gain <span id="mic_gain_text">0 dB</span>
+          <input id="mic_gain" type="range" min="-20" max="20" step="1" value="0"></label>
+      </div>
+      <p class="hint">Mute and gain change the stream at once, without a restart.</p>
     </section>
 
     <section class="card">

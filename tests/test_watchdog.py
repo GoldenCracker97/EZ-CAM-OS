@@ -401,3 +401,27 @@ def test_always_mode_is_left_to_the_stream_server():
     rc = RecordingControl(api.get, api.patch)
     rc.update(0.0, Config(recording_mode="always"), viewer=False, data_ok=True)
     assert api.patches == []
+
+
+# ---------- microphone level (v0.1.9) ----------
+
+def test_audio_snapshot_for_the_page(tmp_path):
+    from ezcam.audio import AudioLevels
+    from ezcam.watchdog import write_audio_state
+
+    a = AudioLevels()
+    a.feed(b"lavfi.astats.Overall.Peak_level=-12.0\nlavfi.astats.Overall.RMS_level=-18.0\n", now=100.0)
+    path = tmp_path / "audio.json"
+    write_audio_state(a, now=100.2, wall=5000.0, path=path)
+    import json
+    assert json.loads(path.read_text()) == {"at": 5000.0, "peak_db": -12.0, "rms_db": -18.0}
+
+
+def test_mic_silence_line():
+    from ezcam.watchdog import mic_silence_line
+
+    assert mic_silence_line(was_silent=False, silent_s=65) == ("The microphone has been silent for over a minute",
+                                                               "warning")
+    assert mic_silence_line(was_silent=True, silent_s=70) is None
+    assert mic_silence_line(was_silent=True, silent_s=0) == ("The microphone has sound again", "info")
+    assert mic_silence_line(was_silent=False, silent_s=10) is None
