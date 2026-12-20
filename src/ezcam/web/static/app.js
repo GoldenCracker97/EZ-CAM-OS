@@ -49,7 +49,7 @@ async function refresh() {
     $("decoding").hidden = $("decoding_label").hidden = !s.decode_label;
     $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
     $("streamlabs").textContent = s.streamlabs_connected ? "Connected" : "Not connected";
-    $("wifi").textContent = s.wifi ? `${s.wifi.ssid} (${s.wifi.signal}%)` : "Not on WiFi";
+    $("wifi").textContent = s.network_label;
     const src = s.config_source || {};
     $("source").textContent = src.source === "usb" ? `USB stick / SD card${src.stick_label ? " (" + src.stick_label + ")" : ""}`
       : src.source === "saved" ? "Saved on the box" : "Not set up yet";

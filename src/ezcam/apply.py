@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 
+from .paths import FPS_LIMIT
 from .config import Config
 
 NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "hostname", "setup_hotspot_password"}
@@ -33,6 +34,7 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
     if "stream" in actions:
         run(["systemctl", "--no-block", "try-restart", "mediamtx.service"])
     if "pipeline" in actions:
+        FPS_LIMIT.unlink(missing_ok=True)            # a settings change undoes a lowered frame rate
         run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if "ssh" in actions:
         if cfg.ssh_enabled:

@@ -49,6 +49,28 @@ def _prune_other_ids(store: Path, current: str | None) -> None:
         pass
 
 
+def disk_health(ext4_dir: Path = Path("/sys/fs/ext4"), mounts: str | None = None, usage=shutil.disk_usage,
+                data: Path = LOG_DIR.parent) -> None:
+    """Put problems with the data partition on the timeline: recorded errors and low space."""
+    try:
+        mounts = Path("/proc/self/mounts").read_text() if mounts is None else mounts
+        device = next((f[0] for f in (line.split() for line in mounts.splitlines())
+                       if len(f) > 2 and f[1] == str(data)), None)
+        if device:
+            errors = (ext4_dir / Path(device).name / "errors_count").read_text().strip()
+            if errors.isdigit() and int(errors) > 0:
+                event(f"The data partition has recorded {int(errors)} errors since it was made; settings and logs "
+                      "are kept there", "warning")
+    except OSError:
+        pass
+    try:
+        total, _used, free = usage(data)
+        if total and free / total < 0.10:
+            event(f"The data partition is nearly full ({round(free * 100 / total)}% free)", "warning")
+    except OSError:
+        pass
+
+
 def start(version: str, log_dir: Path = LOG_DIR, var_journal: Path = VAR_JOURNAL,
           machine_id_file: Path = MACHINE_ID_FILE, is_mount=os.path.ismount, run=subprocess.run) -> int:
     started = f"Box started: version {version}"
@@ -60,6 +82,8 @@ def start(version: str, log_dir: Path = LOG_DIR, var_journal: Path = VAR_JOURNAL
     unclean = marker.exists()                       # a clean shutdown removes it
     event(started + (". The last shutdown was not clean (power cut or crash), so the last few "
                      "seconds of logs before it may be missing." if unclean else ""))
+    if log_dir == LOG_DIR:                          # only on the box itself
+        disk_health()
     store = log_dir / "journal"
     try:
         store.mkdir(parents=True, exist_ok=True)

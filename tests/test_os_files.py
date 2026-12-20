@@ -250,3 +250,37 @@ def test_ci_skips_the_image_when_a_pull_request_changes_only_documentation():
     assert decide("pull_request", ["README.md", "src/ezcam/runner.py"]) == "image=true"
     assert decide("pull_request", ["tests/vm/smoke.sh"]) == "image=true"
     assert decide("push", ["README.md"]) == "image=true"            # main and releases always build
+
+
+# ---------- v0.1.7: stability ----------
+
+def test_wifi_power_saving_is_off():
+    # Intel WiFi's power saving parks the radio between packets: sudden lag and stutter.
+    t = (EXTRA / "etc/NetworkManager/conf.d/ezcam.conf").read_text()
+    assert re.search(r"^\[connection\]\nwifi\.powersave=2$", t, re.M)
+
+
+def test_usb_power_saving_is_off():
+    # A camera or mic put to sleep mid-stream drops out.
+    assert "usbcore.autosuspend=-1" in (SYS / "mkosi.conf").read_text()
+
+
+def test_hang_protection_uses_the_hardware_watchdog():
+    t = (EXTRA / "usr/lib/systemd/system.conf.d/10-ezcam.conf").read_text()
+    assert "[Manager]" in t and re.search(r"^RuntimeWatchdogSec=\d+s$", t, re.M)
+    assert re.search(r"^RebootWatchdogSec=\d+min$", t, re.M)
+
+
+def test_more_hardware_is_supported():
+    t = (SYS / "mkosi.conf").read_text()
+    for pkg in ("mesa-va-drivers", "firmware-amd-graphics", "firmware-mediatek", "firmware-brcm80211",
+                "intel-microcode", "amd64-microcode"):
+        assert re.search(rf"^\s+{pkg}$", t, re.M), pkg
+
+
+def test_long_run_streaming_test_in_the_vm():
+    smoke = (ROOT / "tests/vm/smoke.sh").read_text()
+    assert 'soak=${SOAK_S:-900}' in smoke and "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/camera" in smoke
+    assert "test_camera = true" in (ROOT / "tests/vm/ezcam-test.conf").read_text()
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert re.search(r"apt-get install -y .*\bffmpeg\b", ci)

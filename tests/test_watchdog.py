@@ -209,3 +209,63 @@ def test_device_watch_counts_two_of_the_same_camera():
     w = DeviceWatch()
     w.update(["HD Pro Webcam C920"], [])
     assert w.update(["HD Pro Webcam C920", "HD Pro Webcam C920"], []) == ["Camera connected: HD Pro Webcam C920"]
+
+
+# ---------- v0.1.7: hang protection, frame-rate step-down, restart count ----------
+
+from ezcam.watchdog import FpsGuard, RestartWatch, hang_protection_line  # noqa: E402
+
+
+def test_hang_protection_line(tmp_path):
+    wd = tmp_path / "class/watchdog/watchdog0"
+    wd.mkdir(parents=True)
+    (wd / "identity").write_text("iTCO_wdt\n")
+    assert hang_protection_line(tmp_path) == ("Hang protection: on (iTCO_wdt)", "info")
+    assert hang_protection_line(tmp_path / "nothing") == (
+        "Hang protection: this hardware has no watchdog the box can use", "info")
+
+
+def busy(fps=60.0, cam=50.0, stutter=True):
+    return {"camera_fps": cam, "encode_fps": fps, "repeated": 50, "dropped": 0, "seconds": 5, "stutter": stutter}
+
+
+def test_fps_guard_steps_down_after_a_minute_of_overload():
+    g = FpsGuard()
+    for t in range(0, 60, 5):
+        assert g.feed(float(t), busy(), cpu=97, expected_fps=60.0, auto=True) is None
+    assert g.feed(60.0, busy(), cpu=97, expected_fps=60.0, auto=True) == 30
+    assert g.feed(65.0, busy(), cpu=97, expected_fps=60.0, auto=True) is None          # once
+
+
+def test_fps_guard_needs_the_whole_minute_and_a_busy_processor():
+    g = FpsGuard()
+    for t in range(0, 50, 5):
+        g.feed(float(t), busy(), cpu=97, expected_fps=60.0, auto=True)
+    assert g.feed(50.0, busy(stutter=False), cpu=97, expected_fps=60.0, auto=True) is None    # recovered: start over
+    for t in range(55, 200, 5):
+        assert g.feed(float(t), busy(), cpu=60, expected_fps=60.0, auto=True) is None        # stutter, but not the box's fault
+
+
+def test_fps_guard_respects_a_chosen_frame_rate_and_low_rates():
+    g = FpsGuard()
+    for t in range(0, 200, 5):
+        assert g.feed(float(t), busy(), cpu=99, expected_fps=60.0, auto=False) is None
+        assert g.feed(float(t), busy(fps=30.0, cam=25.0), cpu=99, expected_fps=30.0, auto=True) is None
+
+
+def test_restart_watch_counts_automatic_restarts_in_the_last_hour():
+    w = RestartWatch()
+    assert w.update(0.0, 0) is None
+    for i, t in enumerate((60.0, 120.0, 180.0), start=1):
+        assert w.update(t, i) is None
+    assert w.update(240.0, 4) == "The stream has restarted 4 times in the last hour; the timeline shows why"
+    assert w.count(240.0) == 4
+    assert w.update(300.0, 5) is None                         # warned once per hour
+    assert w.count(240.0 + 3600 + 1) == 1                       # older restarts drop out
+    assert w.update(7200.0, 5) is None
+
+
+def test_restart_watch_ignores_a_counter_reset():
+    w = RestartWatch()
+    w.update(0.0, 7)
+    assert w.update(60.0, 0) is None and w.count(60.0) == 0

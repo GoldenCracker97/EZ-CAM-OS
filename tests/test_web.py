@@ -43,6 +43,9 @@ class FakeSystem:
     def uptime_s(self):
         return 5.0
 
+    def wired_status(self):
+        return getattr(self, "wired", None)
+
     def health_state(self):
         return self.health
 
@@ -712,3 +715,16 @@ def test_sound_delay_can_be_set_from_the_page(client, fake):
 def test_page_has_sound_delay_field_and_decoding_row(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert 'name="audio_delay_ms"' in page and 'id="decoding"' in page
+
+
+# ---------- wired network ----------
+
+def test_status_says_when_the_box_is_on_a_cable(client, fake):
+    assert client.get("/api/status").json["network_label"].startswith("WiFi")
+    fake.wired = {"name": "Wired connection 1"}
+    assert client.get("/api/status").json["network_label"] == "Wired (Ethernet)"
+
+
+def test_page_row_is_called_network(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert "<dt>Network</dt>" in page

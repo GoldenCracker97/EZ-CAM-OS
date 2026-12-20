@@ -321,3 +321,47 @@ def test_webcams_are_told_to_hold_their_frame_rate_before_the_stream(monkeypatch
         runner.main()
     assert held == ["/dev/video0"]
     assert "Logitech BRIO set to keep its frame rate in dim light" in [r.message for r in caplog.records]
+
+
+# ---------- frame rate lowered by the watchdog ----------
+
+def test_lowered_frame_rate_applies_only_on_automatic(tmp_path):
+    from ezcam.devices import Camera
+
+    brio = Camera("046d:085e@2-1", "Logitech BRIO", "/dev/video0", "webcam", "2-1", "046d", "085e")
+
+    def qm(dev):
+        return [Mode("MJPG", 1920, 1080, 60.0), Mode("MJPG", 1920, 1080, 30.0)], False
+
+    limit = {"limit": 30, "from": 60}
+    p = plan_pipeline(Config(), [brio], [], qm, VAAPI, fps_limit=limit)
+    assert p.state["camera"]["fps"] == 30.0 and p.state["fps_limit"] == limit
+    p = plan_pipeline(Config(framerate=60), [brio], [], qm, VAAPI, fps_limit=limit)
+    assert p.state["camera"]["fps"] == 60.0 and p.state["fps_limit"] is None
+
+
+# ---------- hardware encoding is required; software is an emergency mode ----------
+
+def test_software_encoding_is_an_emergency_mode_capped_at_30_fps():
+    from ezcam.devices import Camera
+
+    brio = Camera("046d:085e@2-1", "Logitech BRIO", "/dev/video0", "webcam", "2-1", "046d", "085e")
+
+    def qm(dev):
+        return [Mode("MJPG", 1920, 1080, 60.0), Mode("MJPG", 1920, 1080, 30.0)], False
+
+    p = plan_pipeline(Config(), [brio], [], qm, SW)
+    assert p.state["camera"]["fps"] == 30.0 and p.state["emergency"] is True
+    assert plan_pipeline(Config(), [brio], [], qm, VAAPI).state["emergency"] is False
+    assert plan_pipeline(Config(framerate=60), [brio], [], qm, SW).state["camera"]["fps"] == 60.0   # chosen: kept
+
+
+def test_missing_hardware_encoder_is_put_on_the_timeline(monkeypatch, tmp_path, caplog):
+    import logging
+
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "encoder.json")
+    monkeypatch.setattr(runner, "probe", lambda: SW)
+    monkeypatch.setattr(runner, "GPU_BOOT_WINDOW_S", 0)
+    with caplog.at_level(logging.INFO):
+        runner._encoder(exists=lambda p: True)
+    assert any(r.levelname == "WARNING" and "No hardware video encoder" in r.message for r in caplog.records)

@@ -58,3 +58,18 @@ def add_onboard_sound(root: Path, n: int, card_id: str) -> None:
     proc = root / "proc" / "asound" / f"card{n}"
     proc.mkdir(parents=True, exist_ok=True)
     (proc / "pcm0c").mkdir()
+
+
+def add_platform_video(root: Path, n: int, name: str) -> None:
+    """A video device that is not on USB, like the kernel's virtual test camera (vivid)."""
+    root = Path(root)
+    target = root / "sys/devices/platform/vivid.0/video4linux" / f"video{n}"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "device").symlink_to(Path("../.."), target_is_directory=True)
+    (target / "name").write_text(name + "\n")
+    (target / "index").write_text("0\n")
+    class_dir = root / "sys" / "class" / "video4linux"
+    class_dir.mkdir(parents=True, exist_ok=True)
+    os.symlink(os.path.relpath(target, class_dir), class_dir / f"video{n}")
+    (root / "dev").mkdir(exist_ok=True)
+    (root / "dev" / f"video{n}").write_text("")

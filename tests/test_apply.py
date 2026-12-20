@@ -56,3 +56,14 @@ def test_stream_action_restarts_mediamtx_only_if_running():
 
 def test_theme_change_restarts_nothing():
     assert actions_for({"theme"}) == []
+
+
+def test_a_settings_change_undoes_a_lowered_frame_rate(tmp_path, monkeypatch):
+    from ezcam import apply
+    from ezcam.config import Config
+
+    limit = tmp_path / "fps_limit.json"
+    limit.write_text('{"limit": 30, "from": 60}')
+    monkeypatch.setattr(apply, "FPS_LIMIT", limit)
+    apply.run_actions(["pipeline"], Config(), run=lambda *a, **k: None)
+    assert not limit.exists()

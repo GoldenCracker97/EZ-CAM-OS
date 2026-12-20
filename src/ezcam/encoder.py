@@ -9,7 +9,7 @@ from typing import Literal
 
 from .paths import RENDER_NODE
 
-DRIVERS = ("iHD", "i965")
+DRIVERS = ("iHD", "i965", "radeonsi")   # Intel (new, old), then AMD
 TIMEOUT_S = 20
 
 

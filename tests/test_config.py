@@ -272,3 +272,12 @@ def test_sound_delay_is_written_and_restarts_the_stream():
 
     assert "audio_delay_ms = 150" in to_text(Config(audio_delay_ms=150))
     assert actions_for({"audio_delay_ms"}) == ["pipeline"]
+
+
+# ---------- test camera (only for the VM test) ----------
+
+def test_test_camera_setting_is_hidden_unless_on():
+    assert parse("").config.test_camera is False
+    assert parse("test_camera = true").config.test_camera is True
+    assert "test_camera" not in to_text(Config())
+    assert "test_camera = true" in to_text(Config(test_camera=True))
