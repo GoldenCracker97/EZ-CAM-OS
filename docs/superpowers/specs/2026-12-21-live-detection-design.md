@@ -1,7 +1,7 @@
 # Knowing when she's live, live behaviours, and warning icons — design
 
 Date: 2026-12-21
-Status: Draft for approval
+Status: Approved by the user (2026-12-21)
 
 ## Intent
 
