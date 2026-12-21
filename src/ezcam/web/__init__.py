@@ -7,6 +7,7 @@ import hmac
 import ipaddress
 import json
 import re
+import secrets
 import urllib.parse
 import logging
 import time
@@ -66,7 +67,7 @@ CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream addr
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled",
              "live_record_only", "live_badge", "live_confirm", "live_backup_guard"}
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "video_bitrate_mbps", "audio_delay_ms",
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "wifi_security", "hostname", "video_bitrate_mbps", "audio_delay_ms",
                  "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
                  "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct", "brb_enabled",
@@ -209,6 +210,7 @@ def create_app(system) -> Flask:
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
+                           "wifi_security": cfg.wifi_security,
                            "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
@@ -317,6 +319,40 @@ def create_app(system) -> Flask:
             return refused
         result = save(data)
         return jsonify(result), 200 if result["ok"] else 400
+
+    @app.post("/api/stream-password/generate")
+    def api_stream_password_generate():
+        """Make a strong stream password (letters and numbers: works everywhere) and save it.
+        It is never sent back; Copy address puts it into the address for Streamlabs."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        refused = live_confirm_needed(disruption_effect("stream_password"), data)
+        if refused:
+            return refused
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"   # no look-alikes
+        password = "".join(secrets.choice(alphabet) for _ in range(20))
+        result = save({"stream_password": password})
+        if result["ok"]:
+            event("A new stream password was made on the status page")
+        return jsonify({"ok": result["ok"], "warnings": result.get("warnings", [])}), 200 if result["ok"] else 400
+
+    @app.get("/api/stream-address")
+    def api_stream_address():
+        """The addresses for Streamlabs or OBS with the real password inside, converted so the
+        symbols in it can't confuse the address. Only for whoever may open this page."""
+        cfg = config()
+        pw = urllib.parse.quote(cfg.stream_password, safe="")
+        out = {"rtsp": None, "srt": None}
+        shown = stream_address(cfg)
+        if shown:
+            out["rtsp"] = shown.replace("PASSWORD", pw)
+        srt = srt_address(cfg)
+        if srt:
+            out["srt"] = srt.replace("PASSWORD", pw)
+        resp = jsonify(out)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.post("/api/setup-wifi")
     def api_setup_wifi():

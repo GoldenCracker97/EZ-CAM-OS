@@ -17,6 +17,7 @@ class Config:
     wifi_ssid: str = ""
     wifi_password: str = ""
     wifi_country: str = "US"
+    wifi_security: str = "auto"  # auto (WPA2, and WPA2/WPA3 mixed networks) or wpa3 (WPA3-only networks)
     wifi_band: str = "auto"  # auto, 2.4 or 5 (GHz): force one band, e.g. 5 GHz for speed or 2.4 for range
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
@@ -99,7 +100,20 @@ VERBATIM_KEYS = {
 }
 _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
-_STREAM_PASSWORD_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+# The stream server (MediaMTX) only takes these in a password.
+STREAM_PASSWORD_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$()*+.;<=>[]^_-,@#&")
+
+
+def stream_password_problem(v: str) -> str | None:
+    """What is wrong with a stream password, in plain words, or None."""
+    if " " in v:
+        return "Spaces can't be used in the stream password"
+    bad = next((c for c in v if c not in STREAM_PASSWORD_CHARS), None)
+    if bad is not None:
+        return f"The character “{bad}” can't be used in the stream password"
+    if not 8 <= len(v) <= 64:
+        return "The stream password needs at least 8 characters (64 at most)"
+    return None
 _QUOTED_RE = re.compile(r'^"(.*)"\s*(#.*)?$')
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0"}
@@ -160,7 +174,8 @@ def parse(text: str) -> ParseResult:
     if "wifi_password" in raw:
         pw = raw["wifi_password"]
         values["wifi_password"] = pw
-        if not _valid_wifi_password(pw):
+        wpa3 = raw.get("wifi_security", "").strip().lower() == "wpa3"
+        if not wpa3 and not _valid_wifi_password(pw):
             warnings.append("wifi_password should be 8-63 characters; WiFi may not connect")
 
     if "wifi_country" in raw:
@@ -360,6 +375,13 @@ def parse(text: str) -> ParseResult:
         else:
             bad("live_keep_days", "must be a whole number of days from 1 to 90")
 
+    if "wifi_security" in raw:
+        v = raw["wifi_security"].strip().lower()
+        if v in ("auto", "wpa3"):
+            values["wifi_security"] = v
+        else:
+            bad("wifi_security", "must be auto or wpa3")
+
     if "framerate" in raw:
         v = raw["framerate"]
         if v.lower() == "auto":
@@ -381,11 +403,11 @@ def parse(text: str) -> ParseResult:
 
     if raw.get("stream_password"):
         v = raw["stream_password"]
-        if _STREAM_PASSWORD_RE.match(v):
+        wrong = stream_password_problem(v)
+        if wrong is None:
             values["stream_password"] = v
         else:
-            warnings.append("stream_password must be 8-64 letters, numbers or . _ - ; "
-                            "it was ignored, so the stream has NO password")
+            warnings.append(f"{wrong}; it was ignored, so the stream has NO password")
 
     if "stream_encryption" in raw:
         v = raw["stream_encryption"].lower()
@@ -469,6 +491,8 @@ def to_text(cfg: Config) -> str:
         "\n"
         "# Optional (defaults shown)\n"
         f"{line('wifi_country')}\n"
+        "# auto (WPA2, or WPA2/WPA3 mixed: most networks) or wpa3 (WPA3-only networks; any password length)\n"
+        f"{line('wifi_security')}\n"
         "# auto, 2.4 or 5 (GHz): auto lets the box pick; 5 is faster, 2.4 reaches further\n"
         f"{line('wifi_band')}\n"
         f"{line('hostname')}\n"

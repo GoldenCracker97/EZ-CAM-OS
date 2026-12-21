@@ -48,7 +48,8 @@ def render_wifi_keyfile(cfg: Config) -> str:
         + "\n"
     )
     if cfg.wifi_password:
-        text += f"[wifi-security]\nkey-mgmt=wpa-psk\npsk={_kf_escape(cfg.wifi_password)}\n\n"
+        mgmt = "sae" if cfg.wifi_security == "wpa3" else "wpa-psk"     # WPA3 Personal is SAE
+        text += f"[wifi-security]\nkey-mgmt={mgmt}\npsk={_kf_escape(cfg.wifi_password)}\n\n"
     text += "[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n"
     return text
 

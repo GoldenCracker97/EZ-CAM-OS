@@ -220,10 +220,10 @@ def test_stream_password_and_encryption_parse_and_round_trip():
 
 
 def test_invalid_stream_password_is_ignored_with_clear_warning():
-    for bad_pw in ("short", "has space in it", "bad#chars!!", "x" * 65):
+    for bad_pw in ("short", "has space in it", "bad:chars:here", "x" * 65):
         r = parse(f"wifi_ssid=x\nstream_password = {bad_pw}\n")
         assert r.config.stream_password == "", bad_pw
-        assert any(w.startswith("stream_password") and "NO password" in w for w in r.warnings), bad_pw
+        assert any("stream password" in w and "NO password" in w for w in r.warnings), bad_pw
 
 
 def test_bad_stream_encryption_value_falls_back():
@@ -389,3 +389,19 @@ def test_live_settings_in_the_blank_file_are_commented_out():
     text = blank_text()
     assert "# live_detection = off" in text and "# live_keep_days = 7" in text
     assert parse(text).present == set()
+
+
+# ---------- friendlier stream password rules (v0.2.5) ----------
+
+def test_stream_password_takes_the_stream_servers_symbols():
+    for ok in ("cat@home#1", "Bright(Sun)+42!", "a;b<c>=d[e]^f_g-h,i&j*k$l"):
+        assert parse(f"stream_password = {ok}\n").config.stream_password == ok, ok
+
+
+def test_stream_password_problems_are_said_plainly():
+    def why(pw):
+        return " ".join(parse(f'stream_password = "{pw}"\n').warnings)
+    assert "Spaces can't be used in the stream password" in why("my cat rocks")
+    assert "The character “:” can't be used in the stream password" in why("cat:dog:mouse")
+    assert "The character “é” can't be used in the stream password" in why("caféteria1")
+    assert "at least 8 characters" in why("short1")

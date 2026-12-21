@@ -13,6 +13,14 @@
         </select>
       </label>
     </div>
+    <label>Security
+      {{ warn("wifi_security") }} <select name="wifi_security">
+        <option value="auto">WPA2 or mixed WPA2/WPA3 (most networks)</option>
+        <option value="wpa3">WPA3 only</option>
+      </select>
+    </label>
+    <p class="hint more">Pick WPA3 only if your router is set to WPA3 alone. With WPA3 the WiFi password can be any
+      length; with WPA2 it needs 8 to 63 characters.</p>
     <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
   </form>
 </section>

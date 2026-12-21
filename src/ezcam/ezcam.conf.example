@@ -11,6 +11,8 @@ wifi_password =
 
 # Optional (defaults shown)
 # wifi_country = US
+# auto (WPA2, or WPA2/WPA3 mixed: most networks) or wpa3 (WPA3-only networks; any password length)
+# wifi_security = auto
 # auto, 2.4 or 5 (GHz): auto lets the box pick; 5 is faster, 2.4 reaches further
 # wifi_band = auto
 # hostname = ezcam

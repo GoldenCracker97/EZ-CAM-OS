@@ -224,9 +224,17 @@ async function post(values, out = $("devices_result")) {
   return data;
 }
 
+// Copy gives the full address with the real stream password inside (converted, so its symbols
+// can't confuse the address); the page itself only ever shows the word PASSWORD.
+async function realAddress(kind) {
+  try {
+    const r = await (await fetch("/api/stream-address", {cache: "no-store"})).json();
+    return r[kind] || null;
+  } catch (e) { return null; }
+}
 function copyButton(button, source) {
   $(button).addEventListener("click", async () => {
-    const text = $(source).textContent;
+    const text = (await realAddress(source === "srt_url" ? "srt" : "rtsp")) || $(source).textContent;
     try { await navigator.clipboard.writeText(text); } catch (e) {
       const r = document.createRange(); r.selectNode($(source));
       getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
@@ -1125,3 +1133,19 @@ for (const w of document.querySelectorAll(".warn")) {
   });
 }
 document.addEventListener("click", () => closeBubbles(null));
+
+
+// ---------- Make one for me: a strong stream password ----------
+if ($("make_stream_password")) {
+  $("make_stream_password").addEventListener("click", async () => {
+    const out = $("make_stream_password_result");
+    if (!confirm("Make a new stream password? Streamlabs or OBS will need the new address: press Copy on the " +
+                 "Live tab and paste it in.")) return;
+    try {
+      const r = await (await fetch("/api/stream-password/generate", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({confirm: true})})).json();
+      out.textContent = r.ok ? "Done. Now press Copy on the Live tab and paste the address into Streamlabs or OBS."
+                             : (r.error || "Not changed.");
+    } catch (e) { out.textContent = "Could not reach the box."; }
+  });
+}

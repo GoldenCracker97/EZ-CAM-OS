@@ -8,7 +8,7 @@ from .paths import FPS_LIMIT, HEVC_SLOW, RESTART_ASKED
 from .state import write_json_atomic
 from .config import Config
 
-NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "setup_hotspot_password"}
+NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "wifi_security", "hostname", "setup_hotspot_password"}
 PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
                  "brb_enabled"}

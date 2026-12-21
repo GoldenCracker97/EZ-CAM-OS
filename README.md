@@ -173,7 +173,7 @@ The box remembers its settings, so you can take the settings stick out once it's
    | `stream_encryption` | `rtsps://ezcam.local:8322/camera` |
    | both | `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` |
 
-   Replace `PASSWORD` with your stream password, and `ezcam` after the `@` with your box name if you changed it.
+   Easiest: press **Copy** on the status page's **Stream address** card. It copies the full address with your stream password already inside, ready to paste. (Typing it yourself: replace `PASSWORD` with your stream password, and `ezcam` after the `@` with your box name if you changed it; symbols like `@ # &` in the password then need writing as `%40 %23 %26`.)
 4. **FFmpeg Options** (if shown): `rtsp_transport=tcp`. This makes streaming over WiFi more reliable.
 5. Tick **Restart playback when source becomes active**, and set a **reconnect delay** of 2–5 s if offered.
 
@@ -349,7 +349,7 @@ setup_hotspot_password = MyHotspotPass
 
 | Setting | What it protects |
 |---|---|
-| `stream_password` | Watching the stream needs the user name `ezcam` and this password. Use 8 or more letters, numbers or `. _ -`. |
+| `stream_password` | Watching the stream needs the user name `ezcam` and this password: 8 or more characters, letters, numbers and most symbols (not spaces; the page says plainly if a character can't be used). **Make one for me** under **System → Passwords** creates a strong one, and **Copy** on the Live tab puts it into the address for you. |
 | `stream_encryption` | The stream is encrypted on your network, so captured traffic can't be watched. |
 | `web_password` | The status page asks for this password (any user name). |
 | `setup_hotspot_password` | Replaces the public default password of the `EZCam-Setup` hotspot. |
@@ -363,7 +363,7 @@ The stream address changes with these settings. The status page always shows the
 | encryption | `rtsps://ezcam.local:8322/camera` |
 | both | `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` |
 
-Replace `PASSWORD` with your stream password. Keep `rtsp_transport=tcp` in the FFmpeg Options.
+**Copy** on the status page gives the address with your password inside. Keep `rtsp_transport=tcp` in the FFmpeg Options.
 
 With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. With encryption, the browser warns once about the box's own certificate; that is expected, because the box makes its certificate itself.
 
@@ -460,6 +460,7 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `wifi_ssid` | (none) | Your WiFi name. Required for WiFi. |
 | `wifi_password` | (none) | Your WiFi password. Leave empty for an open network. |
 | `wifi_country` | `US` | Two-letter country code for WiFi channels. |
+| `wifi_security` | `auto` | `auto` (WPA2, and mixed WPA2/WPA3 networks) or `wpa3` (WPA3-only networks; the WiFi password can then be any length). |
 | `wifi_band` | `auto` | `auto`, `2.4` or `5` (GHz). Force 5 GHz for speed, or 2.4 GHz to reach further. |
 | `hostname` | `ezcam` | The box's name: `http://<hostname>.local`. |
 | `video_bitrate_mbps` | `12` | Stream quality, 1–50. Lower it if the picture stutters over weak WiFi. |
@@ -470,7 +471,7 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `audio_delay_ms` | `0` | Holds the sound back by this many milliseconds (0–2000) when it comes before the picture in Streamlabs or OBS. Start around 100 and adjust. |
 | `setup_hotspot_password` | `ezcamsetup` | Password of the `EZCam-Setup` hotspot (8+ characters). |
 | `web_password` | (none) | Password for the status page. Any user name works. |
-| `stream_password` | (none) | Password for watching the stream (user name `ezcam`). 8+ letters, numbers or `. _ -`. |
+| `stream_password` | (none) | Password for watching the stream (user name `ezcam`): 8 to 64 characters, letters, numbers and `! $ ( ) * + . ; < = > [ ] ^ _ - , @ # &` (the stream server's own limit). |
 | `protocol` | `both` | What Streamlabs or OBS can use: `both`, `rtsp` or `srt`. The other one's port is then closed. If `srt` is chosen but SRT can't be encrypted (see `stream_password`), RTSP stays on. |
 | `mic_gain_db` / `mic_muted` | `0` / `false` | Microphone gain (-20 to 20 dB) and mute; both change live. |
 | `recording` | `true` | Keep the stream on the box's drive as a backup. |

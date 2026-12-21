@@ -568,7 +568,7 @@ def test_passwords_can_be_removed(client, fake):
 def test_bad_stream_password_is_refused_instead_of_leaving_the_stream_open(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
     r = client.post("/api/settings", json={"stream_password": "has spaces in it"})
-    assert r.status_code == 400 and "stream_password" in r.json["error"]
+    assert r.status_code == 400 and "stream password" in r.json["error"]
     assert load_saved(fake.saved).config.stream_password == "Stream-Pass_1"
 
 
@@ -1619,3 +1619,35 @@ def test_every_id_on_the_page_is_unique(client):
         page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True)
         dupes = {k: n for k, n in Counter(_re.findall(r'\sid="([^"]+)"', page)).items() if n > 1}
         assert dupes == {}, dupes
+
+
+# ---------- Make one for me, and Copy address with the password inside (v0.2.5) ----------
+
+def test_make_a_stream_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/stream-password/generate", json={}).status_code == 400       # needs confirmation
+    r = client.post("/api/stream-password/generate", json={"confirm": True})
+    assert r.json["ok"] and "password" not in r.json
+    pw = load_saved(fake.saved).config.stream_password
+    assert len(pw) == 20 and pw.isalnum() and pw.isascii()
+    assert ["stream"] == [a for a in fake.actions[-1] if a == "stream"]                  # the stream server picks it up
+    r2 = client.post("/api/stream-password/generate", json={"confirm": True})
+    assert load_saved(fake.saved).config.stream_password != pw
+
+
+def test_copy_address_has_the_real_password_converted(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", hostname="studio", stream_password="cat@home#1",
+                                           stream_encryption=True)))
+    r = client.get("/api/stream-address")
+    assert r.headers["Cache-Control"] == "no-store"
+    assert r.json["rtsp"] == "rtsps://ezcam:cat%40home%231@studio.local:8322/camera"
+    assert r.json["srt"] == ("srt://studio.local:8890?streamid=read:camera:ezcam:cat%40home%231"
+                             "&passphrase=cat%40home%231")
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.get("/api/stream-address").json["rtsp"] == "rtsp://ezcam.local:8554/camera"
+
+
+def test_copy_address_needs_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="pagepw", stream_password="cat@home#1")))
+    assert client.get("/api/stream-address").status_code == 401
+    assert "cat" in client.get("/api/stream-address", headers=auth("pagepw")).json["rtsp"]
