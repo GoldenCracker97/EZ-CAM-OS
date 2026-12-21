@@ -44,7 +44,7 @@ def test_stream_server_records_to_the_data_partition():
     t = render_config(Config(), "k", "c", data_ok=True)
     assert "    recordPath: /data/recordings/%path/%Y-%m-%d_%H-%M-%S-%f\n" in t
     assert "    recordFormat: fmp4\n    recordPartDuration: 1s\n" in t
-    assert "    recordSegmentDuration: 240m\n    recordDeleteAfter: 8h\n" in t
+    assert "    recordSegmentDuration: 240m\n    recordDeleteAfter: 0s\n" in t   # the box deletes old ones itself
     assert "    record: false\n" in t                        # "streaming": the watchdog turns it on and off
     assert "    record: true\n" in render_config(Config(recording_mode="always"), "k", "c", data_ok=True)
 
@@ -211,3 +211,42 @@ def test_unknown_live_falls_back_to_viewers():
     assert want_recording(LIVE_CFG, viewer=True, data_ok=True, live=None) is True
     assert want_recording(LIVE_CFG, viewer=False, data_ok=True, live=None) is False
     assert want_recording(Config(), viewer=True, data_ok=True, live=False) is True        # detection off
+
+
+# ---------- live recordings are kept longer; the box does all age deletion (v0.2.5) ----------
+
+def _at(ts):
+    return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(ts)) + "-000000.mp4"
+
+
+def test_live_pieces_kept_days_not_hours(tmp_path):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    day = 86400
+    old_plain = make(tmp_path, _at(now - 30 * 3600), 1000, now - 29 * 3600)
+    old_live = make(tmp_path, _at(now - 30 * 3600 + 60), 1000, now - 29 * 3600 + 60)
+    ancient_live = make(tmp_path, _at(now - 9 * day), 1000, now - 9 * day + 3600)
+    make(tmp_path, _at(now - 60), 1000, now)                                   # being written
+    periods = [(now - 30 * 3600 + 30, now - 29 * 3600 + 30), (now - 9 * day, now - 9 * day + 3600)]
+    # old_plain overlaps the first period's start too, so give it its own time before the period
+    os.utime(old_plain, (now - 30 * 3600 + 10, now - 30 * 3600 + 10))
+    n = cleanup(tmp_path, 0, disk=lambda p: (100e9, 10e9, 90e9), keep_hours=8, now=now,
+                live_periods=periods, live_keep_days=7)
+    assert n == 2 and not old_plain.exists() and not ancient_live.exists() and old_live.exists()
+
+
+def test_space_still_wins_over_live(tmp_path):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    live_piece = make(tmp_path, _at(now - 7200), 5_000_000_000, now - 3600)
+    make(tmp_path, _at(now - 60), 1000, now)
+    deleted_live = []
+    n = cleanup(tmp_path, 1, disk=lambda p: (100e9, 50e9, 50e9), keep_hours=8, now=now,
+                live_periods=[(now - 7200, None)], live_keep_days=7, deleted_live=deleted_live)
+    assert n == 1 and not live_piece.exists() and deleted_live == [live_piece.name]
+
+
+def test_recordings_are_marked_live(tmp_path):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    make(tmp_path, _at(now - 7200), 1000, now - 3600)
+    make(tmp_path, _at(now - 3500), 1000, now - 3000)
+    items = list_recordings(tmp_path, now=now, periods=[(now - 3400, now - 3300)])
+    assert [i["live"] for i in items] == [True, False]

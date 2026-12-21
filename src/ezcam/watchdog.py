@@ -32,7 +32,7 @@ from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STA
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
 from .workspace import busy as workspace_busy
-from .live import LiveTracker, StreamlabsLive, TwitchThread
+from .live import LIVE_PERIODS, LiveTracker, StreamlabsLive, TwitchThread, load_periods
 
 log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
@@ -740,10 +740,16 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     snapshot["twitch"] = safe.run("twitch", twitch.state)
     if data_ok and now - cleaned >= 60:
         cleaned = now
+        live_on = cfg.live_detection != "off"
+        deleted_live: list[str] = []
         n = safe.run("recording cleanup", lambda: cleanup(
-            RECORDINGS_DIR, cfg.recording_max_gb, keep_hours=cfg.recording_keep_hours), default=0)
+            RECORDINGS_DIR, cfg.recording_max_gb, keep_hours=cfg.recording_keep_hours,
+            live_periods=load_periods(LIVE_PERIODS) if live_on else (),
+            live_keep_days=cfg.live_keep_days if live_on else 0, deleted_live=deleted_live), default=0)
         if n:
             event(f"Recordings: deleted {n} old files (age limit or to keep space free)", "warning")
+        if deleted_live:
+            event(f"Recordings: deleted {len(deleted_live)} live recordings to keep space free", "warning")
     snapshot["srt"] = srt_last                   # updated once a minute below
     silent_s = levels.silent_for(now)
     quiet = (state.get("audio") or {}).get("kind") in ("usb-mic", "webcam-mic", "camera-audio") and not cfg.mic_muted

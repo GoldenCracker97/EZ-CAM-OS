@@ -228,7 +228,8 @@ class System:
         subprocess.run(["systemctl", "--no-block", "stop", "ezcam-workspace.service"])
 
     def recordings(self) -> list[dict]:
-        return list_recordings(RECORDINGS_DIR)
+        from ..live import LIVE_PERIODS, load_periods
+        return list_recordings(RECORDINGS_DIR, periods=load_periods(LIVE_PERIODS))
 
     def disk(self) -> dict:
         return disk_usage(RECORDINGS_DIR)

@@ -72,7 +72,9 @@ def _record_config(cfg: Config, data_ok: bool) -> str:
             "    recordFormat: fmp4\n"
             "    recordPartDuration: 1s\n"
             f"    recordSegmentDuration: {cfg.recording_file_minutes}m\n"
-            f"    recordDeleteAfter: {cfg.recording_keep_hours}h\n")
+            # 0s: the box deletes old recordings itself (recordings.cleanup), keeping the ones made
+            # while she was live longer and those waiting in the Workspace queue.
+            "    recordDeleteAfter: 0s\n")
 
 
 def stream_address(cfg: Config) -> str | None:
