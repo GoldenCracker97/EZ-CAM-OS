@@ -30,13 +30,17 @@ _TIME = re.compile(r"pts_time:(-?[\d.]+)")
 
 
 def measure_command(cfg: Config, enc: EncoderChoice, folder: Path) -> list[str]:
-    graph = (f"[0:v]scale=64:36,format=gray,signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG"
+    # Only the picture's brightness is needed: on the graphics chip each frame is shrunk to 64x36
+    # before it is copied back (copying every full 1080p60 frame made the reader fall behind).
+    shrink = ("scale_vaapi=w=64:h=36:format=nv12,hwdownload,format=nv12" if enc.kind == "vaapi"
+              else "scale=64:36")
+    graph = (f"[0:v]{shrink},format=gray,signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG"
              f":file={folder / 'video.txt'}[v];"
              f"[0:a]asetnsamples=n=480,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,"
              f"ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file={folder / 'audio.txt'}[a]")
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
-    if enc.kind == "vaapi":                      # decode on the graphics chip; frames come back for measuring
-        cmd += ["-hwaccel", "vaapi", "-hwaccel_device", RENDER_NODE]
+    if enc.kind == "vaapi":                      # decode and shrink on the graphics chip
+        cmd += ["-hwaccel", "vaapi", "-hwaccel_device", RENDER_NODE, "-hwaccel_output_format", "vaapi"]
     # -t before -i limits the reading, so both outputs end together.
     return cmd + ["-rtsp_transport", "tcp", "-t", str(CAPTURE_S), "-i", source_url(cfg), "-filter_complex", graph,
                   "-map", "[v]", "-f", "null", "-", "-map", "[a]", "-f", "null", "-"]

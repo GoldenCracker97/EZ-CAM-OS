@@ -470,19 +470,31 @@ class ViewerDropWatch:
     Only that viewer loses frames; the stream itself is fine. One timeline line a minute at most.
     """
 
-    _DROP = re.compile(r"reader is too slow, discarding (\d+) frames")
+    _DROP = re.compile(r"\[session (\w+)\] reader is too slow, discarding (\d+) frames")
+    _CREATED = re.compile(r"\[session (\w+)\] created by (\S+?):\d+\s*$")
+    _LOCAL = ("127.0.0.1", "[::1]", "::1")
 
     def __init__(self, window_s: float = 60):
         self.window_s = window_s
-        self.frames = 0
+        self.frames = 0               # other computers' viewers
+        self.own = 0                  # the box's own readers (lip-sync test, Twitch output)
+        self.local: set[str] = set()
         self.since = None
         self.lock = threading.Lock()
 
     def feed(self, line: str, now: float) -> None:
+        c = self._CREATED.search(line)
+        if c and c.group(2) in self._LOCAL:
+            with self.lock:
+                self.local.add(c.group(1))
+            return
         m = self._DROP.search(line)
         if m:
             with self.lock:
-                self.frames += int(m.group(1))
+                if m.group(1) in self.local:
+                    self.own += int(m.group(2))
+                else:
+                    self.frames += int(m.group(2))
                 if self.since is None:
                     self.since = now
 
@@ -490,9 +502,15 @@ class ViewerDropWatch:
         with self.lock:
             if self.since is None or now - self.since < self.window_s:
                 return None
-            frames, self.frames, self.since = self.frames, 0, None
-        return (f"A viewer's network fell behind: {frames} frames were dropped for that viewer in the last "
-                "minute. The stream itself was fine")
+            frames, own, self.frames, self.own, self.since = self.frames, self.own, 0, 0, None
+        parts = []
+        if frames:
+            parts.append(f"A viewer's network fell behind: {frames} frames were dropped for that viewer in the "
+                         "last minute. The stream itself was fine")
+        if own:
+            parts.append(f"The box's own reader (lip-sync test or Twitch output) fell behind: {own} frames were "
+                         "dropped for it in the last minute. The stream itself was fine")
+        return ". ".join(parts) or None
 
     def follow(self) -> None:
         """Read the stream server's log as it is written (in a background thread)."""

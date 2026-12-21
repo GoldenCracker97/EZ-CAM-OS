@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 from ezcam.sync import analyse, edges, measure_command, suggested_delay
 from ezcam.config import Config
@@ -88,3 +89,14 @@ def test_measurement_error_never_shows_the_stream_password(tmp_path):
                           folder=tmp_path, state=tmp_path / "s.json", run=slow)
     assert out["state"] == "failed"
     assert "hunter2secret" not in json.dumps(out) and "hunter2secret" not in (tmp_path / "s.json").read_text()
+
+
+def test_measuring_shrinks_frames_on_the_graphics_chip_before_copying_them():
+    # From a real box: copying every 1080p60 frame back from the graphics chip made the reader
+    # fall behind (thousands of frames discarded), so flashes were missed.
+    cmd = measure_command(Config(), EncoderChoice("vaapi", "iHD", True), Path("/tmp/s"))
+    assert cmd[cmd.index("-hwaccel_output_format") + 1] == "vaapi"
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert graph.startswith("[0:v]scale_vaapi=w=64:h=36:format=nv12,hwdownload,format=nv12,format=gray,signalstats")
+    soft = measure_command(Config(), EncoderChoice("software", None, False), Path("/tmp/s"))
+    assert soft[soft.index("-filter_complex") + 1].startswith("[0:v]scale=64:36,format=gray,signalstats")

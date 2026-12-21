@@ -564,3 +564,24 @@ def test_health_line_names_the_second_camera_rate():
     from ezcam.watchdog import health_line
     assert "second camera 29.8 fps" in health_line({"stream": None, "pip_fps": 29.8})
     assert "second camera" not in health_line({"stream": None, "pip_fps": None})
+
+
+def test_the_boxs_own_readers_are_not_blamed_on_a_viewers_network():
+    # From a real box: the lip-sync test's reader (on 127.0.0.1) fell behind, and the timeline
+    # said "A viewer's network fell behind".
+    w = ViewerDropWatch()
+    w.feed("INF [RTSPS] [session d8f00081] created by 127.0.0.1:50938", 0)
+    w.feed("WAR [RTSPS] [session d8f00081] reader is too slow, discarding 2492 frames", 1)
+    w.feed("INF [RTSPS] [session aa11bb22] created by 192.168.1.20:41000", 2)
+    w.feed("WAR [RTSPS] [session aa11bb22] reader is too slow, discarding 30 frames", 3)
+    lines = w.flush(70)
+    assert "A viewer's network fell behind: 30 frames" in lines
+    assert "The box's own reader (lip-sync test or Twitch output) fell behind: 2492 frames" in lines
+
+
+def test_only_the_boxs_own_reader_fell_behind():
+    w = ViewerDropWatch()
+    w.feed("INF [RTSPS] [session d8f00081] created by 127.0.0.1:50938", 0)
+    w.feed("WAR [RTSPS] [session d8f00081] reader is too slow, discarding 100 frames", 1)
+    line = w.flush(70)
+    assert line.startswith("The box's own reader") and "viewer's network" not in line

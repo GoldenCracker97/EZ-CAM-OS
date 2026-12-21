@@ -375,6 +375,7 @@ def test_noisy_services_cannot_flood_the_log():
 def test_the_startup_ramdisk_stays_small():
     t = (SYS / "mkosi.conf").read_text()
     assert "KernelModulesInitrdInclude=default" in t
+    assert "KernelModulesInitrdExclude=.*" in t       # without it the include list changes nothing
     for m in ("/mmc_block.ko", "/sdhci-pci.ko", "/uas.ko"):     # eMMC-only and USB-disk boxes still boot
         assert m in t
 
