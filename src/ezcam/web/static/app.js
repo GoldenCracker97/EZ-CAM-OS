@@ -331,7 +331,19 @@ function collect(form, was) {
   return values;
 }
 
+// A card with changes that are not saved yet says so, beside its Save button (each card saves
+// on its own, so a ticked box elsewhere is easy to leave unsaved).
+function markUnsaved(form) {
+  const changed = loadedSettings && Object.keys(collect(form, loadedSettings)).length > 0;
+  form.classList.toggle("unsaved", Boolean(changed));
+  const out = form.querySelector(".save-result");
+  if (changed) out.textContent = "Not saved yet: press Save.";
+  else if (out.textContent === "Not saved yet: press Save.") out.textContent = "";
+}
+
 for (const form of SETTINGS_FORMS) {
+  form.addEventListener("input", () => markUnsaved(form));
+  form.addEventListener("change", () => markUnsaved(form));
   const out = form.querySelector(".save-result");
   const say = (t) => { out.textContent = t; if (window.EZ_SAVED) window.EZ_SAVED(t); };
   form.addEventListener("submit", (e) => {
@@ -356,6 +368,7 @@ for (const form of SETTINGS_FORMS) {
         loadedSettings = s.settings;
         fillForms(s.settings, form);
       } catch (err) { /* the next refresh shows it */ }
+      form.classList.remove("unsaved");
     }).catch(() => { say("Could not reach the box."); });
   });
 }
