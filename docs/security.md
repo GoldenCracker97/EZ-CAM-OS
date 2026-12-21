@@ -1,0 +1,38 @@
+[← EZ-RTSP-OS](../README.md) · [Hardware](hardware.md) · [Install and update](install.md) · [Everyday use](guide.md) · [Security](security.md) · [Troubleshooting](troubleshooting.md) · [Camera tips](camera-tips.md) · [Settings reference](settings.md) · [For developers](developers.md)
+
+# Security
+
+Out of the box, anyone on your home network can watch the stream and open the status page. The box can't be reached from the internet unless you forward a port to it on your router (don't). To lock it down, set these under **System → Passwords** on the status page, or add them to `ezcam.conf`:
+
+```
+stream_password = MyStreamPass1
+stream_encryption = true
+web_password = MyPagePass
+setup_hotspot_password = MyHotspotPass
+```
+
+| Setting | What it protects |
+|---|---|
+| `stream_password` | Watching the stream needs the user name `ezcam` and this password: 8 or more characters, letters, numbers and most symbols (not spaces; the page says plainly if a character can't be used). **Make one for me** under **System → Passwords** creates a strong one, and **Copy** on the Live tab puts it into the address for you. |
+| `stream_encryption` | The stream is encrypted on your network, so captured traffic can't be watched. |
+| `web_password` | The status page asks for this password (any user name). |
+| `setup_hotspot_password` | Replaces the public default password of the `EZCam-Setup` hotspot. |
+
+The stream address changes with these settings. The status page always shows the right one:
+
+| Settings | Address for Streamlabs / OBS |
+|---|---|
+| neither | `rtsp://ezcam.local:8554/camera` |
+| password | `rtsp://ezcam:PASSWORD@ezcam.local:8554/camera` |
+| encryption | `rtsps://ezcam.local:8322/camera` |
+| both | `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` |
+
+**Copy** on the status page gives the address with your password inside. Anyone who can open the status page can copy it, so set a page password if others use your network. Keep `rtsp_transport=tcp` in the FFmpeg Options.
+
+With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. With encryption, the browser warns once about the box's own certificate; that is expected, because the box makes its certificate itself.
+
+The preview has its own sound: browsers can't play the stream's AAC sound, so while someone watches the preview the box makes a copy of the picture with the sound in Opus (about 1% of the processor). It stops about 15 seconds after the last preview closes, needs the same stream password, and never touches the stream that Streamlabs, OBS, SRT and recordings get.
+
+The **Passwords** card on the **System** tab lists which of these are still open, and a dot on the tab shows that something is.
+
+What this does not cover: the status page itself is not encrypted, and the box keeps its settings (with your WiFi password) as plain text on its own drive. The settings stick doesn't keep them: once the box has saved them, it replaces the file on the stick with a blank one.
