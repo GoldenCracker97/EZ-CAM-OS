@@ -70,6 +70,9 @@ THEMES = {
 class ParseResult:
     config: Config
     warnings: list[str] = field(default_factory=list)
+    # The settings the file actually fills in (a value, understood). A settings stick changes only
+    # these; empty or commented-out lines leave the box's own setting as it is.
+    present: set[str] = field(default_factory=set)
 
 
 KEYS = [f.name for f in fields(Config)]
@@ -379,7 +382,8 @@ def parse(text: str) -> ParseResult:
         warnings.append("ssh_password must be at least 8 characters to enable SSH; SSH stays off")
         values["ssh_enabled"] = False
 
-    return ParseResult(Config(**values), warnings)
+    present = {k for k in values if raw.get(k, "") != ""}
+    return ParseResult(Config(**values), warnings, present)
 
 
 def read_text_file(path: Path) -> str:
@@ -503,3 +507,25 @@ def load_saved(path: Path) -> ParseResult:
         return parse(read_text_file(path))
     except OSError as e:
         return ParseResult(Config(), [f"Saved settings could not be read ({e}); using defaults"])
+
+
+BLANK_HEADER = (
+    "# EZ-RTSP-OS settings. Fill in what you want to change and save this file as ezcam.conf on a\n"
+    "# USB stick or SD card, then plug it into the box.\n"
+    "# Only lines with a value are used; empty lines and lines starting with # change nothing,\n"
+    "# so this file as it is changes nothing. Remove the # in front of a setting to change it.\n"
+    "# Once the box has saved your settings it replaces this file with a blank one like this,\n"
+    "# so your WiFi password doesn't stay on the stick.\n"
+)
+
+
+def blank_text() -> str:
+    """The blank settings file: the WiFi lines empty, every other setting commented out with its
+    default. Parsed, it fills in nothing (see ParseResult.present)."""
+    out = [BLANK_HEADER.rstrip("\n")]
+    for line in to_text(Config()).splitlines()[2:]:          # the settings, without the old header
+        key = line.split("=", 1)[0].strip()
+        if line and not line.startswith("#") and key in KEYS and key not in ("wifi_ssid", "wifi_password"):
+            line = "# " + line
+        out.append(line)
+    return "\n".join(out) + "\n"

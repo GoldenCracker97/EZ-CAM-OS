@@ -123,9 +123,24 @@ def test_round_trip_password_with_quote_and_hash():
     assert parse(to_text(c)).config == c
 
 
-def test_example_file_matches_defaults():
+def test_example_file_is_the_blank_template():
+    from ezcam.config import blank_text
     example = (Path(ezcam.__file__).parent / "ezcam.conf.example").read_text()
-    assert example == to_text(Config())
+    assert example == blank_text()
+
+
+def test_the_blank_template_sets_nothing():
+    from ezcam.config import blank_text
+    r = parse(blank_text())
+    assert r.present == set()
+    assert all(w.startswith("wifi_ssid is not set") for w in r.warnings)   # true of the file, not the box
+    assert "wifi_ssid =" in blank_text() and "# hostname = ezcam" in blank_text()
+
+
+def test_only_filled_in_settings_are_present():
+    r = parse("wifi_ssid = Home\nwifi_password =\n# hostname = cam2\nvideo_bitrate_mbps = 20\n")
+    assert r.present == {"wifi_ssid", "video_bitrate_mbps"}
+    assert "video_bitrate_mbps" not in parse("video_bitrate_mbps = lots\n").present     # refused: not present
 
 
 def test_changed_keys():

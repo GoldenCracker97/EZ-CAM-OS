@@ -24,3 +24,6 @@ RENDER_NODE = "/dev/dri/renderD128"
 NM_RUNTIME_DIR = Path("/run/NetworkManager/system-connections")
 # The graphics-chip check's hardware result, kept between starts (keyed: version, kernel, chip)
 ENCODER_KEPT = SAVED_CONFIG.parent / "encoder.json"
+# Left by whoever restarts the stream on purpose (a settings change), so the stream's failure
+# guards don't count that restart as a quick failure.
+RESTART_ASKED = RUN_DIR / "restart-asked.json"

@@ -15,7 +15,8 @@ import time
 from .events import event
 from .apply import ALL_ACTIONS, actions_for, run_actions
 from .config import load_saved, parse
-from .configsource import SystemMounter, apply_text, list_config_volumes, scan_sticks, sd_card_disks
+from .configsource import (SystemMounter, apply_stick_text, blank_stick, list_config_volumes, scan_sticks,
+                           sd_card_disks)
 from .paths import CONFIG_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from .state import write_json_atomic
 
@@ -47,11 +48,21 @@ def main(argv: list[str] | None = None) -> int:
     found, scan_warnings = scan_sticks(volumes, SystemMounter(), USB_MOUNT_DIR)
 
     if found is not None:
-        result = apply_text(found.text, SAVED_CONFIG)
+        result = apply_stick_text(found.text, SAVED_CONFIG)
         cfg, warnings, changed = result.config, scan_warnings + result.warnings, result.changed
         state = {"source": "usb", "stick_device": found.device, "stick_label": found.label}
-        event(f"Settings read from {found.label or found.device} ({found.device}); changed: "
-              + (", ".join(sorted(changed)) or "nothing"))
+        name = found.label or found.device
+        event(f"Settings read from {name} ({found.device}); changed: " + (", ".join(sorted(changed)) or "nothing"))
+        # Once the box keeps the settings itself, the stick's copy (with the WiFi password) goes:
+        # it is replaced by the blank template. Not when the box couldn't keep them, and not when
+        # the file is already blank.
+        kept = data_mounted() and SAVED_CONFIG.exists() and not any("could not be saved" in w for w in result.warnings)
+        if kept and parse(found.text).present:
+            if blank_stick(found.device, SystemMounter(), USB_MOUNT_DIR):
+                event(f"The settings file on {name} was replaced by a blank one, so no passwords stay on it")
+            else:
+                warnings.append(f"The settings file on {name} couldn't be blanked (is the stick write-protected?); "
+                                "it still holds your WiFi password")
     elif mode == "scan":
         log.info("No settings file on the plugged-in drive; nothing changed")
         return 0

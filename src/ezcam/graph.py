@@ -127,7 +127,9 @@ def build_video_graph(main_chain: list[str], vaapi: bool, out_w: int, out_h: int
         # to the graphics chip never produced video on a real box (Celeron J4005, iHD driver).
         up = ",hwupload" if vaapi else ""
         parts.append(f"[{idx}:v]scale={lw}:{lh},format=rgba,loop=loop=-1:size=1{up}[logo]")
-        step(f"{{IN}}[logo]{overlay}=x={x}:y={y}{{OUT}}")
+        # shortest: the overlay ends with the camera; an endlessly repeated logo otherwise kept
+        # FFmpeg 7 from stopping when asked (it was killed 8 s later at every restart).
+        step(f"{{IN}}[logo]{overlay}=x={x}:y={y}:shortest=1{{OUT}}")
         idx += 1
     tail = "" if vaapi else ",format=yuv420p"
     if extras.brb_path:
