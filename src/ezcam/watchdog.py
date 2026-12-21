@@ -31,6 +31,7 @@ from .apply import mark_restart_asked
 from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
+from .workspace import busy as workspace_busy
 
 log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
@@ -647,6 +648,7 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     from the stream server, a device that vanished mid-read) never stops the stall check."""
     state = read_json(PIPELINE_STATE, {})
     camera = state.get("camera")
+    paused = workspace_busy() is not None        # the Workspace stopped the stream on purpose
     info = safe.run("stream server", fetch_path_info)
     received = info.get("bytesReceived") if info else None
     change = safe.run("viewers", lambda: viewers.update(outside_readers()))
@@ -655,7 +657,7 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     for line in safe.run("devices", lambda: devices.update([c.name for c in list_cameras()],
                                                             [m.name for m in list_mics()]), default=[]):
         event(line)
-    if detector.update(time.monotonic(), camera is not None, received, started=state.get("updated_at")):
+    if not paused and detector.update(time.monotonic(), camera is not None, received, started=state.get("updated_at")):
         event(f"No video for over {detector.stall_s}s; restarting the stream", "warning")
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if listener is None:
@@ -704,7 +706,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     safe.run("snapshot", write_snapshot, snapshot)
     # automatic: neither this camera nor the general setting fixes the frame rate
     auto = state.get("framerate_auto", cfg.framerate is None) and not FPS_LIMIT.exists()
-    step = safe.run("frame rate guard", guard.feed, now, reporter.monitor.latest, snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
+    step = None if paused else safe.run("frame rate guard", guard.feed, now, reporter.monitor.latest,
+                                        snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
     if step:
         fps = (camera or {}).get("fps")
         write_json_atomic(FPS_LIMIT, {"limit": step, "from": fps})
@@ -712,8 +715,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
               f"frame rate to {step} fps until the next restart or settings change", "warning")
         mark_restart_asked()                     # a change on purpose, not a failed start
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
-    if safe.run("codec guard", codec_guard.feed, now, reporter.monitor.latest, state.get("codec"),
-                (camera or {}).get("fps"), default=False):
+    if not paused and safe.run("codec guard", codec_guard.feed, now, reporter.monitor.latest, state.get("codec"),
+                               (camera or {}).get("fps"), default=False):
         write_json_atomic(HEVC_SLOW, {"fps": (reporter.monitor.latest or {}).get("camera_fps")})
         event(f"HEVC could not keep up: the camera was read at {(reporter.monitor.latest or {}).get('camera_fps')} "
               f"of {(camera or {}).get('fps'):g} fps; switching the stream to H.264 until the next settings change",

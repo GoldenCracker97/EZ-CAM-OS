@@ -41,7 +41,8 @@ def outside_readers(fetch=_fetch_list) -> list[dict] | None:
 
 
 CHIPS = {"iHD": "Intel", "i965": "Intel", "radeonsi": "AMD"}
-CAMERA_LABELS = {"streaming": "Streaming", "no_camera": "No camera connected", "no_signal": "No camera signal"}
+CAMERA_LABELS = {"streaming": "Streaming", "no_camera": "No camera connected", "no_signal": "No camera signal",
+                 "workspace": "Stream off: the workspace is shrinking videos"}
 
 
 def fetch_path_info(api: str = MEDIAMTX_API, timeout: float = 2) -> dict | None:

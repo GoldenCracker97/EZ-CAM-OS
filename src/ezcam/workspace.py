@@ -19,8 +19,8 @@ import secrets
 import time
 from pathlib import Path
 
-from .paths import RENDER_NODE
-from .state import read_json
+from .paths import RENDER_NODE, WORKSPACE_BUSY
+from .state import read_json, write_json_atomic
 
 PRESETS = {
     "smaller": {"label": "Smaller", "resolution": "1080p60", "codec": "hevc", "mbps": 6},
@@ -31,6 +31,21 @@ PRESETS = {
 RESOLUTIONS = {"1080p60": (1080, None), "1080p30": (1080, 30), "720p30": (720, 30), "480p30": (480, 30)}
 MBPS_RANGE = {"1080p60": (1, 20), "1080p30": (1, 12), "720p30": (0.5, 8), "480p30": (0.3, 4)}
 AUDIO_MBPS = 0.16                        # the recordings' AAC sound, copied as it is
+
+
+def busy() -> dict | None:
+    """The mark left while a shrink job has the stream stopped, or None."""
+    if not WORKSPACE_BUSY.exists():
+        return None
+    return read_json(WORKSPACE_BUSY, {}) or {"job": None}
+
+
+def set_busy(info: dict) -> None:
+    write_json_atomic(WORKSPACE_BUSY, info)
+
+
+def clear_busy() -> None:
+    WORKSPACE_BUSY.unlink(missing_ok=True)
 
 
 def is_join(settings: dict) -> bool:

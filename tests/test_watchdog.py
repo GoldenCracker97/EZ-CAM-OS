@@ -585,3 +585,47 @@ def test_only_the_boxs_own_reader_fell_behind():
     w.feed("WAR [RTSPS] [session d8f00081] reader is too slow, discarding 100 frames", 1)
     line = w.flush(70)
     assert line.startswith("The box's own reader") and "viewer's network" not in line
+
+
+# ---------- the Workspace stops the stream on purpose (v0.2.5) ----------
+
+def test_watchdog_does_not_restart_the_stream_for_the_workspace(monkeypatch, tmp_path):
+    import ezcam.watchdog as wd
+    from ezcam import workspace
+
+    def boom(*a, **k):
+        raise OSError("not needed here")
+
+    for name in ("fetch_path_info", "outside_readers", "list_cameras", "list_mics", "cleanup", "fetch_srt_conns"):
+        monkeypatch.setattr(wd, name, boom)
+    monkeypatch.setattr(wd, "write_snapshot", lambda *a, **k: None)
+    monkeypatch.setattr(wd, "event", lambda *a, **k: None)
+    monkeypatch.setattr(wd, "_n_restarts", lambda: None)
+    monkeypatch.setattr(wd, "INTERVAL_S", 0)
+    monkeypatch.setattr(wd, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(wd, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    runs = []
+    monkeypatch.setattr(wd.subprocess, "run", lambda args, **k: runs.append(args))
+
+    class Stalled:
+        stall_s = 20
+
+        def update(self, *a, **k):
+            return True                      # would restart the stream
+
+        def reset(self):
+            pass
+
+    def one_pass():
+        wd._loop_once(wd.Safely(), Stalled(), wd.HealthReporter(), None, wd.ViewerWatch(), wd.DeviceWatch(),
+                      wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(),
+                      wd.RecordingControl(lambda: None, lambda on: True), wd.TwitchRunner(run=lambda *a, **k: None),
+                      wd.AudioLevels(), wd.RestartWatch(), 0.0, 0.0, None, False, 0.0)
+
+    restart = ["systemctl", "--no-block", "restart", "ezcam-pipeline.service"]
+    workspace.set_busy({"job": "j1"})
+    one_pass()
+    assert restart not in runs
+    workspace.clear_busy()
+    one_pass()
+    assert restart in runs                   # without the mark the same stall restarts the stream
