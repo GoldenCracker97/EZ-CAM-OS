@@ -32,7 +32,7 @@ def ensure_certificate(directory: Path, hostname: str, addresses=(), run=subproc
     if key.exists() and cert.exists() and key.stat().st_size and cert.stat().st_size and made_for == hostname:
         return key, cert
     directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
+    os.chmod(directory, 0o2750)                # root writes; the status page (group ezcam-data) reads
     names = [f"DNS:{hostname}.local"] + [f"IP:{a}" for a in addresses if a]
     result = run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
                   "-keyout", str(key), "-out", str(cert), "-subj", f"/CN={hostname}.local",
@@ -40,7 +40,7 @@ def ensure_certificate(directory: Path, hostname: str, addresses=(), run=subproc
                  capture_output=True, timeout=120)
     if result.returncode != 0 or not key.exists() or not cert.exists():
         raise RuntimeError("could not create the box's certificate")
-    os.chmod(key, 0o600)
+    os.chmod(key, 0o640)
     name_file.write_text(hostname + "\n")
     return key, cert
 

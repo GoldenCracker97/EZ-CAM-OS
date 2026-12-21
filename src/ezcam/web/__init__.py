@@ -733,11 +733,13 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         wrong = ws.validate_settings(settings)
         if wrong:
             return jsonify({"ok": False, "error": wrong}), 400
-        try:
-            job = ws.add_job(system.workspace_queue(), system.workspace_sources(), system.recordings_dir(), stream,
-                             (start, min(end, stream["seconds"])), settings, data.get("delete_originals") is True)
-        except FileNotFoundError:
-            return jsonify({"ok": False, "error": "Part of that recording is gone (deleted to keep space free)."}), 400
+        added = system.workspace_add_job(stream, (start, min(end, stream["seconds"])), settings,
+                                         data.get("delete_originals") is True)
+        if not added.get("ok"):
+            if added.get("error") == "gone":
+                return jsonify({"ok": False, "error": "Part of that recording is gone (deleted to keep space free)."}), 400
+            return jsonify({"ok": False, "error": "The box couldn't add that job."}), 500
+        job = added["job"]
         # Joining never stops the stream, so it starts at once, but only when no shrink job waits:
         # those run only after the user confirmed the warning (Start queue).
         waiting = [j for j in system.workspace_queue().load() if j["state"] == "waiting"]
@@ -747,7 +749,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
 
     @app.delete("/api/workspace/jobs/<job_id>")
     def api_workspace_remove(job_id: str):
-        if ws.remove_job(system.workspace_queue(), system.workspace_sources(), job_id):
+        if system.workspace_remove_job(job_id):
             return jsonify({"ok": True})
         return jsonify({"ok": False, "error": "That job is running or gone."}), 409
 
@@ -818,15 +820,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             if (not isinstance(names, list) or not names
                     or not all(isinstance(n, str) and RECORDING_NAME.match(n) for n in names)):
                 return jsonify({"ok": False, "error": "Choose recordings by name"}), 400
-        deleted = 0
-        for name in names:
-            if name in current:
-                continue                        # still being written
-            try:
-                (system.recordings_dir() / name).unlink()
-                deleted += 1
-            except FileNotFoundError:
-                pass
+        deleted = system.delete_recordings([n for n in names if n not in current]) if set(names) - current else 0
         if deleted:
             event(f"Recordings: {deleted} deleted on the status page")
         return jsonify({"ok": True, "deleted": deleted})

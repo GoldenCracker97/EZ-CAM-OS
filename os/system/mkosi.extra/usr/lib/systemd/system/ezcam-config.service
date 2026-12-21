@@ -6,6 +6,7 @@ Before=NetworkManager.service ezcam-pipeline.service ezcam-web.service ezcam-net
 
 [Service]
 Type=oneshot
+ExecStartPre=/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/ezcam-data.conf
 ExecStart=/usr/bin/python3 -m ezcam.configsvc boot
 RemainAfterExit=yes
 

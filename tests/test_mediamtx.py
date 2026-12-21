@@ -62,7 +62,7 @@ def test_certificate_is_created_once(tmp_path):
     key, cert = ensure_certificate(tmp_path / "tls", "cam", run=run)
     assert key.read_text() == "KEY" and cert.read_text() == "CERT"
     assert calls[0][0] == "openssl" and "/CN=cam.local" in calls[0]
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    assert stat.S_IMODE(key.stat().st_mode) == 0o640   # root and the status page (group ezcam-data)
     ensure_certificate(tmp_path / "tls", "cam", run=run)
     assert len(calls) == 1     # existing certificate is kept
 

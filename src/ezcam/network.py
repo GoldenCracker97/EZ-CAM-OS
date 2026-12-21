@@ -79,10 +79,10 @@ def hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
     pw = make_password(10)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
         with os.fdopen(fd, "w") as f:
             f.write(pw + "\n")
-        os.chmod(path, 0o600)
+        os.chmod(path, 0o640)                  # root, and the status page (group ezcam-data) to show it
     except OSError:
         pass                                   # no data partition: this start's password only
     return pw

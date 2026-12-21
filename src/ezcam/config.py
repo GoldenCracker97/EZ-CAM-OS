@@ -590,7 +590,8 @@ def changed_keys(old: Config, new: Config) -> set[str]:
 
 
 def save_atomic(path: Path, text: str) -> None:
-    write_bytes_atomic(Path(path), text.encode("utf-8"))
+    # Root and the status page (group ezcam-data) only: it holds the passwords.
+    write_bytes_atomic(Path(path), text.encode("utf-8"), mode=0o660)
 
 
 def load_saved(path: Path) -> ParseResult:

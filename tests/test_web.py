@@ -135,6 +135,29 @@ class FakeSystem:
     def audio_state(self):
         return getattr(self, "audio", {})
 
+    # what the root helper does on the box, done directly here
+    def workspace_add_job(self, stream, trim, settings, delete_originals):
+        import ezcam.workspace as ws
+        try:
+            return {"ok": True, "job": ws.add_job(self.workspace_queue(), self.workspace_sources(),
+                                                  self.recordings_dir(), stream, trim, settings, delete_originals)}
+        except FileNotFoundError:
+            return {"ok": False, "error": "gone"}
+
+    def workspace_remove_job(self, job_id):
+        import ezcam.workspace as ws
+        return ws.remove_job(self.workspace_queue(), self.workspace_sources(), job_id)
+
+    def delete_recordings(self, names):
+        deleted = 0
+        for n in names:
+            try:
+                (self.recordings_dir() / n).unlink()
+                deleted += 1
+            except FileNotFoundError:
+                pass
+        return deleted
+
     def recordings_dir(self):
         d = self.tmp / "recordings"
         if not d.exists():

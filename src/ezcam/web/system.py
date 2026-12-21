@@ -14,13 +14,13 @@ from ..control import send
 from ..graph import VIDEO_CONTROL_PORT
 from ..sync import SYNC_STATE, run_measurement
 from ..encoder import from_dict
-from ..apply import run_actions
 from ..camctl import (camera_key, list_controls, reset_controls, save_audio_delay, save_control, save_framerate,
                       saved_audio_delay, saved_framerate, set_control)
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
 from ..paths import (AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE,
                      PIPELINE_STATE, SAVED_CONFIG, SAVED_DIR, WORKSPACE_DIR)
+from ..actions import request as helper
 from ..state import read_json, write_json_atomic
 from ..status import fetch_path_info, outside_readers
 from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
@@ -229,11 +229,24 @@ class System:
     def workspace_speed(self) -> dict:
         return read_json(WORKSPACE_DIR / "speed.json", {})
 
+    # ---------- privileged: asked of the root helper (ezcam.actions), never done here ----------
+
     def start_workspace(self) -> None:
-        subprocess.run(["systemctl", "--no-block", "start", "ezcam-workspace.service"])
+        helper("workspace_start")
 
     def stop_workspace(self) -> None:
-        subprocess.run(["systemctl", "--no-block", "stop", "ezcam-workspace.service"])
+        helper("workspace_stop")
+
+    def workspace_add_job(self, stream: dict, trim: tuple[float, float], settings: dict, delete_originals: bool) -> dict:
+        """{"ok": True, "job": ...} or {"ok": False, "error": "gone"|...}."""
+        return helper("workspace_add", stream_id=stream["id"], trim=list(trim), settings=settings,
+                      delete_originals=delete_originals)
+
+    def workspace_remove_job(self, job_id: str) -> bool:
+        return bool(helper("workspace_remove", id=job_id).get("ok"))
+
+    def delete_recordings(self, names: list[str]) -> int:
+        return int(helper("delete_recordings", names=names).get("deleted", 0))
 
     def recordings(self) -> list[dict]:
         from ..live import LIVE_PERIODS, load_periods
@@ -246,7 +259,8 @@ class System:
         return devices_report(cameras=[(c.name, c.dev) for c in list_cameras()])
 
     def run_actions(self, actions, cfg) -> None:
-        run_actions(actions, cfg)
+        # The helper reads the saved settings itself; the page only says what to redo.
+        helper("run_actions", actions=list(actions))
 
     def version(self) -> str:
         return read_build_info()["version"]
@@ -255,14 +269,14 @@ class System:
         return {**read_json(UPDATE_STATE, {}), **read_json(BOOT_STATE, {})}
 
     def start_update_check(self) -> None:
-        subprocess.run(["systemctl", "--no-block", "start", "ezcam-update-check.service"])
+        helper("update_check")
 
     def start_update_install(self) -> None:
-        subprocess.run(["systemctl", "--no-block", "start", "ezcam-update.service"])
+        helper("update_install")
 
     def start_go_back(self, version: str) -> None:
-        # The version was checked against the offered list; it becomes the unit's instance name.
-        subprocess.run(["systemctl", "--no-block", "start", f"ezcam-go-back@{version}.service"])
+        # Checked against the offered list here, and again by the helper.
+        helper("go_back", version=version)
 
     def reboot_soon(self) -> None:
-        subprocess.run(["systemd-run", "--on-active=3", "systemctl", "reboot"])
+        helper("reboot")
