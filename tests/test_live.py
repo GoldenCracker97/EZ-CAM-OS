@@ -121,3 +121,61 @@ def test_dropped_connection_keeps_live_for_five_minutes():
 def test_streamlabs_waits_for_an_address():
     sl = StreamlabsLive(lambda: None, "tok", connect=None, clock=lambda: 0.0)
     assert sl.state(0) == (None, "Waiting for Streamlabs to connect to the stream")
+
+
+# ---------- the tracker: live.json, live periods, timeline lines (Task 3) ----------
+
+from ezcam import live  # noqa: E402
+from ezcam.config import Config  # noqa: E402
+from ezcam.live import LiveTracker, load_periods, overlaps_live  # noqa: E402
+from ezcam.state import read_json  # noqa: E402
+
+TW = Config(live_detection="twitch", twitch_channel="chan", twitch_client_id="c", twitch_client_secret="s")
+
+
+def test_tracker_lines_and_periods(tmp_path):
+    t = LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")
+    assert t.update(100, TW, False, None) == []
+    assert t.update(160, TW, True, None) == [("Live on Twitch", "info")]
+    assert read_json(tmp_path / "live.json", {}) == {"on": True, "since": 160, "source": "twitch", "problem": None}
+    assert t.live_now() is True
+    assert t.update(4480, TW, False, None) == [("No longer live (1 h 12 m)", "info")]
+    assert load_periods(tmp_path / "periods.json") == [(160, 4480)]
+
+
+def test_problem_logged_once_and_behaves_as_off(tmp_path):
+    t = LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")
+    lines = []
+    for now in (0, 60, 120):
+        lines += t.update(now, TW, None, "Can't reach Twitch")
+    assert lines == [("Live detection problem: Can't reach Twitch", "warning")]
+    assert t.live_now() is None
+    assert read_json(tmp_path / "live.json", {})["problem"] == "Can't reach Twitch"
+
+
+def test_detection_off_means_unknown(tmp_path):
+    t = LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")
+    assert t.update(0, Config(), True, None) == [] and t.live_now() is None
+
+
+def test_open_period_closed_after_restart(tmp_path):
+    t = LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")
+    t.update(100, TW, True, None)
+    assert load_periods(tmp_path / "periods.json") == [(100, None)]
+    LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")      # the box restarted
+    assert load_periods(tmp_path / "periods.json") == [(100, 100)]
+
+
+def test_overlaps_live():
+    periods = [(100, 200), (500, None)]
+    assert overlaps_live(150, 160, periods) and overlaps_live(50, 101, periods) and overlaps_live(600, 700, periods)
+    assert not overlaps_live(201, 499, periods) and not overlaps_live(0, 99, periods)
+
+
+def test_old_periods_are_dropped(tmp_path):
+    t = LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")
+    t.update(0, TW, True, None)
+    t.update(100, TW, False, None)
+    day = 86400
+    t.update(91 * day, TW, True, None)
+    assert load_periods(tmp_path / "periods.json") == [(91 * day, None)]

@@ -31,3 +31,12 @@ def no_real_workspace_mark(monkeypatch, tmp_path):
     from ezcam import workspace
 
     monkeypatch.setattr(workspace, "WORKSPACE_BUSY", tmp_path / "workspace-busy.json")
+
+
+@pytest.fixture(autouse=True)
+def no_real_live_files(monkeypatch, tmp_path):
+    """Live status and live periods stay in the test's own folder."""
+    from ezcam import live
+
+    monkeypatch.setattr(live, "LIVE_STATE", tmp_path / "live.json")
+    monkeypatch.setattr(live, "LIVE_PERIODS", tmp_path / "live-periods.json")

@@ -14,7 +14,12 @@ import urllib.parse
 import urllib.request
 
 from . import wsclient
+from .paths import RUN_DIR, SAVED_CONFIG
+from .state import read_json, write_json_atomic
 
+LIVE_STATE = RUN_DIR / "live.json"
+LIVE_PERIODS = SAVED_CONFIG.parent / "live-periods.json"
+PERIODS_KEEP_S = 90 * 86400
 TWITCH_TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 TWITCH_STREAMS_URL = "https://api.twitch.tv/helix/streams?user_login="
 TWITCH_KEYS = "Twitch didn't accept the client ID or secret"
@@ -185,3 +190,93 @@ class StreamlabsLive:
 
     def stop(self) -> None:
         self.stopped.set()
+
+
+# ---------- live status and live periods ----------
+
+def load_periods(path) -> list[tuple[float, float | None]]:
+    data = read_json(path, {})
+    return [(p[0], p[1]) for p in data.get("periods") or []
+            if isinstance(p, list) and len(p) == 2 and isinstance(p[0], (int, float))
+            and (p[1] is None or isinstance(p[1], (int, float)))]
+
+
+def overlaps_live(start: float, end: float, periods) -> bool:
+    return any(start <= (e if e is not None else float("inf")) and end >= s for s, e in periods)
+
+
+def _dur(seconds: float) -> str:
+    h, m = divmod(round(seconds / 60), 60)
+    return f"{h} h {m:02d} m" if h else f"{m} m"
+
+
+class LiveTracker:
+    """Keeps /run/ezcam/live.json for the page and /data/live-periods.json for recordings, and
+    says on the timeline when she goes live, stops, or detection has a problem (once each)."""
+
+    def __init__(self, state_path=None, periods_path=None):
+        self.state_path = state_path or LIVE_STATE
+        self.periods_path = periods_path or LIVE_PERIODS
+        self.on, self.since, self.known = False, None, None
+        self.problem = None
+        self.source = "off"
+        data = read_json(self.periods_path, {})
+        periods = [list(p) for p in (data.get("periods") or [])]
+        if periods and periods[-1][1] is None:          # the box restarted while she was live
+            periods[-1][1] = data.get("open_seen", periods[-1][0])
+            self._save_periods(periods, None)
+
+    def _save_periods(self, periods: list, open_seen) -> None:
+        write_json_atomic(self.periods_path, {"periods": periods, "open_seen": open_seen})
+
+    def _periods(self) -> list:
+        return [list(p) for p in (read_json(self.periods_path, {}).get("periods") or [])]
+
+    def _write_state(self) -> None:
+        write_json_atomic(self.state_path, {"on": self.on, "since": self.since, "source": self.source,
+                                            "problem": self.problem})
+
+    def live_now(self) -> bool | None:
+        return self.known
+
+    def update(self, now: float, cfg, live: bool | None, problem: str | None) -> list[tuple[str, str]]:
+        lines: list[tuple[str, str]] = []
+        source = cfg.live_detection
+        if source == "off":
+            live, problem = None, None
+        if source != self.source:
+            self.problem = None
+        self.source = source
+        periods = self._periods()
+        if live is None:
+            self.known = None
+            if problem and problem != self.problem:
+                lines.append((f"Live detection problem: {problem}", "warning"))
+            self.problem = problem
+            if source == "off" and self.on:              # switched off mid-stream: end the period here
+                if periods and periods[-1][1] is None:
+                    periods[-1][1] = now
+                self.on, self.since = False, None
+            self._prune(periods, now)
+            self._save_periods(periods, None)
+            self._write_state()
+            return lines
+        self.problem = None
+        self.known = live
+        if live and not self.on:
+            self.on, self.since = True, now
+            periods.append([now, None])
+            lines.append((f"Live on {'Twitch' if source == 'twitch' else 'Streamlabs'}", "info"))
+        elif not live and self.on:
+            if periods and periods[-1][1] is None:
+                periods[-1][1] = now
+            lines.append((f"No longer live ({_dur(now - self.since)})", "info"))
+            self.on, self.since = False, None
+        self._prune(periods, now)
+        self._save_periods(periods, now if self.on else None)
+        self._write_state()
+        return lines
+
+    @staticmethod
+    def _prune(periods: list, now: float) -> None:
+        periods[:] = [p for p in periods if (p[1] if p[1] is not None else now) >= now - PERIODS_KEEP_S]
