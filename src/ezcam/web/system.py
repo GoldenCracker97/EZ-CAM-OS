@@ -17,10 +17,9 @@ from ..encoder import from_dict
 from ..apply import run_actions
 from ..camctl import (camera_key, list_controls, reset_controls, save_audio_delay, save_control, save_framerate,
                       saved_audio_delay, saved_framerate, set_control)
-from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
-from ..paths import AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG, USB_MOUNT_DIR
+from ..paths import AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG
 from ..state import read_json, write_json_atomic
 from ..status import fetch_path_info, outside_readers
 from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
@@ -213,12 +212,6 @@ class System:
 
     def run_actions(self, actions, cfg) -> None:
         run_actions(actions, cfg)
-
-    def write_back(self, text: str):
-        device = self.config_state().get("stick_device")
-        if not device or not Path(device).exists():
-            return None
-        return write_back(device, text, SystemMounter(), USB_MOUNT_DIR)
 
     def version(self) -> str:
         return read_build_info()["version"]

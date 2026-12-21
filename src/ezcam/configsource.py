@@ -4,11 +4,11 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
-from .config import Config, changed_keys, load_saved, parse, read_text_file, save_atomic, to_text
+from .config import Config, blank_text, changed_keys, load_saved, parse, read_text_file, save_atomic, to_text
 
 log = logging.getLogger("ezcam.configsource")
 
@@ -165,24 +165,44 @@ def apply_text(text: str, saved_path: Path) -> ApplyResult:
     return ApplyResult(new.config, changed, warnings)
 
 
-def write_back(device: str, text: str, mounter: Mounter, mount_root: Path) -> bool:
+def apply_stick_text(text: str, saved_path: Path) -> ApplyResult:
+    """A settings stick changes only the settings it fills in; everything else stays as the box
+    has it (set on the status page, or by an earlier stick)."""
+    new = parse(text)
+    old = load_saved(saved_path).config
+    merged = replace(old, **{k: getattr(new.config, k) for k in new.present})
+    changed = changed_keys(old, merged)
+    # "wifi_ssid is not set" is about the file; the box may well have its WiFi already.
+    warnings = [w for w in new.warnings if not (merged.wifi_ssid and w.startswith("wifi_ssid is not set"))]
+    if changed or not Path(saved_path).exists():
+        try:
+            save_atomic(saved_path, to_text(merged))
+        except OSError as e:
+            log.warning("Could not save settings to %s: %s", saved_path, e)
+            warnings.append("Settings could not be saved on the box; they apply until the next restart")
+    return ApplyResult(merged, changed, warnings)
+
+
+def blank_stick(device: str, mounter: Mounter, mount_root: Path) -> bool:
+    """Replace the stick's settings file with the blank template, so its WiFi password and other
+    secrets don't stay on it. Only an existing settings file is replaced; nothing is created."""
     target = _mount_dir(mount_root, device)
     if not mounter.mount(device, target, False):
         return False
     try:
         dest = find_config_file(target)
-        if dest is None:  # not the config stick (any more): never put settings on someone else's drive
+        if dest is None:
             return False
         tmp = dest.with_name(dest.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8", newline="\r\n") as f:
-            f.write(text)
+        with open(tmp, "w", encoding="utf-8", newline="\r\n") as f:      # Windows Notepad friendly
+            f.write(blank_text())
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, dest)
         os.sync()
         return True
     except OSError as e:
-        log.warning("Could not update settings on %s: %s", device, e)
+        log.warning("Could not blank the settings file on %s: %s", device, e)
         return False
     finally:
         mounter.unmount(target)

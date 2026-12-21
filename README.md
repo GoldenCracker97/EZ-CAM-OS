@@ -143,7 +143,9 @@ If you try other hardware, the **Download logs** file on the status page lists e
    wifi_password = YourWiFiPassword
    ```
 
-   Everything else is optional. The file explains each setting. Your WiFi name and password are used exactly as written, including spaces and symbols.
+   Everything else is optional: remove the `#` in front of a setting to change it. Your WiFi name and password are used exactly as written, including spaces and symbols.
+
+   Once the box has saved your settings, it replaces the file on the stick with a blank one, so your WiFi password doesn't stay on the stick. That's expected; the box keeps the settings.
 
 > Windows tip: if Notepad saves it as `ezcam.conf.txt`, that's fine; the box reads that too.
 
@@ -184,8 +186,8 @@ The box remembers its settings, so you can take the settings stick out once it's
 
 Either:
 
-- **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. A new file **replaces** all the old settings, and anything you leave out goes back to its default.
-- **Use the status page:** `http://ezcam.local`. Settings sit next to what they control, on four tabs: **Live**, **Camera** (camera and mic, video, picture, extras), **Recordings** (the files and how long they are kept) and **System** (WiFi, passwords, box name and theme, Twitch, updates, logs). Each card has its own **Save**, which saves only that card. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Phones get a page made for them: tabs at the bottom, cards that open full-screen, and nothing to scroll. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. If your settings stick is plugged in, the page updates the file on it too, so the stick and the box stay in sync.
+- **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. Only the settings the file fills in change; empty lines and lines starting with `#` leave the box's setting as it is, so a stick with just your WiFi details won't undo what you set on the status page. Afterwards the box blanks the file on the stick (no passwords left on it). A password can't be removed from a stick; do that on the status page.
+- **Use the status page:** `http://ezcam.local`. Settings sit next to what they control, on four tabs: **Live**, **Camera** (camera and mic, video, picture, extras), **Recordings** (the files and how long they are kept) and **System** (WiFi, passwords, box name and theme, Twitch, updates, logs). Each card has its own **Save**, which saves only that card. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Phones get a page made for them: tabs at the bottom, cards that open full-screen, and nothing to scroll. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. Settings are kept on the box only: the page never writes them (or your passwords) to a stick.
 
 ### Choosing the camera
 

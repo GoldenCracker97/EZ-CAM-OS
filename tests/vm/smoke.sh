@@ -154,6 +154,12 @@ curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": false}' htt
 echo "==> 4/6 Updating over the existing install, then booting without the stick"
 pkill -f "ezcam-smoke-$$" || true
 sleep 3
+# The box kept the stick's settings, so it blanked the stick: no passwords left on it.
+stick_text=$(mtype -i "$work/cfg.img" ::EZCAM.CONF | tr -d '\r')
+if grep -qE "^(wifi_password|stream_password|ssh_password) *= *[^ ]" <<<"$stick_text"; then
+  echo "FAIL: the settings stick still holds passwords"; exit 1
+fi
+grep -q "Only lines with a value are used" <<<"$stick_text" || { echo "FAIL: the settings stick was not blanked"; echo "$stick_text" | head -5; exit 1; }
 if ! timeout $((900 * slow)) "${base[@]}" \
     -drive file="$iso",if=none,id=inst,format=raw,readonly=on -device usb-storage,drive=inst \
     -serial file:"$work/update.log" -no-reboot; then

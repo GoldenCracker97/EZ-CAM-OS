@@ -199,11 +199,11 @@ def test_cameras_list_starts_with_auto(client):
     assert data[1] == {"name": "HD Pro Webcam C920", "kind": "webcam"}
 
 
-def test_save_settings_applies_and_writes_stick(client, fake):
+def test_save_settings_applies_and_never_writes_the_stick(client, fake):
     r = client.post("/api/settings", json={"camera": "HD Pro Webcam C920"})
-    assert r.json["ok"] and r.json["stick"] == "updated" and fake.actions == [["pipeline"]]
+    assert r.json["ok"] and "stick" not in r.json and fake.actions == [["pipeline"]]
     assert load_saved(fake.saved).config.camera == "HD Pro Webcam C920"
-    assert "camera = HD Pro Webcam C920" in fake.written[0]
+    assert fake.written == []                      # no settings (or passwords) go back onto a stick
 
 
 def test_save_keeps_other_values(client, fake):
@@ -220,16 +220,6 @@ def test_save_invalid_value_is_refused_and_nothing_changes(client, fake):
     assert r.json["error"] == "Not saved. video_bitrate_mbps: must be a number from 1 to 50"
     assert load_saved(fake.saved).config.video_bitrate_mbps == 20
     assert fake.actions == [] and fake.written == []
-
-
-def test_save_stick_failed_warns(client, fake):
-    fake.write_back_result = False
-    assert client.post("/api/settings", json={"hostname": "cam2"}).json["stick"] == "failed"
-
-
-def test_save_without_stick(client, fake):
-    fake.stick = None
-    assert client.post("/api/settings", json={"hostname": "cam2"}).json["stick"] == "not_present"
 
 
 def test_unknown_setting_rejected(client):
@@ -1096,10 +1086,10 @@ def test_upload_and_remove_the_logo_and_card(client, fake):
     assert r.status_code == 200 and (over / "logo.png").read_bytes() == PNG
     r = client.post("/api/overlay/brb", data=b"\xff\xd8\xff\xe0" + b"\0" * 40, content_type="image/jpeg")
     assert r.status_code == 200 and (over / "brb.jpg").exists()
-    assert client.post("/api/overlay/logo", data=b"<svg>", content_type="image/svg+xml").status_code == 400
+    assert client.post("/api/overlay/logo", data=b"<svg>", content_type="image/svg+xml").status_code == 415
     assert client.post("/api/overlay/logo", data=b"\xff\xd8\xff\xe0", content_type="image/jpeg").status_code == 400
     assert client.post("/api/overlay/nonsense", data=PNG).status_code == 404
-    assert client.post("/api/overlay/brb", data=PNG + b"\0" * (6 * 1024 * 1024)).status_code == 413
+    assert client.post("/api/overlay/brb", data=PNG + b"\0" * (6 * 1024 * 1024), content_type="image/png").status_code == 413
     assert client.delete("/api/overlay/brb").status_code == 200 and not (over / "brb.jpg").exists()
 
 
@@ -1291,3 +1281,35 @@ def test_delete_takes_only_recording_names(client, fake):
     for bad in (["../ezcam.conf.keep"], ["ezcam.conf"], "2026-12-20_10-00-00-000000.mp4", [7]):
         assert client.post("/api/recordings/delete", json={"names": bad, "confirm": True}).status_code == 400
     assert (fake.tmp / "ezcam.conf.keep").exists() and len(list(d.glob("*.mp4"))) == 3
+
+
+# ---------- another website can't send changes through the visitor's browser (v0.2.4) ----------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + bytes(17)
+
+
+@pytest.mark.parametrize("path,kw", [
+    ("/api/overlay/logo", {"data": PNG, "content_type": "text/plain"}),
+    ("/api/update/check", {}),
+    ("/api/sync/start", {}),
+    ("/api/settings", {"json": {"video_bitrate_mbps": 10}}),
+])
+def test_changes_from_another_website_are_refused(client, fake, path, kw):
+    r = client.post(path, headers={"Host": "ezcam.local", "Origin": "https://evil.example.com"}, **kw)
+    assert r.status_code == 403
+    assert not (fake.overlays_dir() / "logo.png").exists() and not fake.saved.exists()
+
+
+def test_the_boxs_own_page_can_still_change_things(client, fake):
+    for origin in ("http://ezcam.local", "http://192.168.1.50", None):
+        headers = {"Host": "192.168.1.50" if origin and "192" in origin else "ezcam.local"}
+        if origin:
+            headers["Origin"] = origin
+        assert client.post("/api/settings", json={"video_bitrate_mbps": 10}, headers=headers).status_code == 200
+
+
+def test_a_picture_upload_must_say_it_is_a_picture(client, fake):
+    r = client.post("/api/overlay/logo", data=PNG, content_type="text/plain", headers={"Host": "ezcam.local"})
+    assert r.status_code == 415 and not (fake.overlays_dir() / "logo.png").exists()
+    r = client.post("/api/overlay/logo", data=PNG, content_type="image/png", headers={"Host": "ezcam.local"})
+    assert r.status_code == 200
