@@ -161,6 +161,33 @@ brb=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": true}
 sleep 10
 [[ "$(curl -s -m 5 http://127.0.0.1:18080/api/status | jq -r .camera_status)" == streaming ]] || { echo "FAIL: the stream stopped after showing the card"; exit 1; }
 curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": false}' http://127.0.0.1:18080/api/brb >/dev/null
+api() { curl -s -m 20 -H 'Content-Type: application/json' "$@"; }
+# The ⚠ icons: next to a setting that restarts the stream, not next to one that doesn't.
+page=$(curl -s -m 20 http://127.0.0.1:18080/)
+python3 - "$page" <<'PY' || { echo "FAIL: the warning icons don't match the settings"; exit 1; }
+import re, sys
+page = sys.argv[1]
+def label(name):
+    m = re.search(r'<label[^>]*>(?:(?!</label>).)*name="%s"(?:(?!</label>).)*</label>' % name, page, re.S)
+    return m.group(0) if m else ""
+assert 'class="warn"' in label("video_bitrate_mbps"), "no icon next to the bitrate"
+assert label("theme") and 'class="warn"' not in label("theme"), "an icon next to the theme"
+PY
+# Live detection through Twitch with made-up keys: whether or not this VM reaches Twitch, the card
+# reports the problem and recording still follows Streamlabs or OBS as before.
+api -X POST -d '{"live_detection": "twitch", "twitch_channel": "smoketest", "twitch_client_id": "abc123", "twitch_client_secret": "def456"}' \
+  http://127.0.0.1:18080/api/settings | jq -e .ok >/dev/null || { echo "FAIL: live detection could not be saved"; exit 1; }
+problem=""
+for _ in $(seq 1 24); do
+  problem=$(api http://127.0.0.1:18080/api/status | jq -r '.live.problem // empty')
+  [[ -n "$problem" ]] && break
+  sleep 5
+done
+echo "    live detection with made-up keys: $problem"
+[[ "$problem" == "Can't reach Twitch" || "$problem" == "Twitch didn't accept the client ID or secret" ]] \
+  || { echo "FAIL: the live detection problem was not reported"; exit 1; }
+timeline | grep -q "Live detection problem: " || { echo "FAIL: the problem is not on the timeline"; exit 1; }
+api -X POST -d '{"live_detection": "off"}' http://127.0.0.1:18080/api/settings >/dev/null
 # The Workspace: a join-only job runs at once without stopping the stream; a shrink job stops the
 # stream and always brings it back (this VM has no graphics chip, so the shrink itself fails here).
 api() { curl -s -m 20 -H 'Content-Type: application/json' "$@"; }

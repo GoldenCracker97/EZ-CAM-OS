@@ -26,7 +26,7 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - [Quick start](#quick-start)
 - [Hardware](#hardware)
 - [Install](#install): [flash](#1-flash-the-installer) · [install](#2-install-one-time-with-a-screen) · [settings](#3-make-your-settings-stick) · [plug in](#4-plug-in-and-go) · [Streamlabs and OBS](#5-add-it-to-streamlabs-or-obs)
-- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [camera picture](#camera-picture-and-lighting-presets) · [recordings](#backup-recordings) · [workspace](#workspace-shrink-and-join-recordings) · [picture extras](#picture-extras) · [straight to Twitch](#straight-to-twitch) · [the status page](#the-status-page)
+- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [camera picture](#camera-picture-and-lighting-presets) · [recordings](#backup-recordings) · [workspace](#workspace-shrink-and-join-recordings) · [picture extras](#picture-extras) · [straight to Twitch](#straight-to-twitch) · [when she's live](#when-shes-live) · [the status page](#the-status-page)
 - [Built for stable streaming](#built-for-stable-streaming)
 - [Security](#security)
 - [If the box can't join your WiFi](#if-the-box-cant-join-your-wifi)
@@ -58,6 +58,8 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - **A lip-sync test** with your phone, which sets the sound delay for you.
 - **Picture extras:** a second camera in a corner, your logo, and a **Be right back** card at the press of a button.
 - **Straight to Twitch** from the box, by hand or as an automatic backup if your streaming PC drops out.
+- **Knows when you're live** (from Twitch or Streamlabs): records only then, shows a LIVE badge, keeps live recordings longer, and asks before anything that would interrupt the stream.
+- **⚠ next to every setting that interrupts the stream**, with a bubble that explains what happens.
 
 Everything beyond streaming is optional and can be switched off on the status page.
 
@@ -288,6 +290,25 @@ The box can stream to your Twitch channel itself, without Streamlabs or OBS (no 
 
 It sends 6 Mbps by default (Twitch's usual limit), re-encoded on the graphics chip.
 
+### When she's live
+
+The box can find out when you are actually live, not just when Streamlabs or OBS is open. **System → When live → Find out from**:
+
+- **Twitch**: works whatever streams. The box asks Twitch about once a minute, so it learns you're live up to a minute late. It needs your channel name and a free Twitch app (2 minutes): on [dev.twitch.tv](https://dev.twitch.tv) open Your Console, Applications, **Register Your Application**, any name, OAuth Redirect URL `http://localhost`, category Other; copy the **Client ID**, then press **New Secret** and copy that.
+- **Streamlabs**: instant. In Streamlabs open Settings, **Remote Control**, tick **Allow third party connections**, show the details and copy the **token** into the card. The box finds Streamlabs' computer by itself (it's the one watching the stream); you can type its address instead.
+
+While you're live (each can be switched off):
+
+- **Record only while live** instead of whenever Streamlabs is open. With Twitch the first minute may not be recorded.
+- **A LIVE badge with a timer** on every page.
+- **Ask before anything marked ⚠**: "She's live. This will restart the stream. Continue?" The box itself refuses those changes until the page has asked.
+- **Twitch backup only takes over if you were live**, so closing Streamlabs after a stream doesn't start it.
+- **Live recordings are kept for 7 days** (1–90) instead of the usual hours, with a **Live** badge. If the drive runs short, the oldest still go first.
+
+If the box can't reach Twitch or Streamlabs, the card says why and everything works as if this were off.
+
+**⚠ icons.** Every setting or button that interrupts the stream (restarts it, reconnects WiFi, changes the stream address or restarts the box) has a ⚠ next to it. Hover over it, or tap it on a phone, for a bubble that says what happens and for how long.
+
 ### The status page
 
 The installed version is shown next to the name at the top of every tab.
@@ -467,6 +488,11 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `srt_latency_ms` | `300` | How long SRT may resend lost packets, 120–2000 ms. Raise it if the timeline says an SRT viewer lost packets; it adds that much delay. |
 | `stream_encryption` | `false` | `true` encrypts the stream; the address becomes `rtsps://…:8322/camera`. |
 | `theme` | `default` | Look of the status page: `default` (light or dark, like your device), `christmas`, `purple-green` or `orange-black`. Also under **System → Box → Page theme**, where picking one previews it before you save. |
+| `live_detection` | `off` | How the box learns you're live: `off`, `twitch` (checked about once a minute) or `streamlabs` (instant). |
+| `twitch_channel`, `twitch_client_id`, `twitch_client_secret` | empty | For `twitch`: your channel and a free app's keys from dev.twitch.tv. The secret is never shown on the page. |
+| `streamlabs_token`, `streamlabs_address` | empty | For `streamlabs`: the Remote Control token, and its computer (empty = the computer watching the stream). |
+| `live_record_only`, `live_badge`, `live_confirm`, `live_backup_guard` | `true` | While you're live: record only then, show the LIVE badge, ask before disruptive changes, Twitch backup only if you were live. |
+| `live_keep_days` | `7` | Days to keep recordings made while live (1–90). |
 | `ssh_enabled` / `ssh_password` | `false` | Remote login for troubleshooting (user `ezcam`). |
 
 The box also reads `ezcam.conf.txt`, uppercase `EZCAM.CONF`, Windows (CRLF) line endings and files saved by Notepad.
