@@ -1651,3 +1651,12 @@ def test_copy_address_needs_the_page_password(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="pagepw", stream_password="cat@home#1")))
     assert client.get("/api/stream-address").status_code == 401
     assert "cat" in client.get("/api/stream-address", headers=auth("pagepw")).json["rtsp"]
+
+
+def test_add_job_for_a_recording_deleted_meanwhile_explains(client, fake):
+    names = _ws(fake)
+    (fake.recordings_dir() / names[1]).unlink()            # the clean-up got there first
+    r = _add(client)
+    assert r.status_code == 400 and "gone" in r.json["error"]
+    assert client.get("/api/workspace").json["queue"] == []
+    assert not any((fake.workspace_sources()).glob("*/*.mp4")) if fake.workspace_sources().exists() else True

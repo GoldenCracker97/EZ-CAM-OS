@@ -680,8 +680,11 @@ def create_app(system) -> Flask:
         wrong = ws.validate_settings(settings)
         if wrong:
             return jsonify({"ok": False, "error": wrong}), 400
-        job = ws.add_job(system.workspace_queue(), system.workspace_sources(), system.recordings_dir(), stream,
-                         (start, min(end, stream["seconds"])), settings, data.get("delete_originals") is True)
+        try:
+            job = ws.add_job(system.workspace_queue(), system.workspace_sources(), system.recordings_dir(), stream,
+                             (start, min(end, stream["seconds"])), settings, data.get("delete_originals") is True)
+        except FileNotFoundError:
+            return jsonify({"ok": False, "error": "Part of that recording is gone (deleted to keep space free)."}), 400
         # Joining never stops the stream, so it starts at once, but only when no shrink job waits:
         # those run only after the user confirmed the warning (Start queue).
         waiting = [j for j in system.workspace_queue().load() if j["state"] == "waiting"]

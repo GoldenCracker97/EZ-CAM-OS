@@ -133,8 +133,12 @@ def add_job(queue: Queue, sources_root: Path, recordings_dir: Path, stream: dict
     job_id = _new_id()
     folder = Path(sources_root) / job_id
     folder.mkdir(parents=True, exist_ok=True)
-    for name in stream["pieces"]:
-        os.link(Path(recordings_dir) / name, folder / name)
+    try:
+        for name in stream["pieces"]:
+            os.link(Path(recordings_dir) / name, folder / name)
+    except FileNotFoundError:                 # the clean-up deleted a piece just now
+        remove_links(sources_root, job_id)
+        raise
     start, end = float(trim[0]), float(trim[1])
     rate = stream["size"] / stream["seconds"] if stream.get("seconds") else 0
     job = {"id": job_id, "stream_id": stream["id"], "stream_start_ts": stream["start_ts"],
