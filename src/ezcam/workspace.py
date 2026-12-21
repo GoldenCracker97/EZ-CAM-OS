@@ -16,6 +16,9 @@ import fcntl
 import json
 import os
 import secrets
+import shutil
+import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -207,3 +210,238 @@ def parse_progress(line: str, total_s: float) -> float | None:
     except ValueError:
         return None
     return round(max(0.0, min(100.0, done * 100 / total_s)), 1)
+
+
+# ---------- the job service (ezcam-workspace.service) ----------
+
+FREE_SHARE = 0.10                        # the tenth of the partition always kept free
+
+
+def _label(job: dict) -> str:
+    return time.strftime("%b %d %H:%M stream", time.localtime(job.get("stream_start_ts") or 0))
+
+
+def _settings_text(s: dict) -> str:
+    if is_join(s):
+        return "Join only"
+    name = PRESETS.get(s.get("preset"), {}).get("label", "Custom")
+    return f"{name}, {s['resolution']} {'HEVC' if s['codec'] == 'hevc' else 'H.264'}, {float(s['mbps']):g} Mbps"
+
+
+def _duration(seconds: float) -> str:
+    h, m = divmod(round(seconds / 60), 60)
+    return f"{h} h {m:02d} m" if h else f"{m} m"
+
+
+def _update(queue: Queue, job_id: str, **changes) -> None:
+    with queue.locked():
+        jobs = queue.load()
+        for j in jobs:
+            if j["id"] == job_id:
+                j.update(changes)
+        queue.save(jobs)
+
+
+def _waiting(queue: Queue) -> list[dict]:
+    return [j for j in queue.load() if j["state"] == "waiting"]
+
+
+def restore(env) -> None:
+    """After a stop, a crash or a restart of the box: bring the stream back if a job stopped it,
+    and mark a job that was cut off as interrupted (its partial file is deleted)."""
+    if busy() is not None:
+        clear_busy()
+        env.start_stream()
+    with env.queue.locked():
+        jobs = env.queue.load()
+        for j in jobs:
+            if j["state"] == "running":
+                j["state"], j["percent"], j["left_s"] = "interrupted", 0, None
+                if j.get("output"):
+                    (Path(env.saved_dir) / (j["output"] + ".part")).unlink(missing_ok=True)
+                    j["output"] = None
+        env.queue.save(jobs)
+
+
+def _save_speed(env, kind: str, speed: float) -> None:
+    data = read_json(env.speed_path, {})
+    data[kind] = round(speed, 2)
+    write_json_atomic(env.speed_path, data)
+
+
+def run_queue(env) -> int:
+    """Run the waiting jobs in order. The stream stops just before the first shrink job and comes
+    back after the last one; a failed job doesn't stop the queue, Cancel does."""
+    restore(env)
+    saved = Path(env.saved_dir)
+    saved.mkdir(parents=True, exist_ok=True)
+    stopped, shrinks_run = False, 0
+    try:
+        while True:
+            waiting = _waiting(env.queue)
+            if not waiting:
+                break
+            job = waiting[0]
+            shrink = not is_join(job["settings"])
+            seconds = job["trim"][1] - job["trim"][0]
+            needed = job["estimate_bytes"] * 1.1 + FREE_SHARE * env.total_bytes()
+            if env.free_bytes() < needed:
+                _update(env.queue, job["id"], state="failed", error="Not enough space")
+                env.event(f"Workspace: {_label(job)} failed: Not enough space", "warning")
+                continue
+            if shrink and not stopped:
+                total = sum(1 for j in waiting if not is_join(j["settings"]))
+                set_busy({"job": job["id"], "n": 0, "total": shrinks_run + total, "percent": 0, "left_s": None})
+                env.event("Stream stopped for the workspace", "warning")
+                env.stop_stream()
+                stopped = True
+            taken = {p.name for p in saved.iterdir()} | {p.name[:-5] for p in saved.glob("*.part")}
+            name = output_name(job["stream_start_ts"], seconds, preset_slug(job["settings"]), taken)
+            part = saved / (name + ".part")
+            folder = Path(env.sources_root) / job["id"]
+            listing = folder / "list.txt"
+            listing.write_text("".join(f"file '{folder / p}'\n" for p in job["pieces"]))
+            _update(env.queue, job["id"], state="running", output=name, percent=0, left_s=None)
+            env.event(f"Workspace: {_label(job)} started ({_settings_text(job['settings'])})")
+            started, last = env.now(), [0.0]
+
+            def progress(percent: float, job_id=job["id"], started=started) -> None:
+                now = env.now()
+                if now - last[0] < 1 and percent < 100:
+                    return
+                last[0] = now
+                left = (now - started) * (100 - percent) / percent if percent > 0 else None
+                _update(env.queue, job_id, percent=percent, left_s=round(left) if left is not None else None)
+                mark = busy()
+                if mark is not None and mark.get("job") == job_id:
+                    set_busy({**mark, "percent": percent, "left_s": round(left) if left is not None else None})
+
+            if shrink:
+                shrinks_run += 1
+                set_busy({**(busy() or {}), "job": job["id"], "n": shrinks_run, "percent": 0, "left_s": None})
+            try:
+                code, error = env.run_ffmpeg(build_command(job, listing, part, env.recorded_height()), progress)
+            except KeyboardInterrupt:
+                part.unlink(missing_ok=True)
+                _update(env.queue, job["id"], state="cancelled", output=None, percent=0, left_s=None)
+                env.event(f"Workspace: {_label(job)} cancelled", "warning")
+                return 0
+            elapsed = max(1e-6, env.now() - started)
+            if code == 0 and part.exists():
+                part.rename(saved / name)
+                size = (saved / name).stat().st_size
+                _update(env.queue, job["id"], state="done", percent=100, left_s=0, size=size)
+                _save_speed(env, "shrink" if shrink else "join", seconds / elapsed)
+                env.event(f"Workspace: {_label(job)} done: {name} ({size / 1e9:.1f} GB, {_duration(elapsed)})")
+                if job.get("delete_originals"):
+                    for p in job["pieces"]:
+                        (Path(env.recordings_dir) / p).unlink(missing_ok=True)
+                remove_links(env.sources_root, job["id"])
+            else:
+                part.unlink(missing_ok=True)
+                _update(env.queue, job["id"], state="failed", output=None, error=error or f"FFmpeg stopped ({code})")
+                env.event(f"Workspace: {_label(job)} failed: {error or code}", "warning")
+            if stopped and not any(not is_join(j["settings"]) for j in _waiting(env.queue)):
+                clear_busy()
+                env.start_stream()
+                env.event("Stream back after the workspace")
+                stopped = False
+    finally:
+        if stopped or busy() is not None:
+            clear_busy()
+            env.start_stream()
+            env.event("Stream back after the workspace")
+    return 0
+
+
+class RealEnv:
+    """The box: systemd for the stream, the data partition, FFmpeg."""
+
+    def __init__(self):
+        from .paths import SAVED_DIR, WORKSPACE_DIR
+        from .recordings import RECORDINGS_DIR
+        self.queue = Queue(WORKSPACE_DIR / "queue.json")
+        self.sources_root = WORKSPACE_DIR / "sources"
+        self.saved_dir = SAVED_DIR
+        self.recordings_dir = RECORDINGS_DIR
+        self.speed_path = WORKSPACE_DIR / "speed.json"
+
+    def stop_stream(self) -> None:
+        subprocess.run(["systemctl", "stop", "ezcam-pipeline.service"], timeout=60)
+
+    def start_stream(self) -> None:
+        subprocess.run(["systemctl", "--no-block", "start", "ezcam-pipeline.service"], timeout=30)
+
+    def free_bytes(self) -> int:
+        return shutil.disk_usage(self.saved_dir.parent).free
+
+    def total_bytes(self) -> int:
+        return shutil.disk_usage(self.saved_dir.parent).total
+
+    def recorded_height(self) -> int:
+        """The recordings' picture height (from the newest job's first piece), 1080 if unknown."""
+        jobs = _waiting(self.queue)
+        if jobs:
+            first = Path(self.sources_root) / jobs[0]["id"] / jobs[0]["pieces"][0]
+            try:
+                out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                      "stream=height", "-of", "csv=p=0", str(first)],
+                                     capture_output=True, text=True, timeout=30).stdout.strip()
+                return int(out.splitlines()[0])
+            except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+                pass
+        return 1080
+
+    def now(self) -> float:
+        return time.monotonic()
+
+    def event(self, line: str, level: str = "info") -> None:
+        from .events import event
+        event(line, level)
+
+    def run_ffmpeg(self, cmd: list[str], on_progress) -> tuple[int, str]:
+        total = None
+        if "-to" in cmd and "-ss" in cmd:
+            total = float(cmd[cmd.index("-to") + 1]) - float(cmd[cmd.index("-ss") + 1])
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        errors: list[str] = []
+        reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
+        reader.start()
+        try:
+            for line in proc.stdout:
+                pct = parse_progress(line.strip(), total or 0)
+                if pct is not None:
+                    on_progress(pct)
+            code = proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise
+        reader.join(timeout=2)
+        last = next((e.strip() for e in reversed(errors) if e.strip()), "")
+        return code, last
+
+
+def _on_sigterm(signum, frame):
+    raise KeyboardInterrupt
+
+
+def main(argv: list[str] | None = None) -> int:
+    import logging
+    import signal
+    import sys
+    argv = sys.argv[1:] if argv is None else argv
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    env = RealEnv()
+    if "--restore" in argv:
+        restore(env)
+        return 0
+    signal.signal(signal.SIGTERM, _on_sigterm)        # Cancel on the page stops the service
+    return run_queue(env)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

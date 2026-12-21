@@ -1,0 +1,10 @@
+[Unit]
+Description=EZCam: mark a Workspace job cut off by a restart as interrupted
+After=local-fs.target data.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m ezcam.workspace --restore
+
+[Install]
+WantedBy=multi-user.target
