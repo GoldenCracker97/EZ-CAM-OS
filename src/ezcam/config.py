@@ -53,6 +53,17 @@ class Config:
     theme: str = "default"  # the look of the status page, one of THEMES
     ssh_enabled: bool = False
     ssh_password: str = ""
+    live_detection: str = "off"  # how the box learns she is live: off, twitch or streamlabs
+    twitch_channel: str = ""  # the Twitch channel to check (live_detection = twitch)
+    twitch_client_id: str = ""  # from a free app at dev.twitch.tv
+    twitch_client_secret: str = ""  # never shown on the page
+    streamlabs_token: str = ""  # Streamlabs Settings > Remote Control; never shown on the page
+    streamlabs_address: str = ""  # Streamlabs' computer; empty = the computer watching the stream
+    live_record_only: bool = True  # while detection works: record only while she is live
+    live_badge: bool = True  # a LIVE badge with a timer on every page
+    live_confirm: bool = True  # ask "She's live. Are you sure?" before anything that disrupts the stream
+    live_backup_guard: bool = True  # the Twitch backup only takes over if she was live
+    live_keep_days: int = 7  # recordings made while live are kept this many days
     update_url: str = ""  # for testing: another server speaking the GitHub releases API
     test_camera: bool = False  # for testing: load the kernel's virtual test camera
 
@@ -83,6 +94,8 @@ VERBATIM_KEYS = {
     "web_password",
     "stream_password",
     "ssh_password",
+    "twitch_client_secret",
+    "streamlabs_token",
 }
 _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
@@ -316,6 +329,37 @@ def parse(text: str) -> ParseResult:
         else:
             bad("theme", "must be one of " + ", ".join(THEMES))
 
+    if "live_detection" in raw:
+        v = raw["live_detection"].strip().lower()
+        if v in ("off", "twitch", "streamlabs"):
+            values["live_detection"] = v
+        else:
+            bad("live_detection", "must be off, twitch or streamlabs")
+    for key, pattern, why in (("twitch_channel", r"[A-Za-z0-9_]{0,25}", "must be a Twitch channel name (letters, numbers, _)"),
+                              ("twitch_client_id", r"[A-Za-z0-9]{0,64}", "must be the Client ID from dev.twitch.tv"),
+                              ("twitch_client_secret", r"[A-Za-z0-9]{0,64}", "must be the Client Secret from dev.twitch.tv"),
+                              ("streamlabs_token", r"[A-Za-z0-9._-]{0,200}", "must be the token from Streamlabs' Remote Control"),
+                              ("streamlabs_address", r"[A-Za-z0-9.:-]{0,253}", "must be a computer name or IP address")):
+        if key in raw:
+            v = raw[key].strip()
+            if re.fullmatch(pattern, v):
+                values[key] = v
+            else:
+                bad(key, why)
+    for key in ("live_record_only", "live_badge", "live_confirm", "live_backup_guard"):
+        if key in raw:
+            v = raw[key].lower()
+            if v in _TRUE | _FALSE:
+                values[key] = v in _TRUE
+            else:
+                bad(key, "must be true or false")
+    if "live_keep_days" in raw:
+        v = raw["live_keep_days"]
+        if v.isascii() and v.isdigit() and 1 <= int(v) <= 90:
+            values["live_keep_days"] = int(v)
+        else:
+            bad("live_keep_days", "must be a whole number of days from 1 to 90")
+
     if "framerate" in raw:
         v = raw["framerate"]
         if v.lower() == "auto":
@@ -482,6 +526,22 @@ def to_text(cfg: Config) -> str:
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"
         f"{line('srt_latency_ms')}\n"
         f"{line('stream_encryption')}\n"
+        "# knowing when she's live: off, twitch (checked about once a minute, so up to a minute late) or\n"
+        "# streamlabs (instant; Streamlabs Settings > Remote Control > Allow third party connections)\n"
+        f"{line('live_detection')}\n"
+        f"{line('twitch_channel')}\n"
+        f"{line('twitch_client_id')}\n"
+        f"{line('twitch_client_secret')}\n"
+        f"{line('streamlabs_token')}\n"
+        "# Streamlabs' computer: empty = the computer watching the stream\n"
+        f"{line('streamlabs_address')}\n"
+        "# while she's live: record only then, LIVE badge, ask before disruptive changes, backup only if live\n"
+        f"{line('live_record_only')}\n"
+        f"{line('live_badge')}\n"
+        f"{line('live_confirm')}\n"
+        f"{line('live_backup_guard')}\n"
+        "# days to keep recordings made while live (1 to 90)\n"
+        f"{line('live_keep_days')}\n"
         "# look of the status page: " + ", ".join(list(THEMES)[:-1]) + " or " + list(THEMES)[-1] + "\n"
         f"{line('theme')}\n"
         f"{line('ssh_enabled')}\n"

@@ -3,6 +3,7 @@ from pathlib import Path
 import ezcam
 from ezcam.config import (
     Config,
+    blank_text,
     changed_keys,
     load_saved,
     parse,
@@ -361,3 +362,30 @@ def test_recording_pieces_default_to_four_hours_and_allow_up_to_240():
     assert parse("recording_file_minutes = 240\n").config.recording_file_minutes == 240
     r = parse("recording_file_minutes = 241\n")
     assert r.config.recording_file_minutes == 240 and any("1 to 240" in w for w in r.warnings)
+
+
+# ---------- live detection settings (v0.2.5) ----------
+
+def test_live_settings_defaults_and_validation():
+    c = Config()
+    assert c.live_detection == "off" and c.live_keep_days == 7
+    assert c.live_record_only and c.live_badge and c.live_confirm and c.live_backup_guard
+    assert c.twitch_channel == c.twitch_client_id == c.twitch_client_secret == c.streamlabs_token == c.streamlabs_address == ""
+    r = parse("live_detection = obs\n")
+    assert r.config.live_detection == "off" and any("must be off, twitch or streamlabs" in w for w in r.warnings)
+    r = parse("live_keep_days = 91\n")
+    assert r.config.live_keep_days == 7 and r.warnings
+    r = parse("twitch_channel = bad name!\n")
+    assert r.config.twitch_channel == "" and r.warnings
+    c = parse("live_detection = Streamlabs\nstreamlabs_address = 192.168.1.20\nstreamlabs_token = abc.DEF-123_x\n"
+              "twitch_channel = Some_Streamer\nlive_record_only = no\nlive_keep_days = 30\n").config
+    assert (c.live_detection, c.streamlabs_address, c.streamlabs_token, c.twitch_channel, c.live_record_only,
+            c.live_keep_days) == ("streamlabs", "192.168.1.20", "abc.DEF-123_x", "Some_Streamer", False, 30)
+    back = parse(to_text(c)).config
+    assert back == c
+
+
+def test_live_settings_in_the_blank_file_are_commented_out():
+    text = blank_text()
+    assert "# live_detection = off" in text and "# live_keep_days = 7" in text
+    assert parse(text).present == set()

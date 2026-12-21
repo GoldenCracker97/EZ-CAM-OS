@@ -1467,3 +1467,29 @@ def test_banner_element_on_every_page(client):
     for ua in ("Mozilla/5.0 (X11; Linux x86_64)", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"):
         page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True)
         assert 'id="busy"' in page and 'id="busy_cancel"' in page
+
+
+# ---------- live detection settings (v0.2.5) ----------
+
+def test_live_secrets_never_reach_the_page(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="twitch", twitch_channel="chan",
+                                           twitch_client_id="cid123", twitch_client_secret="SuperSecret123",
+                                           streamlabs_token="TokSecret.456")))
+    r = client.get("/api/status")
+    text = r.get_data(as_text=True)
+    assert "SuperSecret123" not in text and "TokSecret.456" not in text
+    s = r.json["settings"]
+    assert s["twitch_client_secret_set"] is True and s["streamlabs_token_set"] is True
+    assert s["live_detection"] == "twitch" and s["twitch_channel"] == "chan" and s["live_keep_days"] == 7
+    log = client.get("/api/logs/download").get_data(as_text=True)
+    assert "SuperSecret123" not in log and "TokSecret.456" not in log
+
+
+def test_live_settings_can_be_saved_from_the_page(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    r = client.post("/api/settings", json={"live_detection": "streamlabs", "streamlabs_token": "tok-1",
+                                           "live_record_only": False, "live_keep_days": "14"})
+    assert r.json["ok"], r.json
+    c = load_saved(fake.saved).config
+    assert (c.live_detection, c.streamlabs_token, c.live_record_only, c.live_keep_days) == ("streamlabs", "tok-1", False, 14)
+    assert fake.actions == []                       # none of these restart anything

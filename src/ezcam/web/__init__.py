@@ -62,12 +62,16 @@ CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream addr
                "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch",
                "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
-BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled"}
+BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled",
+             "live_record_only", "live_badge", "live_confirm", "live_backup_guard"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "video_bitrate_mbps", "audio_delay_ms",
                  "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
                  "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct", "brb_enabled",
                  "recording_keep_hours", "recording_file_minutes", "recording_max_gb",
+                 "live_detection", "twitch_channel", "twitch_client_id", "twitch_client_secret", "streamlabs_token",
+                 "streamlabs_address", "live_record_only", "live_badge", "live_confirm", "live_backup_guard",
+                 "live_keep_days",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
                  "stream_encryption", "theme"}
@@ -208,6 +212,14 @@ def create_app(system) -> Flask:
                            "stream_encryption": cfg.stream_encryption,
                            # passwords are never sent to the page, only whether they are set
                            "web_password_set": bool(cfg.web_password),
+                           "live_detection": cfg.live_detection, "twitch_channel": cfg.twitch_channel,
+                           "twitch_client_id": cfg.twitch_client_id,
+                           "twitch_client_secret_set": bool(cfg.twitch_client_secret),
+                           "streamlabs_token_set": bool(cfg.streamlabs_token),
+                           "streamlabs_address": cfg.streamlabs_address,
+                           "live_record_only": cfg.live_record_only, "live_badge": cfg.live_badge,
+                           "live_confirm": cfg.live_confirm, "live_backup_guard": cfg.live_backup_guard,
+                           "live_keep_days": cfg.live_keep_days,
                            "stream_password_set": bool(cfg.stream_password),
                            "hotspot_password_default": cfg.setup_hotspot_password == Config().setup_hotspot_password}
         return jsonify(out)
