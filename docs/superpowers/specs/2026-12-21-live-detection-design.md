@@ -167,15 +167,23 @@ automatic), `live_record_only`, `live_badge`, `live_confirm`, `live_backup_guard
   a ⚠ after its label. Every disruptive button gets one: Restart stream, Restart box, Install
   update, Go back to a version, Start queue (Workspace), Apply (lip-sync result), Use this camera
   (camera list), per-camera frame rate.
-- The icon has a title (hover) and opens a one-line note on tap (phones):
-  - pipeline keys: "Saving this restarts the stream: a few seconds without picture."
-  - stream keys: "Saving this restarts the stream server: Streamlabs reconnects."
-    `stream_password`, `stream_encryption`, `protocol` add: "and may need the new address or
-    password in Streamlabs."
-  - network keys: "Saving this reconnects WiFi: the box is off the network for about 20 s."
-    `hostname` adds: "The stream address changes: update Streamlabs."
-  - Restart box / Install update / Go back: "The box restarts: about 30 s without a stream."
-  - Start queue: "Stops the stream until the queue ends."
+- **Hovering the icon shows a bubble next to it** (user's requirement) with a few sentences:
+  what happens, for how long, and what to do. Keyboard focus shows it too, and on phones a tap
+  opens it and a tap elsewhere closes it. The bubble stays inside the screen (flips to the other
+  side near an edge) and never covers the field it explains. Texts:
+  - pipeline keys: "Saving this restarts the stream. Streamlabs or OBS sees a few seconds without
+    picture, then the stream comes back by itself. Best changed when she isn't live."
+  - stream keys: "Saving this restarts the stream server. Streamlabs or OBS disconnects for a few
+    seconds and reconnects by itself." `stream_password`, `stream_encryption`, `protocol` add:
+    "The stream address or password changes too, so update it in Streamlabs or OBS."
+  - network keys: "Saving this reconnects the box's WiFi. The box is off the network for about
+    20 seconds, so the stream drops and comes back." `hostname` adds: "The box's name is part of
+    the stream address, so update the address in Streamlabs or OBS."
+  - Restart box / Install update / Go back: "The box restarts. The stream is off for about 30
+    seconds, then comes back by itself."
+  - Start queue: "The stream stops until the queue finishes. Streamlabs or OBS loses the picture
+    and the backup recording pauses."
+  - Use this camera / per-camera frame rate / Apply (lip-sync): the pipeline text.
 - The map comes from Python (`apply.py`'s lists plus a small `DISRUPTIVE_BUTTONS` table) and is
   passed to the templates, so the icons and the "Are you sure?" check use one list. A test walks
   every page form and fails if a flagged setting lacks the icon or an unflagged one has it.
@@ -187,7 +195,7 @@ automatic), `live_record_only`, `live_badge`, `live_confirm`, `live_backup_guard
 - While detection has a problem, the box behaves as if detection were Off.
 - Live recordings kept 7 days by default; disk space can still force their deletion.
 - The confirmation is enforced by the box, not only the page.
-- One ⚠ icon style with a specific note per setting, rather than several icon colours.
+- One ⚠ icon style with a specific bubble text per setting, rather than several icon colours.
 
 ## Left to the builder
 
