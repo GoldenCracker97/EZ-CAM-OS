@@ -161,6 +161,58 @@ brb=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": true}
 sleep 10
 [[ "$(curl -s -m 5 http://127.0.0.1:18080/api/status | jq -r .camera_status)" == streaming ]] || { echo "FAIL: the stream stopped after showing the card"; exit 1; }
 curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": false}' http://127.0.0.1:18080/api/brb >/dev/null
+# The Workspace: a join-only job runs at once without stopping the stream; a shrink job stops the
+# stream and always brings it back (this VM has no graphics chip, so the shrink itself fails here).
+api() { curl -s -m 20 -H 'Content-Type: application/json' "$@"; }
+stream_id=""
+for _ in $(seq 1 30); do
+  stream_id=$(api http://127.0.0.1:18080/api/workspace | jq -r '.streams[0].id // empty')
+  [[ -n "$stream_id" ]] && break
+  sleep 5
+done
+[[ -n "$stream_id" ]] || { echo "FAIL: no finished recording for the Workspace"; api http://127.0.0.1:18080/api/recordings; exit 1; }
+pieces=$(api http://127.0.0.1:18080/api/workspace | jq '.streams[0].pieces | length')
+echo "    workspace: stream $stream_id with $pieces pieces"
+job_state() { api http://127.0.0.1:18080/api/workspace | jq -r --arg id "$1" '.queue[] | select(.id == $id) | .state'; }
+wait_job() {
+  for _ in $(seq 1 60); do
+    s=$(job_state "$1"); [[ "$s" == done || "$s" == failed || "$s" == cancelled ]] && { echo "$s"; return; }
+    sleep 5
+  done
+  echo "timeout"
+}
+join_id=$(api -X POST -d "{\"stream_id\": \"$stream_id\", \"start_s\": 5, \"end_s\": 75, \"settings\": {\"preset\": \"join\"}}" \
+  http://127.0.0.1:18080/api/workspace/jobs | jq -r '.job.id // empty')
+[[ -n "$join_id" ]] || { echo "FAIL: could not queue a join-only job"; exit 1; }
+[[ "$(wait_job "$join_id")" == done ]] || { echo "FAIL: the join-only job did not finish"; api http://127.0.0.1:18080/api/workspace | jq .queue; exit 1; }
+joined=$(api http://127.0.0.1:18080/api/workspace | jq -r --arg id "$join_id" '.queue[] | select(.id == $id) | .output')
+dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "http://127.0.0.1:18080/saved/$joined" || echo 0)
+echo "    joined file $joined: $dur s"
+python3 -c "import sys; sys.exit(0 if abs(float('$dur' or 0) - 70) < 3 else 1)" || { echo "FAIL: the joined file is not 70 s long"; exit 1; }
+if timeline | grep -q "Stream stopped for the workspace"; then echo "FAIL: joining stopped the stream"; exit 1; fi
+shrink_id=$(api -X POST -d "{\"stream_id\": \"$stream_id\", \"start_s\": 0, \"end_s\": 20, \"settings\": {\"preset\": \"smaller\", \"resolution\": \"1080p60\", \"codec\": \"hevc\", \"mbps\": 6}}" \
+  http://127.0.0.1:18080/api/workspace/jobs | jq -r '.job.id // empty')
+[[ -n "$shrink_id" ]] || { echo "FAIL: could not queue a shrink job"; exit 1; }
+[[ "$(api -X POST -d '{"confirm": true}' http://127.0.0.1:18080/api/workspace/start | jq -r .ok)" == true ]] || { echo "FAIL: the queue did not start"; exit 1; }
+shrink_state=$(wait_job "$shrink_id")
+echo "    shrink job: $shrink_state"
+[[ "$shrink_state" == done || "$shrink_state" == failed ]] || { echo "FAIL: the shrink job did not end"; exit 1; }
+if [[ "$shrink_state" == done ]]; then
+  out=$(api http://127.0.0.1:18080/api/workspace | jq -r --arg id "$shrink_id" '.queue[] | select(.id == $id) | .output')
+  [[ "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "http://127.0.0.1:18080/saved/$out")" == hevc ]] \
+    || { echo "FAIL: the shrunk file is not HEVC"; exit 1; }
+fi
+timeline | grep -A100 "Stream stopped for the workspace" | grep -q "Stream back after the workspace" \
+  || { echo "FAIL: the stream was not brought back after the workspace"; timeline | tail -15; exit 1; }
+back=""
+for _ in $(seq 1 12); do
+  [[ "$(api http://127.0.0.1:18080/api/status | jq -r .camera_status)" == streaming ]] && { back=1; break; }
+  sleep 5
+done
+[[ -n "$back" ]] || { echo "FAIL: the stream did not stream again after the workspace"; exit 1; }
+if timeline | grep -A100 "Stream stopped for the workspace" | grep -q "No video for over"; then
+  echo "FAIL: the watchdog restarted the stream during the workspace job"; exit 1
+fi
 
 echo "==> 4/6 Updating over the existing install, then booting without the stick"
 pkill -f "ezcam-smoke-$$" || true
