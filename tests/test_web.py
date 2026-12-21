@@ -1763,3 +1763,16 @@ def test_lockout_logged_once(fake, monkeypatch):
         c.get("/api/status", headers=auth("wrong"))
     assert [l for l in lines if "wrong page passwords" in l] == \
         ["Status page: 5 wrong page passwords from 127.0.0.1; blocked for 5 minutes"]
+
+
+# ---------- nudge to set a page password (v0.2.6) ----------
+
+NUDGE = "Anyone on your network can change this box's settings."
+
+
+def test_nudge_shown_without_page_password(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert NUDGE in page and 'href="#system/protection"' in page and 'id="nudge_later"' in page
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="pagepw")))
+    page = client.get("/", headers={"Host": "192.168.1.50", **auth("pagepw")}).get_data(as_text=True)
+    assert NUDGE not in page

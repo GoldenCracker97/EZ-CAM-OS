@@ -13,6 +13,12 @@
     <span id="live" class="pill pill-off">Starting…</span>
     <span id="live_badge" class="pill pill-live" hidden></span>
   </header>
+  {% if not page_protected %}
+  <div id="nudge" class="nudge" role="note">
+    <span>Anyone on your network can change this box's settings. <a href="#system/protection">Set a page password</a></span>
+    <button type="button" id="nudge_later" class="quiet small">Not now</button>
+  </div>
+  {% endif %}
   <div id="busy" class="busy" role="status" hidden>
     <span id="busy_text"></span>
     <button type="button" id="busy_cancel" class="quiet small">Cancel</button>

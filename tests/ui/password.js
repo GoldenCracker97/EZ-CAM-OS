@@ -26,6 +26,9 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     await p.click('#make_stream_password'); await p.waitForTimeout(1200);
     check('Make one for me makes a password', made.length >= 1 &&
       (await p.textContent('#make_stream_password_result')).startsWith('Done.'), await p.textContent('#make_stream_password_result'));
+    check('the page-password nudge shows', await p.isVisible('#nudge'));
+    await p.click('#nudge_later'); await p.reload(); await p.waitForTimeout(1500);
+    check('Not now keeps it hidden after a reload', await p.isHidden('#nudge'));
     await p.goto(URL + '#live'); await p.waitForTimeout(2500);
     await p.click('#copy'); await p.waitForTimeout(500);
     const copied = await p.evaluate(() => navigator.clipboard.readText());

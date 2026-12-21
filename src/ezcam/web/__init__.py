@@ -213,7 +213,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                                stream_url=stream_address(cfg),
                                preview_url=f"https://{bare_host()}:8889/preview",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
-                               stream_protected=bool(cfg.stream_password),
+                               stream_protected=bool(cfg.stream_password), page_protected=bool(cfg.web_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
                                version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
 

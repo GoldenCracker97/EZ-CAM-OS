@@ -1149,3 +1149,15 @@ if ($("make_stream_password")) {
     } catch (e) { out.textContent = "Could not reach the box."; }
   });
 }
+
+
+// ---------- the page-password nudge: "Not now" hides it for a day ----------
+if ($("nudge")) {
+  const until = Number(localStorage.getItem("ezcam_nudge_until") || 0);
+  if (until > Date.now()) $("nudge").hidden = true;
+  $("nudge_later").addEventListener("click", () => {
+    localStorage.setItem("ezcam_nudge_until", String(Date.now() + 24 * 3600 * 1000));
+    $("nudge").hidden = true;
+  });
+  $("nudge").querySelector("a").addEventListener("click", (e) => { e.preventDefault(); showTab("system/protection"); });
+}
