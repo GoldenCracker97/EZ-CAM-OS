@@ -193,7 +193,6 @@ async function post(values, out = $("devices_result")) {
   const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(values)});
   const data = await r.json();
   const msgs = [data.ok ? "Saved." : (data.error || "Not saved.")];
-  if (data.stick_message) msgs.push(data.stick_message);
   if (data.warnings && data.warnings.length) msgs.push(...data.warnings);
   out.textContent = msgs.join(" ");
   if (window.EZ_SAVED) window.EZ_SAVED(out.textContent);     // the phone shows it in the card's top bar

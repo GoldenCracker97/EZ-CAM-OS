@@ -72,8 +72,6 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "ezcam.conf.example"
 UPDATE_CHECK_MAX_AGE_S = 6 * 3600
 UPDATE_BUSY_PHASES = set(BUSY_PHASES)
 UPDATE_RETRY_S = 600          # a release whose files CI has not attached yet is looked at again sooner
-STICK_FAILED = ("Your USB stick or SD card couldn't be updated, so it will override this change "
-                "next time it's plugged in.")
 
 
 def quiet_request_log() -> None:
@@ -233,10 +231,8 @@ def create_app(system) -> Flask:
         actions = actions_for(result.changed) if apply else []
         if actions:
             system.run_actions(actions, result.config)
-        written = system.write_back(to_text(result.config))
-        stick = "not_present" if written is None else ("updated" if written else "failed")
-        return {"ok": True, "warnings": result.warnings, "stick": stick,
-                "stick_message": STICK_FAILED if stick == "failed" else None}
+        # Settings are kept on the box only; nothing (no password) is written back to a stick.
+        return {"ok": True, "warnings": result.warnings}
 
     @app.post("/api/settings")
     def api_settings():

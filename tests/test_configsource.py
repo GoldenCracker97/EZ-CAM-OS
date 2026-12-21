@@ -7,13 +7,14 @@ from helpers import FIXTURES
 from ezcam import configsvc
 from ezcam.config import load_saved
 from ezcam.configsource import (
+    apply_stick_text,
+    blank_stick,
     UsbVolume,
     apply_text,
     find_config_file,
     list_config_volumes,
     sd_card_disks,
     scan_sticks,
-    write_back,
 )
 from ezcam.state import read_json
 
@@ -161,21 +162,47 @@ def test_apply_replaces_not_merges(tmp_path):
     assert r.config.hostname == "ezcam" and "hostname" in r.changed
 
 
-def test_write_back_success(tmp_path):
-    a = stick(tmp_path, "a", {"EZCAM.CONF": "wifi_ssid=Old\n"})
+def test_a_stick_changes_only_what_it_fills_in(tmp_path):
+    p = tmp_path / "ezcam.conf"
+    apply_text("wifi_ssid=Old\nhostname=cam2\nweb_password=secret-pw\nrecording_keep_hours=24\n", p)
+    r = apply_stick_text("wifi_ssid = Home\nwifi_password = hunter22\n", p)
+    c = load_saved(p).config
+    assert (c.wifi_ssid, c.wifi_password, c.hostname, c.web_password, c.recording_keep_hours) == (
+        "Home", "hunter22", "cam2", "secret-pw", 24)
+    assert r.changed == {"wifi_ssid", "wifi_password"}
+
+
+def test_a_blank_stick_changes_nothing(tmp_path):
+    from ezcam.config import blank_text
+    p = tmp_path / "ezcam.conf"
+    apply_text("wifi_ssid=Home\nwifi_password=hunter22\n", p)
+    r = apply_stick_text(blank_text(), p)
+    assert r.changed == set() and load_saved(p).config.wifi_ssid == "Home"
+    assert not any("wifi_ssid" in w for w in r.warnings)          # the box still has its WiFi
+
+
+def test_blanking_the_stick_leaves_no_passwords(tmp_path):
+    from ezcam.config import blank_text
+    a = stick(tmp_path, "a", {"EZCAM.CONF": "wifi_ssid=Home\nwifi_password=hunter22\n"})
     m = FakeMounter({"/dev/sdb1": a})
-    assert write_back("/dev/sdb1", "wifi_ssid=New\n", m, tmp_path / "mnt") is True
-    assert (a / "EZCAM.CONF").read_text() == "wifi_ssid=New\n" and not m.mounted
+    assert blank_stick("/dev/sdb1", m, tmp_path / "mnt") is True
+    text = (a / "EZCAM.CONF").read_text()
+    assert "hunter22" not in text and text.replace("\r\n", "\n") == blank_text() and not m.mounted
 
 
-def test_write_back_readonly_stick(tmp_path):
-    a = stick(tmp_path, "a", {"ezcam.conf": "wifi_ssid=Old\n"})
-    m = FakeMounter({"/dev/sdb1": a}, readonly_devices={"/dev/sdb1"})
-    assert write_back("/dev/sdb1", "wifi_ssid=New\n", m, tmp_path / "mnt") is False
-    assert (a / "ezcam.conf").read_text() == "wifi_ssid=Old\n"
+def test_blanking_never_creates_a_file_or_writes_a_readonly_stick(tmp_path):
+    empty = stick(tmp_path, "e", {})
+    assert blank_stick("/dev/sdc1", FakeMounter({"/dev/sdc1": empty}), tmp_path / "mnt") is False
+    assert list(empty.iterdir()) == []
+    ro = stick(tmp_path, "r", {"ezcam.conf": "wifi_password=hunter22\n"})
+    assert blank_stick("/dev/sdb1", FakeMounter({"/dev/sdb1": ro}, readonly_devices={"/dev/sdb1"}),
+                       tmp_path / "mnt") is False
 
 
 def _patch_svc(monkeypatch, tmp_path, found):
+    monkeypatch.setattr(configsvc, "blank_stick", lambda dev, mounter, root: blanked.append(dev) or True)
+    blanked = []
+    monkeypatch.setattr(configsvc, "BLANKED", blanked, raising=False)
     monkeypatch.setattr(configsvc, "SAVED_CONFIG", tmp_path / "ezcam.conf")
     monkeypatch.setattr(configsvc, "CONFIG_STATE", tmp_path / "config.json")
     monkeypatch.setattr(configsvc, "read_lsblk", lambda: {"blockdevices": []})
@@ -220,13 +247,6 @@ def test_svc_scan_same_stick_restarts_nothing(monkeypatch, tmp_path):
     assert actions == [[]] or actions == []
 
 
-def test_write_back_never_creates_a_config_on_a_stick_without_one(tmp_path):
-    a = stick(tmp_path, "a", {"photo.jpg": "x"})
-    m = FakeMounter({"/dev/sdb1": a})
-    assert write_back("/dev/sdb1", "wifi_password=secret\n", m, tmp_path / "mnt") is False
-    assert sorted(p.name for p in a.iterdir()) == ["photo.jpg"]
-
-
 def test_apply_text_survives_unwritable_saved_settings(tmp_path):
     blocker = tmp_path / "data"
     blocker.write_text("not a directory")
@@ -252,3 +272,29 @@ def test_svc_no_warning_when_data_partition_mounted(monkeypatch, tmp_path):
     monkeypatch.setattr(configsvc, "data_mounted", lambda: True)
     configsvc.main(["boot"])
     assert not any("data partition" in w for w in read_json(tmp_path / "config.json", {})["warnings"])
+
+
+
+# ---------- the stick is blanked once its settings are saved (v0.2.4) ----------
+
+def test_svc_blanks_the_stick_after_saving(monkeypatch, tmp_path):
+    from ezcam.configsource import StickConfig
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "STICK", "wifi_ssid=Home\nwifi_password=hunter22\n"))
+    assert configsvc.main(["boot"]) == 0
+    assert configsvc.BLANKED == ["/dev/sdb1"] and load_saved(tmp_path / "ezcam.conf").config.wifi_ssid == "Home"
+
+
+def test_svc_keeps_the_stick_when_the_box_cannot_keep_the_settings(monkeypatch, tmp_path):
+    from ezcam.configsource import StickConfig
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "STICK", "wifi_ssid=Home\n"))
+    monkeypatch.setattr(configsvc, "data_mounted", lambda: False)        # lost at the next restart
+    configsvc.main(["boot"])
+    assert configsvc.BLANKED == []
+
+
+def test_svc_leaves_an_already_blank_stick_alone(monkeypatch, tmp_path):
+    from ezcam.config import blank_text
+    from ezcam.configsource import StickConfig
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "STICK", blank_text()))
+    configsvc.main(["scan"])
+    assert configsvc.BLANKED == []

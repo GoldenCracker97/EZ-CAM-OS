@@ -199,11 +199,11 @@ def test_cameras_list_starts_with_auto(client):
     assert data[1] == {"name": "HD Pro Webcam C920", "kind": "webcam"}
 
 
-def test_save_settings_applies_and_writes_stick(client, fake):
+def test_save_settings_applies_and_never_writes_the_stick(client, fake):
     r = client.post("/api/settings", json={"camera": "HD Pro Webcam C920"})
-    assert r.json["ok"] and r.json["stick"] == "updated" and fake.actions == [["pipeline"]]
+    assert r.json["ok"] and "stick" not in r.json and fake.actions == [["pipeline"]]
     assert load_saved(fake.saved).config.camera == "HD Pro Webcam C920"
-    assert "camera = HD Pro Webcam C920" in fake.written[0]
+    assert fake.written == []                      # no settings (or passwords) go back onto a stick
 
 
 def test_save_keeps_other_values(client, fake):
@@ -220,16 +220,6 @@ def test_save_invalid_value_is_refused_and_nothing_changes(client, fake):
     assert r.json["error"] == "Not saved. video_bitrate_mbps: must be a number from 1 to 50"
     assert load_saved(fake.saved).config.video_bitrate_mbps == 20
     assert fake.actions == [] and fake.written == []
-
-
-def test_save_stick_failed_warns(client, fake):
-    fake.write_back_result = False
-    assert client.post("/api/settings", json={"hostname": "cam2"}).json["stick"] == "failed"
-
-
-def test_save_without_stick(client, fake):
-    fake.stick = None
-    assert client.post("/api/settings", json={"hostname": "cam2"}).json["stick"] == "not_present"
 
 
 def test_unknown_setting_rejected(client):
