@@ -44,11 +44,12 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - **Any common camera.** A DSLR or camcorder through an HDMI capture device (Elgato Cam Link 4K or a cheap capture stick), or a USB webcam. Picks the best one by itself.
 - **Picture and sound in one stream.** A USB mic, the webcam's mic, or the camera's own sound over HDMI.
 - **Hardware video encoding** on the PC's Intel or AMD graphics chip, up to 1080p at 60 fps.
-- **Settings from a USB stick, an SD card or the web page.** The box remembers them until you change them.
+- **Settings from a USB stick, an SD card or the web page.** The box remembers them until you change them, and blanks the file on the stick afterwards so your WiFi password doesn't stay there.
 - **RTSP or SRT.** SRT copes better with WiFi dips.
 - **H.264 or HEVC.** HEVC gives a better picture at the same bitrate.
-- **A status page** at `http://ezcam.local` with a live preview, box health, a stability report, settings, updates and logs.
-- **Optional passwords and encryption** for the stream and the page.
+- **A status page** at `http://ezcam.local` with a live preview (with sound), box health, a stability report, settings, updates and logs. Separate layouts for computers and phones.
+- **Optional passwords and encryption** for the stream and the page. **Make one for me** creates a strong stream password, and **Copy** puts it into the address for Streamlabs or OBS.
+- **WPA2 and WPA3 WiFi**, 2.4 or 5 GHz, or a network cable.
 - **Updates itself** from this project's releases, falls back by itself if an update doesn't start, and can go back to any older version.
 - **Logs that survive restarts**, with a plain-language timeline of what happened.
 - **Backup recording** of the last 8 hours on the box's drive, in 4-hour files, with a space meter and downloads.
@@ -313,9 +314,13 @@ If the box can't reach Twitch or Streamlabs, the card says why and everything wo
 
 The installed version is shown next to the name at the top of every tab.
 
-- **Live:** the preview, the stream addresses, the Microphone card (level, mute, gain), the Be right back and Twitch buttons when turned on, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**: the frames the camera really delivers, CPU, temperature and memory, refreshed every few seconds.
-- **Settings:** the camera picture controls and lighting presets, security notes, the camera and microphone choosers, and every setting in `ezcam.conf` except remote login. Pick a **Page theme** here too.
-- **System:** **Update**, **Restart the box**, **Recordings** (with the drive space meter), **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter (count, total time and share of streaming time), stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes. Leave the box running between releases and compare these numbers.
+- **Live:** the preview (press its speaker for sound), the stream addresses with **Copy** buttons, the Microphone card (level, mute, gain), the Be right back and Twitch buttons when turned on, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**.
+- **Camera:** the camera and microphone choosers, video settings (codec, bitrate, frame rate, protocol, SRT delay, sound delay), the camera picture controls and lighting presets, and picture extras.
+- **Recordings:** the drive space meter, the recordings with **Download** and **Delete** (saved videos have a **Saved** badge, recordings made while live a **Live** badge), and the recording settings.
+- **Workspace** (computer page only): shrink and join recordings; see [Workspace](#workspace-shrink-and-join-recordings).
+- **System:** **Update**, **WiFi** (including WPA3), **Passwords** (with **Make one for me**), **Box** (name, page theme), **Twitch**, **When live**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter, stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes.
+
+The phone page has the same tabs except Workspace, laid out to fit the screen without scrolling. While you're live a **LIVE** badge with a timer shows at the top of every page, and while the Workspace has the stream stopped a banner shows the progress with a **Cancel** button. A ⚠ marks every setting that interrupts the stream; hover over it or tap it for an explanation.
 
 **Logs** are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the status, the connected devices and their drivers, the timeline and the logs. It contains no passwords.
 
@@ -363,7 +368,7 @@ The stream address changes with these settings. The status page always shows the
 | encryption | `rtsps://ezcam.local:8322/camera` |
 | both | `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` |
 
-**Copy** on the status page gives the address with your password inside. Keep `rtsp_transport=tcp` in the FFmpeg Options.
+**Copy** on the status page gives the address with your password inside. Anyone who can open the status page can copy it, so set a page password if others use your network. Keep `rtsp_transport=tcp` in the FFmpeg Options.
 
 With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. With encryption, the browser warns once about the box's own certificate; that is expected, because the box makes its certificate itself.
 
@@ -371,7 +376,7 @@ The preview has its own sound: browsers can't play the stream's AAC sound, so wh
 
 The **Passwords** card on the **System** tab lists which of these are still open, and a dot on the tab shows that something is.
 
-What this does not cover: the status page itself is not encrypted, and `ezcam.conf` (with your WiFi password) is stored as plain text on the stick and on the box.
+What this does not cover: the status page itself is not encrypted, and the box keeps its settings (with your WiFi password) as plain text on its own drive. The settings stick doesn't keep them: once the box has saved them, it replaces the file on the stick with a blank one.
 
 ---
 
@@ -385,6 +390,8 @@ About 90 seconds after starting without a network, the box creates its own WiFi 
 Join it with your phone. A setup page should open by itself; if not, go to **http://10.42.0.1**. Enter your WiFi details, and the box restarts and joins your WiFi. While the hotspot is on and nobody is connected to it, the box keeps retrying your WiFi every few minutes.
 
 You can also just fix `ezcam.conf` on the stick and plug it in. A network cable works too: wired Ethernet is used automatically.
+
+If your router is set to **WPA3 only**, the box needs to know: set **System → WiFi → Security** to **WPA3 only** (or `wifi_security = wpa3` in `ezcam.conf`). Mixed WPA2/WPA3 routers work with the default.
 
 ## Updating
 
