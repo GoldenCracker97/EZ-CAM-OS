@@ -163,3 +163,31 @@ def test_estimate_counts_the_extra_piece_kept_with_long_pieces():
     cfg = Config(video_bitrate_mbps=20, recording_keep_hours=8, recording_file_minutes=240)
     e = estimate({"total": 110e9, "free": 100e9, "recordings": 0}, cfg)
     assert e["keep_needs_bytes"] == 12 * e["bytes_per_hour"]
+
+
+# ---------- streams: runs of back-to-back pieces (Workspace) ----------
+
+import time  # noqa: E402
+
+from ezcam.recordings import group_streams  # noqa: E402
+
+
+def _name(ts: float) -> str:
+    return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(ts)) + "-000000.mp4"
+
+
+def test_group_streams_splits_on_gaps_and_skips_the_current_one(tmp_path):
+    t0 = time.mktime((2026, 12, 21, 16, 0, 0, 0, 0, -1))
+    p1 = make(tmp_path, _name(t0), 100, t0 + 600)                  # 16:00-16:10
+    p2 = make(tmp_path, _name(t0 + 605), 200, t0 + 1200)           # starts 5 s after p1 ends
+    p3 = make(tmp_path, _name(t0 + 1800), 300, t0 + 2400)          # 10 min gap: a new stream
+    now = time.time()
+    make(tmp_path, _name(t0 + 2405), 400, now)                     # still being written
+    items = list_recordings(tmp_path, now=now)
+    assert all("start_ts" in i and "end" in i for i in items)
+    streams = group_streams(items)
+    assert [s["pieces"] for s in streams] == [[p1.name, p2.name]]  # p3 runs into the current piece
+    s = streams[0]
+    assert s["id"] == p1.name[:-4] and s["size"] == 300
+    assert s["start_ts"] == t0 and s["end_ts"] == t0 + 1200 and s["seconds"] == 1200
+    assert p3.name not in s["pieces"]

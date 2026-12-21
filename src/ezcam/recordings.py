@@ -41,8 +41,31 @@ def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None) -> 
     for i, p in enumerate(files):
         st = p.stat()
         y, mo, d, h, mi, s = _NAME.match(p.name).groups()[:6]
+        start_ts = time.mktime((int(y), int(mo), int(d), int(h), int(mi), int(s), 0, 0, -1))
         out.append({"name": p.name, "start": f"{y}-{mo}-{d} {h}:{mi}:{s}", "size": st.st_size,
+                    "start_ts": start_ts, "end": st.st_mtime,
                     "current": i == len(files) - 1 and now - st.st_mtime < CURRENT_S})
+    return list(reversed(out))
+
+
+def group_streams(items: list[dict], gap_s: float = 30) -> list[dict]:
+    """Runs of back-to-back pieces (from list_recordings), newest first. A piece that starts more
+    than gap_s after the previous one's last write begins a new stream. The stream still being
+    recorded is left out: it isn't finished."""
+    runs: list[list[dict]] = []
+    for item in sorted(items, key=lambda i: i["start_ts"]):
+        if runs and item["start_ts"] - runs[-1][-1]["end"] <= gap_s:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    out = []
+    for run in runs:
+        if any(i.get("current") for i in run):
+            continue
+        first, last = run[0], run[-1]
+        out.append({"id": first["name"].rsplit(".", 1)[0], "start": first["start"], "start_ts": first["start_ts"],
+                    "end_ts": last["end"], "seconds": round(last["end"] - first["start_ts"]),
+                    "size": sum(i["size"] for i in run), "pieces": [i["name"] for i in run]})
     return list(reversed(out))
 
 
