@@ -25,11 +25,15 @@ shrinks and joins them. The box has room for about 100 GB of recordings, and dow
 - **Saved videos** are never deleted automatically; they can be downloaded and deleted.
 - Saved videos are **flagged in the Recordings tab** too, and recording pieces that went into a
   saved video say so.
+- **Recording pieces default to 4 hours** (user's decision): `recording_file_minutes` default 240,
+  allowed 1–240. A new piece still starts whenever the stream restarts. With 4-hour pieces the
+  "keep the last N hours" rule deletes a whole piece at a time, so the box holds up to N hours
+  plus one piece; when space runs short the existing clean-up deletes the oldest finished piece
+  (never the one being written). The storage meter's estimate accounts for that extra piece.
 
 ## Non-goals
 
-- No change to how recordings are made (still an exact copy, still small pieces; the
-  `recording_file_minutes` limit stays at 60). Long files come from the workspace.
+- Recordings stay an exact copy of the stream (no shrinking while recording).
 - No shrinking while streaming, no software (processor) encoding: the J4005 is too slow, and
   sharing the graphics chip with the live stream risks stutter.
 - Not a video editor: no cuts in the middle, filters, subtitles or chapters.
@@ -193,7 +197,6 @@ Workspace
 
 ## Calls made by the designer (the user can change these)
 
-- Recording pieces stay at most 60 minutes; long files come from the workspace.
 - Presets and their default bitrates in the table above; audio is copied unchanged (no
   quality loss, no extra work).
 - After a box restart the queue waits for the user instead of stopping the stream again.
