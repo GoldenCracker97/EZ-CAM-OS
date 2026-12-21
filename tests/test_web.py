@@ -293,7 +293,7 @@ def test_status_includes_saved_settings(client, fake):
     expected = {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both",
                 "recording": True, "recording_mode": "streaming", "recording_keep_hours": 8,
-                "recording_file_minutes": 10, "recording_max_gb": 0, "mic_gain_db": 0, "mic_muted": False,
+                "recording_file_minutes": 240, "recording_max_gb": 0, "mic_gain_db": 0, "mic_muted": False,
                 "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                 "theme": "default", "web_password_set": False, "stream_password_set": False,
                 "hotspot_password_default": True, "twitch_mode": "off", "twitch_key_set": True}

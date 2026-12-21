@@ -105,7 +105,8 @@ def estimate(disk: dict, cfg: Config) -> dict:
     if cfg.recording_max_gb:
         available = min(available, cfg.recording_max_gb * 1_000_000_000)
     per_hour = int((cfg.video_bitrate_mbps + AUDIO_MBPS) * 1_000_000 / 8 * 3600)
-    keep = cfg.recording_keep_hours * per_hour
+    # Whole pieces are deleted, so up to one more piece than the keep time stays on the box.
+    keep = cfg.recording_keep_hours * per_hour + per_hour * cfg.recording_file_minutes // 60
     return {"available_bytes": available, "bytes_per_hour": per_hour,
             "hours": round(available / per_hour, 1) if per_hour else 0.0,
             "keep_needs_bytes": keep, "fits": bool(available) and keep <= available}

@@ -437,7 +437,7 @@ When asking for help, attach the file from **System → Logs → Download logs**
 | `recording` | `true` | Keep the stream on the box's drive as a backup. |
 | `recording_mode` | `streaming` | `streaming`: only while Streamlabs or OBS is connected; `always`. |
 | `recording_keep_hours` | `8` | Hours of recordings kept (1–168). |
-| `recording_file_minutes` | `10` | Length of each recording file (1–60 minutes). |
+| `recording_file_minutes` | `240` | Length of each recording file (1–240 minutes). A new file also starts whenever the stream restarts. |
 | `recording_max_gb` | `0` | Space limit for recordings in GB (0: none beyond keeping a tenth of the drive free). |
 | `pip_camera` / `pip_corner` / `pip_size_pct` | (none) / `bottom-right` / `25` | A second camera in a corner: its name, which corner, its width in percent (10–50). |
 | `logo_enabled` / `logo_corner` / `logo_size_pct` | `false` / `top-right` / `12` | Show the logo uploaded on the page, where, how wide (3–40 percent). |

@@ -26,7 +26,7 @@ class Config:
     recording: bool = True  # keep the stream on the box's drive as a backup
     recording_mode: str = "streaming"  # streaming: while Streamlabs or OBS is connected; always
     recording_keep_hours: int = 8  # oldest recordings are deleted after this
-    recording_file_minutes: int = 10  # each recording file covers this long
+    recording_file_minutes: int = 240  # each recording file covers this long (a new one also starts at each stream restart)
     recording_max_gb: int = 0  # 0: no cap other than keeping a tenth of the partition free
     twitch_mode: str = "off"  # straight to Twitch: off, manual, backup or always
     twitch_stream_key: str = ""  # never shown on the page
@@ -213,7 +213,7 @@ def parse(text: str) -> ParseResult:
             values["recording_mode"] = v
         else:
             bad("recording_mode", "must be streaming or always")
-    for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 60, "minutes"),
+    for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 240, "minutes"),
                                  ("recording_max_gb", 0, 2000, "GB")):
         if key in raw:
             v = raw[key]
@@ -455,7 +455,7 @@ def to_text(cfg: Config) -> str:
         f"{line('recording')}\n"
         "# streaming = only while Streamlabs or OBS is connected (spares the drive); always\n"
         f"{line('recording_mode')}\n"
-        "# hours to keep (1 to 168), minutes per file (1 to 60), space cap in GB (0 = none)\n"
+        "# hours to keep (1 to 168), minutes per file (1 to 240), space cap in GB (0 = none)\n"
         f"{line('recording_keep_hours')}\n"
         f"{line('recording_file_minutes')}\n"
         f"{line('recording_max_gb')}\n"

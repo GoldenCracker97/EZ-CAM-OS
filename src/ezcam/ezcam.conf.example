@@ -41,9 +41,9 @@ wifi_password =
 # recording = true
 # streaming = only while Streamlabs or OBS is connected (spares the drive); always
 # recording_mode = streaming
-# hours to keep (1 to 168), minutes per file (1 to 60), space cap in GB (0 = none)
+# hours to keep (1 to 168), minutes per file (1 to 240), space cap in GB (0 = none)
 # recording_keep_hours = 8
-# recording_file_minutes = 10
+# recording_file_minutes = 240
 # recording_max_gb = 0
 # a second camera in a corner (its name; empty = none), where (top-left, top-right, bottom-left,
 # bottom-right) and how wide (10 to 50 percent of the picture)

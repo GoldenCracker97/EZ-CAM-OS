@@ -354,3 +354,10 @@ def test_wifi_band_setting():
     assert parse("").config.wifi_band == "auto"
     bad = parse("wifi_band = 6")
     assert bad.config.wifi_band == "auto" and any("wifi_band" in w for w in bad.warnings)
+
+
+def test_recording_pieces_default_to_four_hours_and_allow_up_to_240():
+    assert Config().recording_file_minutes == 240
+    assert parse("recording_file_minutes = 240\n").config.recording_file_minutes == 240
+    r = parse("recording_file_minutes = 241\n")
+    assert r.config.recording_file_minutes == 240 and any("1 to 240" in w for w in r.warnings)

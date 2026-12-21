@@ -19,18 +19,18 @@ def make(folder: Path, name: str, size: int, mtime: float):
 def test_recording_settings_and_defaults():
     c = parse("").config
     assert (c.recording, c.recording_mode, c.recording_keep_hours, c.recording_file_minutes, c.recording_max_gb) == \
-        (True, "streaming", 8, 10, 0)
+        (True, "streaming", 8, 240, 0)
     c = parse("recording = no\nrecording_mode = always\nrecording_keep_hours = 24\n"
               "recording_file_minutes = 30\nrecording_max_gb = 40").config
     assert (c.recording, c.recording_mode, c.recording_keep_hours, c.recording_file_minutes, c.recording_max_gb) == \
         (False, "always", 24, 30, 40)
-    for bad in ("recording_keep_hours = 0", "recording_keep_hours = 1000", "recording_file_minutes = 90",
+    for bad in ("recording_keep_hours = 0", "recording_keep_hours = 1000", "recording_file_minutes = 241",
                 "recording_mode = sometimes", "recording_max_gb = -1"):
         r = parse(bad)
         assert r.warnings, bad
     text = to_text(Config())
     for key in ("recording = true", "recording_mode = streaming", "recording_keep_hours = 8",
-                "recording_file_minutes = 10", "recording_max_gb = 0"):
+                "recording_file_minutes = 240", "recording_max_gb = 0"):
         assert key in text, key
     from ezcam.apply import actions_for
     assert actions_for({"recording_keep_hours"}) == ["stream", "pipeline"]
@@ -44,7 +44,7 @@ def test_stream_server_records_to_the_data_partition():
     t = render_config(Config(), "k", "c", data_ok=True)
     assert "    recordPath: /data/recordings/%path/%Y-%m-%d_%H-%M-%S-%f\n" in t
     assert "    recordFormat: fmp4\n    recordPartDuration: 1s\n" in t
-    assert "    recordSegmentDuration: 10m\n    recordDeleteAfter: 8h\n" in t
+    assert "    recordSegmentDuration: 240m\n    recordDeleteAfter: 8h\n" in t
     assert "    record: false\n" in t                        # "streaming": the watchdog turns it on and off
     assert "    record: true\n" in render_config(Config(recording_mode="always"), "k", "c", data_ok=True)
 
@@ -135,7 +135,7 @@ def test_estimate_space_and_hours_at_the_current_bitrate():
     # Recordings may use what they have plus the free space, less the tenth kept free: 21 + 80 - 11 = 90 GB.
     assert e["available_bytes"] == 90 * GB
     assert e["bytes_per_hour"] == 5_472_000_000                       # (12 + 0.16) Mbps for an hour
-    assert e["hours"] == 16.4 and e["keep_needs_bytes"] == 43_776_000_000 and e["fits"] is True
+    assert e["hours"] == 16.4 and e["keep_needs_bytes"] == 65_664_000_000 and e["fits"] is True   # 8 h plus one 4-hour piece
 
 
 def test_estimate_respects_the_space_limit_and_warns_when_the_keep_time_wont_fit():
@@ -157,3 +157,9 @@ def test_cleanup_also_deletes_by_age(tmp_path):
     make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 1000, now - 60)
     assert cleanup(tmp_path, max_gb=0, disk=lambda p: (100e9, 1e9, 99e9), keep_hours=8, now=now) == 1
     assert sorted(p.name for p in tmp_path.iterdir())[0] == "2026-12-20_05-00-00-000000.mp4"
+
+
+def test_estimate_counts_the_extra_piece_kept_with_long_pieces():
+    cfg = Config(video_bitrate_mbps=20, recording_keep_hours=8, recording_file_minutes=240)
+    e = estimate({"total": 110e9, "free": 100e9, "recordings": 0}, cfg)
+    assert e["keep_needs_bytes"] == 12 * e["bytes_per_hour"]
