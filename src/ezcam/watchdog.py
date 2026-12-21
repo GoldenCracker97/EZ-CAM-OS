@@ -27,6 +27,7 @@ from .config import load_saved
 from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
 from .graph import PIP_FRAMES_PORT
+from .apply import mark_restart_asked
 from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
@@ -709,6 +710,7 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         write_json_atomic(FPS_LIMIT, {"limit": step, "from": fps})
         event(f"The box could not keep up at {fps:g} fps (CPU {snapshot.get('cpu_percent')}%); lowering the "
               f"frame rate to {step} fps until the next restart or settings change", "warning")
+        mark_restart_asked()                     # a change on purpose, not a failed start
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if safe.run("codec guard", codec_guard.feed, now, reporter.monitor.latest, state.get("codec"),
                 (camera or {}).get("fps"), default=False):
@@ -716,6 +718,7 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         event(f"HEVC could not keep up: the camera was read at {(reporter.monitor.latest or {}).get('camera_fps')} "
               f"of {(camera or {}).get('fps'):g} fps; switching the stream to H.264 until the next settings change",
               "warning")
+        mark_restart_asked()
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if time.monotonic() - health_logged >= HEALTH_LOG_S:
         health_logged = time.monotonic()

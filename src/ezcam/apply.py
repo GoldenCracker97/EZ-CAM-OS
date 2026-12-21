@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import subprocess
+import time
 
-from .paths import FPS_LIMIT, HEVC_SLOW
+from .paths import FPS_LIMIT, HEVC_SLOW, RESTART_ASKED
+from .state import write_json_atomic
 from .config import Config
 
 NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "setup_hotspot_password"}
@@ -35,7 +37,17 @@ def actions_for(changed: set[str]) -> list[str]:
     return actions
 
 
+def mark_restart_asked() -> None:
+    """Say the coming stream restart is on purpose (not a failure: see runner.restart_was_asked)."""
+    try:
+        write_json_atomic(RESTART_ASKED, {"at": time.time()})
+    except OSError:
+        pass
+
+
 def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
+    if "pipeline" in actions or "stream" in actions:   # the stream server's restart restarts the stream too
+        mark_restart_asked()
     if "network" in actions:
         from .network import apply_network
 

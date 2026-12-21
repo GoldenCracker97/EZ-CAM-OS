@@ -81,3 +81,17 @@ def test_a_settings_change_tries_hevc_again(tmp_path, monkeypatch):
 
 def test_a_wifi_band_change_applies_the_network():
     assert "network" in actions_for({"wifi_band"})
+
+
+def test_settings_that_restart_the_stream_say_it_was_on_purpose(tmp_path, monkeypatch):
+    from ezcam import apply
+    marker = tmp_path / "asked.json"
+    monkeypatch.setattr(apply, "RESTART_ASKED", marker)
+    monkeypatch.setattr(apply, "FPS_LIMIT", tmp_path / "f.json")
+    monkeypatch.setattr(apply, "HEVC_SLOW", tmp_path / "h.json")
+    apply.run_actions(["mic"], Config(), run=lambda *a, **k: None)
+    assert not marker.exists()
+    for actions in (["pipeline"], ["stream"]):
+        apply.run_actions(actions, Config(), run=lambda *a, **k: None)
+        assert marker.exists()
+        marker.unlink()

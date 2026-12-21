@@ -20,3 +20,6 @@ def no_real_run_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "FPS_LIMIT", tmp_path / "fps_limit.json")
     monkeypatch.setattr(runner, "HEVC_SLOW", tmp_path / "hevc_slow.json")
     monkeypatch.setattr(runner, "ENCODER_KEPT", tmp_path / "encoder-kept.json")
+    monkeypatch.setattr(runner, "RESTART_ASKED", tmp_path / "restart-asked.json")
+    from ezcam import apply
+    monkeypatch.setattr(apply, "RESTART_ASKED", tmp_path / "restart-asked.json")

@@ -23,7 +23,7 @@ from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_di
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
+from .paths import (BRB_STATE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
                     PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
@@ -90,8 +90,8 @@ def plan_pipeline(
         state["fps_limit"] = None
     if framerate is None and state["fps_limit"]:
         framerate = state["fps_limit"]["limit"]
-    if framerate is None and state["emergency"]:
-        framerate = EMERGENCY_FPS
+    if state["emergency"] and (framerate is None or framerate > EMERGENCY_FPS):
+        framerate = EMERGENCY_FPS                # the processor can't be trusted with more, chosen or not
     mode = choose_mode(modes, framerate)
     hw_jpeg = enc.kind == "vaapi" and enc.mjpeg_hw_decode
     if (mode is not None and framerate is None and mode.pixfmt == "MJPG" and mode.fps > CPU_DECODE_MAX_FPS
@@ -224,7 +224,27 @@ def note_extras_start(used: bool, now: float | None = None, path=None) -> None:
     write_json_atomic(path, state)
 
 
-def guard_extras(wanted: bool, now: float | None = None, path=None) -> bool:
+def restart_was_asked() -> bool:
+    """True once if the stream was restarted on purpose (a settings change); the note is removed."""
+    try:
+        RESTART_ASKED.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
+
+
+def _quick_fails(state: dict, now: float, deliberate: bool) -> int:
+    """A stream that stopped within QUICK_FAIL_S of starting counts as a failed start, unless it
+    was restarted on purpose; then the count stays as it was."""
+    last, fails = state.get("last_start"), state.get("quick_fails", 0)
+    if deliberate:
+        return fails
+    return fails + 1 if last is not None and now - last < QUICK_FAIL_S else 0
+
+
+def guard_extras(wanted: bool, now: float | None = None, path=None, deliberate: bool = False) -> bool:
     """Extras allowed this start? Off until the box restarts after three quick failures, so a
     graphics chip that can't compose them never takes the stream down."""
     if not wanted:
@@ -234,8 +254,7 @@ def guard_extras(wanted: bool, now: float | None = None, path=None) -> bool:
     state = read_json(path, {})
     if state.get("off"):
         return False
-    last = state.get("last_start")
-    fails = state.get("quick_fails", 0) + 1 if last is not None and now - last < QUICK_FAIL_S else 0
+    fails = _quick_fails(state, now, deliberate)
     off = fails >= QUICK_FAILS_ALLOWED
     write_json_atomic(path, {"quick_fails": fails, "last_start": None, "off": off})
     if off:
@@ -252,7 +271,8 @@ def note_stream_start(hw_decode: bool, now: float | None = None, path=None) -> N
     write_json_atomic(path, state)
 
 
-def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cache=None) -> EncoderChoice:
+def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cache=None,
+                    deliberate: bool = False) -> EncoderChoice:
     """Fall back to the processor when hardware JPEG decoding keeps failing.
 
     It passes its start-up check, but a camera's real video could still upset it. When
@@ -265,8 +285,7 @@ def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cac
     cache = ENCODER_CACHE if cache is None else cache
     now = time.time() if now is None else now
     state = read_json(path, {})
-    last = state.get("last_start")
-    fails = state.get("quick_fails", 0) + 1 if last is not None and now - last < QUICK_FAIL_S else 0
+    fails = _quick_fails(state, now, deliberate)
     write_json_atomic(path, {"quick_fails": fails, "last_start": None})
     if fails < QUICK_FAILS_ALLOWED:
         return enc
@@ -299,12 +318,14 @@ def waiting_line(state: dict) -> str:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     last_status = None
+    deliberate = restart_was_asked()             # this start follows a restart on purpose, not a failure
     while True:
         cfg = load_saved(SAVED_CONFIG).config
-        enc = guard_hw_decode(_encoder())
+        enc = guard_hw_decode(_encoder(), deliberate=deliberate)
         wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
-                             want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")),
+                             want_extras=guard_extras(wanted, deliberate=deliberate),
+                             brb_on=bool(read_json(BRB_STATE, {}).get("on")),
                              hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate,
                              camera_audio_delay=saved_audio_delay)
         write_json_atomic(PIPELINE_STATE, plan.state)

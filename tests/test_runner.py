@@ -353,7 +353,8 @@ def test_software_encoding_is_an_emergency_mode_capped_at_30_fps():
     p = plan_pipeline(Config(), [brio], [], qm, SW)
     assert p.state["camera"]["fps"] == 30.0 and p.state["emergency"] is True
     assert plan_pipeline(Config(), [brio], [], qm, VAAPI).state["emergency"] is False
-    assert plan_pipeline(Config(framerate=60), [brio], [], qm, SW).state["camera"]["fps"] == 60.0   # chosen: kept
+    # chosen or not: the processor can't encode 1080p60 smoothly, and the page promises 30 at most
+    assert plan_pipeline(Config(framerate=60), [brio], [], qm, SW).state["camera"]["fps"] == 30.0
 
 
 def test_missing_hardware_encoder_is_put_on_the_timeline(monkeypatch, tmp_path, caplog):
@@ -502,3 +503,41 @@ def test_a_software_result_is_never_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "event", lambda *a, **k: None)
     runner._encoder(exists=lambda p: True, now=lambda: 99)
     assert not (tmp_path / "kept.json").exists()                   # the driver may only have been late
+
+
+# ---------- restarts on purpose are not failures (v0.2.4) ----------
+
+def test_restarts_asked_for_never_count_as_quick_failures(tmp_path):
+    # Three quick Saves on the page restarted the stream three times within 30 s; that turned the
+    # extras (and hardware JPEG decoding) off until the box restarted.
+    state = tmp_path / "extras.json"
+    t = 100.0
+    for _ in range(5):
+        assert runner.guard_extras(True, now=t, path=state, deliberate=True) is True
+        runner.note_extras_start(True, now=t, path=state)
+        t += 8
+
+
+def test_hardware_decoding_survives_quick_saves(tmp_path):
+    state, cache = tmp_path / "hw.json", tmp_path / "enc.json"
+    t = 100.0
+    for _ in range(5):
+        enc = runner.guard_hw_decode(HWDEC, now=t, path=state, cache=cache, deliberate=True)
+        assert enc.mjpeg_hw_decode is True
+        runner.note_stream_start(True, now=t, path=state)
+        t += 8
+
+
+def test_a_restart_asked_for_is_read_once(tmp_path, monkeypatch):
+    marker = tmp_path / "asked.json"
+    monkeypatch.setattr(runner, "RESTART_ASKED", marker)
+    marker.write_text('{"at": 1}')
+    assert runner.restart_was_asked() is True
+    assert runner.restart_was_asked() is False and not marker.exists()
+
+
+def test_emergency_mode_stays_at_30_fps_even_when_60_is_chosen():
+    def qm(dev):
+        return [Mode("MJPG", 1920, 1080, 60.0), Mode("MJPG", 1920, 1080, 30.0)], False
+    p = plan_pipeline(Config(framerate=60), [CAMLINK], [], qm, SW)
+    assert p.state["camera"]["fps"] == 30.0                       # the processor can't encode 1080p60
