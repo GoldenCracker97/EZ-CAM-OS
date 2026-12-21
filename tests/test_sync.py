@@ -38,10 +38,18 @@ def test_suggested_delay_adds_to_what_is_set():
     assert suggested_delay(-3000, current=0) == 2000                     # capped
 
 
-def test_measure_command_reads_the_boxs_own_stream_for_ten_seconds(tmp_path):
-    cmd = measure_command(Config(), EncoderChoice("vaapi", "iHD", True), tmp_path)
+def test_capture_copies_the_boxs_own_stream_without_decoding(tmp_path):
+    from ezcam.sync import CAPTURE_S, capture_command
+    cmd = capture_command(Config(), tmp_path / "clip.ts")
+    assert "rtsp://127.0.0.1:8554/camera" in cmd and cmd[cmd.index("-t") + 1] == str(CAPTURE_S) == "30"
+    assert cmd[cmd.index("-c") + 1] == "copy" and cmd[-1] == str(tmp_path / "clip.ts")
+    assert "-filter_complex" not in cmd and "-hwaccel" not in cmd
+
+
+def test_measure_command_reads_the_recorded_clip(tmp_path):
+    cmd = measure_command(Config(), EncoderChoice("vaapi", "iHD", True), tmp_path, tmp_path / "clip.ts")
     s = " ".join(cmd)
-    assert "rtsp://127.0.0.1:8554/camera" in s and cmd[cmd.index("-t") + 1] == "20"
+    assert cmd[cmd.index("-i") + 1] == str(tmp_path / "clip.ts") and "rtsp" not in s and "-t" not in cmd
     assert "signalstats" in s and "astats" in s and str(tmp_path / "video.txt") in s
 
 
@@ -94,9 +102,51 @@ def test_measurement_error_never_shows_the_stream_password(tmp_path):
 def test_measuring_shrinks_frames_on_the_graphics_chip_before_copying_them():
     # From a real box: copying every 1080p60 frame back from the graphics chip made the reader
     # fall behind (thousands of frames discarded), so flashes were missed.
-    cmd = measure_command(Config(), EncoderChoice("vaapi", "iHD", True), Path("/tmp/s"))
+    cmd = measure_command(Config(), EncoderChoice("vaapi", "iHD", True), Path("/tmp/s"), Path("/tmp/s/clip.ts"))
     assert cmd[cmd.index("-hwaccel_output_format") + 1] == "vaapi"
     graph = cmd[cmd.index("-filter_complex") + 1]
     assert graph.startswith("[0:v]scale_vaapi=w=64:h=36:format=nv12,hwdownload,format=nv12,format=gray,signalstats")
-    soft = measure_command(Config(), EncoderChoice("software", None, False), Path("/tmp/s"))
+    soft = measure_command(Config(), EncoderChoice("software", None, False), Path("/tmp/s"), Path("/tmp/s/clip.ts"))
     assert soft[soft.index("-filter_complex") + 1].startswith("[0:v]scale=64:36,format=gray,signalstats")
+
+
+
+# ---------- v0.2.3: more pairs, stray readings dropped, record then measure ----------
+
+def test_a_stray_reading_is_dropped_not_averaged_in():
+    flashes = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    video = series(flashes, 16, 235, length=8.0)
+    beeps = [t - 0.12 for t in flashes]
+    beeps[3] = 4.0 + 0.30                       # a door slam, not the phone
+    audio = series(beeps, -70.0, -12.0, step=0.01, length=8.0)
+    r = analyse(video, audio)
+    assert r["pairs"] == 6 and abs(r["offset_ms"] - (-120)) <= 20
+
+
+def test_four_pairs_are_not_enough():
+    flashes = [1.0, 2.0, 3.0, 4.0]
+    r = analyse(series(flashes, 16, 235), series(flashes, -70.0, -12.0, step=0.01))
+    assert r["offset_ms"] is None
+
+
+def test_measurement_records_then_measures(tmp_path):
+    from ezcam.sync import run_measurement
+    calls = []
+
+    def run(cmd, **k):
+        calls.append(cmd)
+        if "-c" in cmd:                                # the capture
+            (tmp_path / "clip.ts").write_bytes(b"ts")
+        else:                                          # the measuring, from the clip
+            frames = "".join(f"frame:{i} pts:{i} pts_time:{12 + i}\nlavfi.signalstats.YAVG=235\n"
+                             f"frame:{i} pts:{i} pts_time:{12.5 + i}\nlavfi.signalstats.YAVG=16\n" for i in range(8))
+            beeps = "".join(f"frame:{i} pts:{i} pts_time:{11.88 + i}\nlavfi.astats.Overall.RMS_level=-12\n"
+                            f"frame:{i} pts:{i} pts_time:{12.3 + i}\nlavfi.astats.Overall.RMS_level=-70\n" for i in range(8))
+            (tmp_path / "video.txt").write_text("frame:0 pts:0 pts_time:11.9\nlavfi.signalstats.YAVG=16\n" + frames)
+            (tmp_path / "audio.txt").write_text("frame:0 pts:0 pts_time:11.5\nlavfi.astats.Overall.RMS_level=-70\n" + beeps)
+    out = run_measurement(Config(), EncoderChoice("software", None, False), folder=tmp_path,
+                          state=tmp_path / "s.json", run=run, current_ms=40)
+    assert len(calls) == 2 and "-c" in calls[0] and calls[1][calls[1].index("-i") + 1] == str(tmp_path / "clip.ts")
+    assert out["state"] == "done" and abs(out["offset_ms"] - (-120)) <= 20
+    assert out["current_ms"] == 40 and out["suggested_ms"] == 160      # this camera's delay plus the offset
+    assert not (tmp_path / "clip.ts").exists()                        # the clip is not kept

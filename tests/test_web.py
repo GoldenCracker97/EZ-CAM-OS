@@ -95,6 +95,12 @@ class FakeSystem:
     def set_camera_framerate(self, value):
         return False
 
+    def camera_audio_delay(self):
+        return None
+
+    def set_camera_audio_delay(self, ms):
+        return False
+
     def twitch_control(self):
         return getattr(self, "_twitch", {"manual": False, "stop_backup": 0})
 
@@ -1047,13 +1053,23 @@ def test_sync_page_for_the_phone(client):
     assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and "AudioContext" in page
 
 
-def test_sync_measurement_start_status_and_apply(client, fake):
+def test_sync_measurement_start_status_and_apply_for_this_camera(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", audio_delay_ms=100)))
-    started = []
+    started, delays = [], []
     fake.start_sync = lambda cfg: started.append(cfg.audio_delay_ms) or True
+    fake.set_camera_audio_delay = lambda ms: delays.append(ms) or True
     fake.sync = {"state": "done", "offset_ms": -120, "pairs": 6, "error": None, "current_ms": 100, "suggested_ms": 220}
     assert client.post("/api/sync/start").json["ok"] and started == [100]
     assert client.get("/api/sync").json["suggested_ms"] == 220
+    assert client.post("/api/sync/apply").json["ok"]
+    assert delays == [220] and ["pipeline"] in fake.actions               # kept for this camera
+    assert load_saved(fake.saved).config.audio_delay_ms == 100           # the general setting is untouched
+
+
+def test_sync_apply_without_a_camera_sets_the_general_delay(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", audio_delay_ms=100)))
+    fake.set_camera_audio_delay = lambda ms: False
+    fake.sync = {"state": "done", "offset_ms": -120, "pairs": 6, "error": None, "current_ms": 100, "suggested_ms": 220}
     assert client.post("/api/sync/apply").json["ok"]
     assert load_saved(fake.saved).config.audio_delay_ms == 220
 

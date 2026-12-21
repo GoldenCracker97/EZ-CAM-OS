@@ -467,3 +467,10 @@ def test_a_camera_with_its_own_frame_rate_uses_it():
     assert p.state["camera"]["fps"] == 60.0 and p.state["framerate_auto"] is True
     p = plan_pipeline(Config(framerate=30), [CAMLINK], [], qm, HWDEC)       # the general setting otherwise
     assert p.state["camera"]["fps"] == 30.0 and p.state["framerate_auto"] is False
+
+
+def test_a_camera_with_its_own_sound_delay_uses_it():
+    p = plan_pipeline(Config(audio_delay_ms=100), [CAMLINK], [USBMIC], qm_camlink, HWDEC, camera_audio_delay=lambda key: 160)
+    assert p.command[p.command.index("-itsoffset") + 1] == "0.160"
+    p = plan_pipeline(Config(audio_delay_ms=100), [CAMLINK], [USBMIC], qm_camlink, HWDEC)
+    assert p.command[p.command.index("-itsoffset") + 1] == "0.100"
