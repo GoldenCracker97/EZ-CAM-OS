@@ -474,3 +474,31 @@ def test_a_camera_with_its_own_sound_delay_uses_it():
     assert p.command[p.command.index("-itsoffset") + 1] == "0.160"
     p = plan_pipeline(Config(audio_delay_ms=100), [CAMLINK], [USBMIC], qm_camlink, HWDEC)
     assert p.command[p.command.index("-itsoffset") + 1] == "0.100"
+
+
+# ---------- the graphics-chip check is kept between starts (v0.2.3) ----------
+
+def test_a_hardware_encoder_result_is_reused_at_the_next_start(tmp_path, monkeypatch):
+    from ezcam.encoder import to_dict
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "run.json")
+    monkeypatch.setattr(runner, "ENCODER_KEPT", tmp_path / "kept.json")
+    monkeypatch.setattr(runner, "encoder_key", lambda: "v0.2.3|6.12|8086:3185")
+    probes = []
+    monkeypatch.setattr(runner, "probe", lambda: probes.append(1) or HWDEC)
+    assert runner._encoder(exists=lambda p: True) == HWDEC and probes == [1]      # first start: probed, kept
+    (tmp_path / "run.json").unlink()                                              # a new start: /run is empty
+    assert runner._encoder(exists=lambda p: True) == HWDEC and probes == [1]      # reused, no probe
+    monkeypatch.setattr(runner, "encoder_key", lambda: "v0.2.4|6.12|8086:3185")    # another version: probe again
+    (tmp_path / "run.json").unlink()
+    runner._encoder(exists=lambda p: True)
+    assert probes == [1, 1]
+
+
+def test_a_software_result_is_never_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "run.json")
+    monkeypatch.setattr(runner, "ENCODER_KEPT", tmp_path / "kept.json")
+    monkeypatch.setattr(runner, "encoder_key", lambda: "v0.2.3|6.12|8086:3185")
+    monkeypatch.setattr(runner, "probe", lambda: SW)
+    monkeypatch.setattr(runner, "event", lambda *a, **k: None)
+    runner._encoder(exists=lambda p: True, now=lambda: 99)
+    assert not (tmp_path / "kept.json").exists()                   # the driver may only have been late

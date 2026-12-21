@@ -23,7 +23,7 @@ from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_di
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, ENCODER_CACHE, EXTRAS_STATE, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
+from .paths import (BRB_STATE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
                     PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
@@ -134,16 +134,41 @@ def query_modes(dev: str) -> tuple[list[Mode], bool]:
     return parse_formats(formats.stdout), parse_interlaced(current.stdout)
 
 
+def encoder_key() -> str:
+    """What the graphics-chip check depends on: this version (its drivers), the kernel and the
+    chip itself. A kept result is reused only while all three are the same."""
+    build = read_json(Path("/usr/lib/ezcam/build.json"), {})
+    dev = Path("/sys/class/drm") / Path(RENDER_NODE).name / "device"
+    try:
+        chip = f"{(dev / 'vendor').read_text().strip()}:{(dev / 'device').read_text().strip()}"
+    except OSError:
+        chip = "none"
+    return f"{build.get('version', 'dev')}|{os.uname().release}|{chip}"
+
+
 def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> EncoderChoice:
     cached = read_json(ENCODER_CACHE, {})
     if cached.get("kind") in ("vaapi", "software"):
         return from_dict(cached)
+    # A hardware result from an earlier start of this same version, kernel and chip: no need to
+    # probe again (saves about 1.5 s before the stream starts). Never a software one, below.
+    kept = read_json(ENCODER_KEPT, {})
+    if (isinstance(kept, dict) and kept.get("key") == encoder_key() and exists(RENDER_NODE)
+            and (kept.get("choice") or {}).get("kind") == "vaapi"):
+        choice = from_dict(kept["choice"])
+        write_json_atomic(ENCODER_CACHE, to_dict(choice))
+        return choice
     # Right after power-on the graphics driver may still be loading; probing too
     # early would lock in software encoding until the next reboot.
     while not exists(RENDER_NODE) and now() < GPU_BOOT_WINDOW_S:
         sleep(1)
     choice = probe()
     write_json_atomic(ENCODER_CACHE, to_dict(choice))
+    if choice.kind == "vaapi":                   # a software result may only mean the driver was late
+        try:
+            write_json_atomic(ENCODER_KEPT, {"key": encoder_key(), "choice": to_dict(choice)})
+        except OSError:
+            pass
     if choice.kind == "vaapi":
         log.info("Encoder: vaapi (driver %s), JPEG decoding: %s, HEVC: %s", choice.driver,
                  "yes" if choice.mjpeg_hw_decode else "no", "yes" if choice.hevc else "no")

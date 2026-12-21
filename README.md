@@ -128,6 +128,9 @@ If you try other hardware, the **Download logs** file on the status page lists e
 3. Plug in the installer stick. Turn the box on and press **F10** (or **F7** / **F12**; it depends on the model) for the boot menu. Choose the USB stick.
 4. The installer starts on its own and shows its progress. It asks no questions. After a few minutes it says **"Done. Remove the USB stick, then power the box back on."** and switches off.
 5. Remove the installer stick. You can unplug the screen and keyboard now. You won't need them again.
+6. Optional, for a quicker start: back in the BIOS, turn on **Fast Boot** (it skips the BIOS's own hardware scan,
+   a few seconds). Do this only after installing: with Fast Boot on, some BIOSes skip USB sticks at power-on, so
+   turn it off again before booting an installer stick. Settings sticks still work, since the box itself reads them.
 
 ### 3. Make your settings stick
 
