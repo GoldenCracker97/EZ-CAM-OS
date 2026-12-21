@@ -51,7 +51,7 @@ TAB_CARDS = {
     "camera": ["devices", "video", "picture", "extras"],
     "recordings": ["storage", "recording"],
     "workspace": ["workspace", "saved"],          # desktop only: the phone page has no room for it
-    "system": ["update", "wifi", "protection", "box", "twitch", "restart", "stability", "logs"],
+    "system": ["update", "wifi", "protection", "box", "twitch", "live", "restart", "stability", "logs"],
 }
 TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "workspace": "Workspace", "system": "System"}
 DESKTOP_ONLY_TABS = {"workspace"}
@@ -59,7 +59,7 @@ CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream addr
                "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
                "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
                "storage": "Recordings", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
-               "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch",
+               "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch", "live": "When live",
                "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled",
@@ -187,6 +187,13 @@ def create_app(system) -> Flask:
                         health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
         out["version"] = system.version()
         out["workspace"] = system.workspace_busy()
+        live = system.live_state() or {}
+        outside = system.outside_readers() or []
+        on = bool(live.get("on")) and cfg.live_detection != "off"
+        out["live"] = {"on": on, "since": live.get("since") if on else None,
+                       "live_for_s": round(time.time() - live["since"]) if on and live.get("since") else None,
+                       "source": cfg.live_detection, "problem": live.get("problem") if cfg.live_detection != "off" else None,
+                       "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,

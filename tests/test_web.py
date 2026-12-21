@@ -162,6 +162,9 @@ class FakeSystem:
     def workspace_busy(self):
         return getattr(self, "busy", None)
 
+    def live_state(self):
+        return getattr(self, "live", {})
+
     def workspace_speed(self):
         return {}
 
@@ -1238,7 +1241,7 @@ def test_recording_settings_sit_with_the_recordings(client):
 
 def test_each_settings_card_has_its_own_save(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
-    assert page.count('class="settings"') == page.count("save-result") == 7
+    assert page.count('class="settings"') == page.count("save-result") == 8          # the When live card is the eighth
 
 
 # ---------- phone page, chosen by device (v0.2.0) ----------
@@ -1493,3 +1496,33 @@ def test_live_settings_can_be_saved_from_the_page(client, fake):
     c = load_saved(fake.saved).config
     assert (c.live_detection, c.streamlabs_token, c.live_record_only, c.live_keep_days) == ("streamlabs", "tok-1", False, 14)
     assert fake.actions == []                       # none of these restart anything
+
+
+# ---------- When live card and LIVE badges (v0.2.5) ----------
+
+def test_when_live_card_shows_the_required_twitch_notes(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="card-live"' in page and 'name="live_detection"' in page and 'id="live_badge"' in page
+    assert "Twitch is checked about once a minute, so the box can learn you're live up to a minute late." in page
+    assert "The first minute of a stream may not be recorded. Streamlabs reports live instantly." in page
+
+
+def test_status_reports_live(client, fake):
+    fake.live = {"on": True, "since": time.time() - 4325, "source": "twitch", "problem": None}
+    assert client.get("/api/status").json["live"]["on"] is False      # detection is off: a stale file means nothing
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="twitch", twitch_channel="c",
+                                           twitch_client_id="i", twitch_client_secret="s")))
+    live = client.get("/api/status").json["live"]
+    assert live["on"] is True and live["source"] == "twitch" and 4320 <= live["live_for_s"] <= 4335
+    fake.live = {"on": False, "since": None, "source": "twitch", "problem": "Can't reach Twitch"}
+    live = client.get("/api/status").json["live"]
+    assert live["on"] is False and live["problem"] == "Can't reach Twitch" and live["live_for_s"] is None
+
+
+def test_streamlabs_computer_is_the_one_watching(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="streamlabs", streamlabs_token="t")))
+    fake.outside_readers = lambda: [{"kind": "rtsp", "address": "192.168.1.20"}]
+    assert client.get("/api/status").json["live"]["streamlabs_computer"] == "192.168.1.20"
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="streamlabs", streamlabs_token="t",
+                                           streamlabs_address="10.0.0.5")))
+    assert client.get("/api/status").json["live"]["streamlabs_computer"] == "10.0.0.5"

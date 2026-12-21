@@ -80,7 +80,8 @@ def group_streams(items: list[dict], gap_s: float = 30) -> list[dict]:
         first, last = run[0], run[-1]
         out.append({"id": first["name"].rsplit(".", 1)[0], "start": first["start"], "start_ts": first["start_ts"],
                     "end_ts": last["end"], "seconds": round(last["end"] - first["start_ts"]),
-                    "size": sum(i["size"] for i in run), "pieces": [i["name"] for i in run]})
+                    "size": sum(i["size"] for i in run), "pieces": [i["name"] for i in run],
+                    "live": any(i.get("live") for i in run)})
     return list(reversed(out))
 
 

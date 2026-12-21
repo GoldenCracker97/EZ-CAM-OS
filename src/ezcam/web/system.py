@@ -214,6 +214,10 @@ class System:
         SAVED_DIR.mkdir(parents=True, exist_ok=True)
         return SAVED_DIR
 
+    def live_state(self) -> dict:
+        from ..live import LIVE_STATE
+        return read_json(LIVE_STATE, {})
+
     def workspace_busy(self):
         from ..workspace import busy
         return busy()

@@ -20,7 +20,9 @@ from ezcam.web import create_app  # noqa: E402
 
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
 f = FakeSystem(Path(tempfile.mkdtemp()))
-save_atomic(f.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", twitch_mode="manual")))
+save_atomic(f.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", twitch_mode="manual", live_detection="twitch",
+                                     twitch_channel="sample_channel", twitch_client_id="sampleid", twitch_client_secret="samplesecret")))
+f.live = {"on": True, "since": time.time() - 4325, "source": "twitch", "problem": None}
 t0 = time.monotonic()
 f.pipeline_state = lambda: {
     "status": "starting", "camera": {"id": "x", "name": "Cam Link 4K", "kind": "camlink", "width": 1920,
@@ -55,7 +57,7 @@ pieces = [("2026-12-21_16-33-00-000000.mp4", s0, s0 + 4 * 3600, 33_000_000_000),
 for name, *_ in pieces:
     (rec / name).write_bytes(b"x")
 f.recs = [{"name": n, "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(a)), "size": z, "start_ts": a,
-           "end": e, "current": i == 1} for i, (n, a, e, z) in enumerate(pieces)][::-1] + [
+           "end": e, "current": i == 1, "live": True} for i, (n, a, e, z) in enumerate(pieces)][::-1] + [
     {"name": "2026-12-20_10-00-00-000000.mp4", "start": "2026-12-20 10:00:00", "size": 4_500_000_000,
      "start_ts": 1_797_759_600.0, "end": 1_797_760_190.0, "current": False}]
 from ezcam.workspace import Queue  # noqa: E402

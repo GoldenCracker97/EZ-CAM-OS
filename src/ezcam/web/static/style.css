@@ -221,3 +221,10 @@ form.settings.unsaved .save-result { color: var(--warn); }
 .ws-grid .ws-wide { grid-column: 1 / -1; }
 .ws-grid [hidden] { display: none; }
 #ws_quality { width: min(22rem, 60%); vertical-align: middle; }
+
+/* ---------- live ---------- */
+.pill-live { background: #c8102e; color: #fff; font-variant-numeric: tabular-nums; }
+.pill-live[hidden] { display: none; }
+.badge.live { background: #c8102e; color: #fff; border-color: transparent; opacity: 1; }
+fieldset.when-on { border: 1px solid var(--line, #8884); border-radius: .5rem; padding: .5rem .75rem; margin: .5rem 0; }
+.when-twitch[hidden], .when-streamlabs[hidden], .when-on[hidden] { display: none; }

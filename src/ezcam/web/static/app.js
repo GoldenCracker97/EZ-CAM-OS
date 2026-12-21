@@ -62,6 +62,7 @@ async function refresh() {
     lastDevices = devices;
     window.lastStatus = s;
     showBusy(s.workspace);
+    showLive(s);
     const live = $("live");
     live.textContent = s.camera_label;
     live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
@@ -277,6 +278,7 @@ async function loadRecordings() {
       const tr = document.createElement("tr");
       const link = Object.assign(document.createElement("a"), {href: "/recordings/" + f.name, textContent: "Download"});
       const when = tr.appendChild(Object.assign(document.createElement("td"), {textContent: f.start + (f.current ? " (recording now)" : "")}));
+      if (f.live) when.append(" ", Object.assign(document.createElement("span"), {className: "badge live", textContent: "Live"}));
       if (f.saved_in) when.append(" ", Object.assign(document.createElement("span"), {className: "badge", textContent: "in " + f.saved_in}));
       tr.appendChild(Object.assign(document.createElement("td"), {textContent: gb(f.size)}));
       const cell = tr.appendChild(document.createElement("td"));
@@ -334,6 +336,7 @@ function fillForms(settings, only = null) {
       else el.value = String(v ?? "");
     }
     form.classList.toggle("off", form.twitch_mode ? form.twitch_mode.value === "off" : false);
+    liveFormVisibility(form);
   }
 }
 
@@ -960,7 +963,7 @@ if ($("card-workspace")) {
     const picked = $("ws_stream").value;
     $("ws_stream").replaceChildren(...ws.streams.map((s) => Object.assign(document.createElement("option"), {value: s.id,
       textContent: `${new Date(s.start_ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"})}` +
-                   ` (${fmtDur(s.seconds)}, ${gb(s.size)})`})));
+                   ` (${fmtDur(s.seconds)}, ${gb(s.size)})` + (s.live ? " · Live" : "")})));
     if (!ws.streams.length) $("ws_stream").replaceChildren(Object.assign(document.createElement("option"), {value: "", textContent: "No finished recordings yet"}));
     if (picked && ws.streams.some((s) => s.id === picked)) $("ws_stream").value = picked;
     if (first || picked !== $("ws_stream").value) {
@@ -1008,3 +1011,52 @@ if ($("card-workspace")) {
   loadWorkspace();
   setInterval(() => { if (document.body.dataset.tab === "workspace" || (ws && ws.busy)) loadWorkspace(); }, 5000);
 }
+
+
+// ---------- When live: the card, the status line and the LIVE badge ----------
+
+function liveFormVisibility(form) {
+  if (!form || !form.live_detection) return;
+  const src = form.live_detection.value;
+  for (const el of form.querySelectorAll(".when-twitch")) el.hidden = src !== "twitch";
+  for (const el of form.querySelectorAll(".when-streamlabs")) el.hidden = src !== "streamlabs";
+  for (const el of form.querySelectorAll(".when-on")) el.hidden = src === "off";
+}
+const LIVE_FORM = document.querySelector('form[data-card="live"]');
+if (LIVE_FORM) {
+  LIVE_FORM.live_detection.addEventListener("change", () => liveFormVisibility(LIVE_FORM));
+  liveFormVisibility(LIVE_FORM);
+}
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  return `${Math.floor(sec / 3600)}:${String(Math.floor((sec % 3600) / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+function updateBadge() {
+  const b = $("live_badge");
+  if (b && !b.hidden && b.dataset.since) b.textContent = "LIVE " + fmtClock(Date.now() / 1000 - Number(b.dataset.since));
+}
+function showLive(s) {
+  const l = s.live || {}, st = s.settings || {};
+  const badge = $("live_badge");
+  if (badge) {
+    const show = Boolean(l.on) && st.live_badge !== false && l.live_for_s != null;
+    badge.hidden = !show;
+    if (show) badge.dataset.since = String(Date.now() / 1000 - l.live_for_s); else delete badge.dataset.since;
+    updateBadge();
+  }
+  const line = $("live_status");
+  if (line) {
+    line.textContent = !l.source || l.source === "off" ? "" :
+      l.problem ? `${l.problem}. Until that's fixed the box acts as if this were off.` :
+      l.on ? `Live for ${fmtDur(l.live_for_s || 0)} ✓` : "Not live";
+    line.classList.toggle("warn", Boolean(l.problem));
+  }
+  const pc = $("live_streamlabs_computer");
+  if (pc) {
+    pc.textContent = l.streamlabs_computer
+      ? `Streamlabs computer: ${l.streamlabs_computer}` + (st.streamlabs_address ? "" : " (found automatically)")
+      : "Streamlabs computer: found automatically once Streamlabs watches the stream";
+  }
+}
+setInterval(updateBadge, 1000);

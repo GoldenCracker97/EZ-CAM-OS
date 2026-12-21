@@ -250,3 +250,9 @@ def test_recordings_are_marked_live(tmp_path):
     make(tmp_path, _at(now - 3500), 1000, now - 3000)
     items = list_recordings(tmp_path, now=now, periods=[(now - 3400, now - 3300)])
     assert [i["live"] for i in items] == [True, False]
+
+
+def test_streams_are_marked_live_when_any_piece_was():
+    items = [{"name": "a.mp4", "start": "x", "start_ts": 0, "end": 600, "size": 1, "current": False, "live": False},
+             {"name": "b.mp4", "start": "y", "start_ts": 605, "end": 1200, "size": 1, "current": False, "live": True}]
+    assert group_streams(items)[0]["live"] is True
