@@ -29,7 +29,7 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     check('moving the slider makes it Custom', (await p.inputValue('#ws_preset')) === 'custom');
     let message = null;
     p.once('dialog', async (d) => { message = d.message(); await d.dismiss(); });
-    await p.click('#ws_start'); await p.waitForTimeout(500);
+    await p.click('#ws_run'); await p.waitForTimeout(500);
     check('Start warns first with the exact text', message !== null && message.includes(
       'The stream stops while videos are shrunk, about ') && message.includes(
       'Streamlabs or OBS will lose the picture and the backup recording pauses. The stream comes back by itself when the queue ends.'), String(message));

@@ -1526,3 +1526,96 @@ def test_streamlabs_computer_is_the_one_watching(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="streamlabs", streamlabs_token="t",
                                            streamlabs_address="10.0.0.5")))
     assert client.get("/api/status").json["live"]["streamlabs_computer"] == "10.0.0.5"
+
+
+# ---------- ⚠ icons and the live confirmation (v0.2.5) ----------
+
+from html.parser import HTMLParser  # noqa: E402
+
+from ezcam.apply import disruption  # noqa: E402
+from ezcam.config import KEYS  # noqa: E402
+
+
+class LabelIcons(HTMLParser):
+    """For each named setting field: whether its label holds a ⚠ icon."""
+
+    def __init__(self):
+        super().__init__()
+        self.labels, self.fields = [], {}
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "label":
+            self.labels.append({"warn": False, "names": []})
+        elif tag == "span" and "warn" in (a.get("class") or "").split() and self.labels:
+            self.labels[-1]["warn"] = True
+        elif tag in ("input", "select", "textarea") and a.get("name") in KEYS and self.labels:
+            self.labels[-1]["names"].append(a["name"])
+
+    def handle_endtag(self, tag):
+        if tag == "label" and self.labels:
+            lab = self.labels.pop()
+            for n in lab["names"]:
+                self.fields[n] = lab["warn"]
+
+
+def test_every_disruptive_setting_has_an_icon(client):
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64)", IPHONE):
+        p = LabelIcons()
+        p.feed(client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True))
+        assert len(p.fields) > 20
+        wrong = {n: has for n, has in p.fields.items() if has != (disruption(n) is not None)}
+        assert wrong == {}, wrong
+
+
+def test_disruptive_buttons_and_selects_have_icons(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    for key in ("reboot", "update", "go_back", "workspace_start", "camera_framerate", "camera", "mic"):
+        assert f'id="warn-{key}"' in page, key
+    assert 'role="tooltip"' in page
+
+
+def _live(fake, **over):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="twitch", twitch_channel="c",
+                                           twitch_client_id="i", twitch_client_secret="s", **over)))
+    fake.live = {"on": True, "since": time.time() - 60, "source": "twitch", "problem": None}
+
+
+def test_disruptive_save_refused_while_live_without_confirm(client, fake):
+    _live(fake)
+    r = client.post("/api/settings", json={"video_bitrate_mbps": "20"})
+    assert r.status_code == 409 and r.json["error"] == "She's live: confirm first"
+    assert r.json["confirm"] == "restart the stream (a few seconds without picture)"
+    assert load_saved(fake.saved).config.video_bitrate_mbps == 12 and fake.actions == []
+    _ws(fake)
+    _add(client)                                       # a shrink job waits: starting it stops the stream
+    for path, body in (("/api/reboot", {"confirm": True}), ("/api/workspace/start", {"confirm": True})):
+        r = client.post(path, json=body)
+        assert r.status_code == 409 and r.json["confirm"], path
+    assert not fake.rebooted
+
+
+def test_confirmed_save_goes_through_while_live(client, fake):
+    _live(fake)
+    r = client.post("/api/settings", json={"video_bitrate_mbps": "20", "confirm_live": True})
+    assert r.json["ok"] and load_saved(fake.saved).config.video_bitrate_mbps == 20
+    assert client.post("/api/reboot", json={"confirm": True, "confirm_live": True}).json["ok"] and fake.rebooted
+
+
+def test_no_confirmation_needed_when_not_live_or_switched_off(client, fake):
+    _live(fake)
+    assert client.post("/api/settings", json={"mic_gain_db": "3"}).json["ok"]          # not disruptive
+    _live(fake, live_confirm=False)
+    assert client.post("/api/settings", json={"video_bitrate_mbps": "15"}).json["ok"]   # switch off
+    _live(fake)
+    fake.live = {"on": False, "since": None, "source": "twitch", "problem": None}
+    assert client.post("/api/settings", json={"video_bitrate_mbps": "16"}).json["ok"]   # not live
+
+
+def test_every_id_on_the_page_is_unique(client):
+    import re as _re
+    from collections import Counter
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64)", IPHONE):
+        page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True)
+        dupes = {k: n for k, n in Counter(_re.findall(r'\sid="([^"]+)"', page)).items() if n > 1}
+        assert dupes == {}, dupes

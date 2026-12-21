@@ -7,9 +7,9 @@
       <input name="web_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
     <label class="check"><input name="remove_web_password" type="checkbox" data-clears="web_password"> Remove the page password</label>
     <label>Password for watching the stream <span id="stream_password_state" class="hint"></span>
-      <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+      {{ warn("stream_password") }} <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
     <label class="check"><input name="remove_stream_password" type="checkbox" data-clears="stream_password"> Remove the stream password</label>
-    <label class="check"><input name="stream_encryption" type="checkbox"> Encrypt the stream on the network</label>
+    <label class="check"><input name="stream_encryption" type="checkbox"> Encrypt the stream on the network {{ warn("stream_encryption") }}</label>
     <label>Setup hotspot password <span id="hotspot_password_state" class="hint"></span>
       <input name="setup_hotspot_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
     <p class="hint more">8 or more letters, numbers or . _ - (the viewer user name is ezcam). Changing the stream

@@ -1,7 +1,7 @@
 <section class="card" id="card-box" data-tab="system" data-title="Box">
   <h2>Box</h2>
   <form class="settings" data-card="box">
-    <label>Box name <input name="hostname" autocomplete="off"></label>
+    <label>Box name {{ warn("hostname") }} <input name="hostname" autocomplete="off"></label>
     <label>Page theme
       <select name="theme">
         {% for key, label in themes.items() %}<option value="{{ key }}"{% if key == theme %} selected{% endif %}>{{ label }}</option>

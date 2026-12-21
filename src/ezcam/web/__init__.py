@@ -14,7 +14,9 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
 
-from ..apply import actions_for
+from markupsafe import Markup, escape
+
+from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect
 from ..config import THEMES, Config, load_saved, parse, to_text
 from ..configsource import apply_text
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
@@ -89,8 +91,18 @@ def quiet_request_log() -> None:
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
+def warn_icon(key: str, note: str | None) -> Markup:
+    """A ⚠ that explains itself in a bubble on hover, focus or tap."""
+    if not note:
+        return Markup("")
+    return Markup('<span class="warn" tabindex="0" aria-describedby="warn-{k}">⚠'
+                  '<span class="bubble" role="tooltip" id="warn-{k}">{n}</span></span>').format(k=key, n=note)
+
+
 def create_app(system) -> Flask:
     app = Flask(__name__)
+    app.jinja_env.globals["warn"] = lambda key: warn_icon(key, disruption(key))
+    app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
     sample: dict = {"prev": None}
 
@@ -253,6 +265,32 @@ def create_app(system) -> Flask:
         before = parse(to_text(current)).warnings
         return [w.split(";")[0].strip() for w in parse(to_text(merged)).warnings if w not in before]
 
+    SEVERITY = ("network", "hostname", "stream", "pipeline")
+
+    def live_on() -> bool:
+        cfg = config()
+        return cfg.live_detection != "off" and cfg.live_confirm and bool((system.live_state() or {}).get("on"))
+
+    def live_confirm_needed(effect: str | None, data) -> tuple | None:
+        """While she's live, a request that disrupts the stream needs "confirm_live": true, which
+        the page adds after asking. A stale page can't skip the question."""
+        if not effect or not live_on() or (isinstance(data, dict) and data.get("confirm_live") is True):
+            return None
+        return jsonify({"ok": False, "error": "She's live: confirm first", "confirm": effect}), 409
+
+    def settings_effect(data: dict) -> str | None:
+        current = config()
+        effects = set()
+        for k, v in data.items():
+            old = getattr(current, k, None)
+            same = (old == v) if isinstance(v, bool) else (str(old if old is not None else "auto") == str(v))
+            if not same and disruption_effect(k):
+                effects.add(disruption_effect(k))
+        for kind in SEVERITY:          # the strongest effect is the one to say
+            if EFFECTS[kind] in effects:
+                return EFFECTS[kind]
+        return None
+
     def save(values: dict, apply: bool = True) -> dict:
         current = config()
         merged = dataclasses.replace(current, **{k: v if isinstance(v, bool) else str(v) for k, v in values.items()})
@@ -271,8 +309,12 @@ def create_app(system) -> Flask:
     @app.post("/api/settings")
     def api_settings():
         data = request.get_json(silent=True)
+        confirmed = isinstance(data, dict) and data.pop("confirm_live", None) is True
         if not isinstance(data, dict) or not data or set(data) - SETTINGS_KEYS or not clean(data):
             return jsonify({"ok": False, "error": "Unknown or missing settings"}), 400
+        refused = live_confirm_needed(settings_effect(data), {"confirm_live": confirmed})
+        if refused:
+            return refused
         result = save(data)
         return jsonify(result), 200 if result["ok"] else 400
 
@@ -298,6 +340,9 @@ def create_app(system) -> Flask:
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["reboot"][1], data)
+        if refused:
+            return refused
         event("Restart requested on the status page")
         system.reboot_soon()
         return jsonify({"ok": True})
@@ -337,6 +382,9 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "An update is already being installed."}), 409
         if not state["can_install"]:
             return jsonify({"ok": False, "error": state["reason"] or "There is no update to install."}), 409
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["update"][1], data)
+        if refused:
+            return refused
         event("Update requested on the status page")
         system.start_update_install()
         return jsonify({"ok": True})
@@ -356,6 +404,9 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "That version is not offered. Press Check now and try again."}), 409
         if state["booted"] and state["accepted"] != state["booted"]:
             return jsonify({"ok": False, "error": ON_TRIAL}), 409
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["go_back"][1], data)
+        if refused:
+            return refused
         event(f"Going back to {version} requested on the status page")
         system.start_go_back(version)
         return jsonify({"ok": True})
@@ -377,6 +428,9 @@ def create_app(system) -> Flask:
             fps = int(value)
         else:
             return jsonify({"ok": False, "error": "Choose Automatic or 24 to 60"}), 400
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["camera_framerate"][1], data)
+        if refused:
+            return refused
         if not system.set_camera_framerate(fps):
             return jsonify({"ok": False, "error": "No camera is streaming"}), 409
         system.run_actions(["pipeline"], config())
@@ -460,6 +514,9 @@ def create_app(system) -> Flask:
         s = system.sync_state()
         if s.get("state") != "done" or not isinstance(s.get("suggested_ms"), int):
             return jsonify({"ok": False, "error": "There is no measured result to use."}), 409
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["sync_apply"][1], request.get_json(silent=True))
+        if refused:
+            return refused
         if system.set_camera_audio_delay(s["suggested_ms"]):      # kept for the camera in use
             system.run_actions(["pipeline"], config())
             event(f"Lip-sync test: sound delay for this camera set to {s['suggested_ms']} ms "
@@ -609,6 +666,10 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
         if update_state()["phase"] in UPDATE_BUSY_PHASES:
             return jsonify({"ok": False, "error": "Not while an update is being installed."}), 409
+        if any(not ws.is_join(j["settings"]) for j in system.workspace_queue().load() if j["state"] == "waiting"):
+            refused = live_confirm_needed(DISRUPTIVE_BUTTONS["workspace_start"][1], data)
+            if refused:
+                return refused
         event("Workspace queue started on the status page")
         system.start_workspace()
         return jsonify({"ok": True})

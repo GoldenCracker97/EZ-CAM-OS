@@ -2,11 +2,11 @@
   <h2>Update</h2>
   <p id="update_installed">Checking the installed version…</p>
   <p id="update_latest" class="hint"></p>
-  <button id="update_install" type="button" hidden>Install update</button>
+  <button id="update_install" type="button" hidden>Install update</button> {{ warn_button("update") }}
   <button id="update_check" type="button" class="quiet">Check now</button>
   <p id="update_result" class="hint"></p>
   <div id="go_back" hidden>
-    <p><button id="go_back_previous" type="button" class="quiet" hidden></button></p>
+    <p><button id="go_back_previous" type="button" class="quiet" hidden></button> {{ warn_button("go_back") }}</p>
     <p id="go_back_older_row" hidden><label>Install an older version
       <select id="go_back_older"></select></label>
       <button id="go_back_install" type="button" class="quiet">Install it</button></p>

@@ -228,3 +228,15 @@ form.settings.unsaved .save-result { color: var(--warn); }
 .badge.live { background: #c8102e; color: #fff; border-color: transparent; opacity: 1; }
 fieldset.when-on { border: 1px solid var(--line, #8884); border-radius: .5rem; padding: .5rem .75rem; margin: .5rem 0; }
 .when-twitch[hidden], .when-streamlabs[hidden], .when-on[hidden] { display: none; }
+
+/* ---------- ⚠ next to disruptive settings: a bubble explains it ---------- */
+.warn { position: relative; display: inline-block; margin: 0 .25rem; color: #b26b00; cursor: help;
+        font-weight: 600; line-height: 1; }
+.warn .bubble { display: none; position: absolute; z-index: 60; bottom: calc(100% + .45rem); left: -.6rem;
+                width: max-content; max-width: min(20rem, 80vw); padding: .55rem .7rem; border-radius: .5rem;
+                background: var(--card, #fff); color: var(--text, #222); border: 1px solid #b26b00;
+                box-shadow: 0 4px 16px #0003; font-size: .85rem; font-weight: 400; line-height: 1.35;
+                text-align: left; white-space: normal; text-transform: none; letter-spacing: normal; }
+.warn:hover .bubble, .warn:focus-visible .bubble, .warn.open .bubble { display: block; }
+.warn.left .bubble { left: auto; right: -.6rem; }
+.warn.below .bubble { bottom: auto; top: calc(100% + .45rem); }

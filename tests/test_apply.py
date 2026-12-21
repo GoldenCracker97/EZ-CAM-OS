@@ -95,3 +95,23 @@ def test_settings_that_restart_the_stream_say_it_was_on_purpose(tmp_path, monkey
         apply.run_actions(actions, Config(), run=lambda *a, **k: None)
         assert marker.exists()
         marker.unlink()
+
+
+# ---------- what each setting disrupts: the ⚠ icons and the live confirmation (v0.2.5) ----------
+
+from ezcam.apply import DISRUPTIVE_BUTTONS, disruption, disruption_effect  # noqa: E402
+
+
+def test_icon_notes_match_the_design():
+    assert disruption("video_bitrate_mbps").startswith("Saving this restarts the stream.")
+    assert disruption("camera").startswith("Saving this restarts the stream.")
+    assert disruption("hostname").endswith("The box's name is part of the stream address, so update the address in Streamlabs or OBS.")
+    assert disruption("wifi_ssid").startswith("Saving this reconnects the box's WiFi.")
+    assert disruption("srt_latency_ms").startswith("Saving this restarts the stream server.")
+    assert disruption("stream_password").endswith("so update it in Streamlabs or OBS.")
+    for quiet in ("mic_gain_db", "mic_muted", "twitch_mode", "theme", "web_password", "setup_hotspot_password",
+                  "live_detection", "recording_max_gb"):
+        assert disruption(quiet) is None, quiet
+    assert disruption_effect("video_bitrate_mbps") == "restart the stream (a few seconds without picture)"
+    assert DISRUPTIVE_BUTTONS["reboot"][1] == "restart the box (about 30 seconds without a stream)"
+    assert set(DISRUPTIVE_BUTTONS) >= {"reboot", "update", "go_back", "workspace_start", "sync_apply", "camera_framerate"}

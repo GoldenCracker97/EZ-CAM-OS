@@ -1,5 +1,25 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+
+// While she's live the box refuses a disruptive change until the page has asked: it answers 409
+// with what the change would do; ask, and send it again with confirm_live.
+const rawFetch = window.fetch.bind(window);
+window.fetch = async (url, opts = {}) => {
+  const res = await rawFetch(url, opts);
+  if (res.status !== 409 || !opts || opts.method !== "POST") return res;
+  let j;
+  try { j = await res.clone().json(); } catch (e) { return res; }
+  if (!j || !j.confirm) return res;
+  if (!confirm(`She's live. This will ${j.confirm}. Continue?`)) {
+    return new Response(JSON.stringify({ok: false, error: "Not changed: she's live."}),
+                        {status: 409, headers: {"Content-Type": "application/json"}});
+  }
+  let body = {};
+  try { body = opts.body ? JSON.parse(opts.body) : {}; } catch (e) { return res; }
+  body.confirm_live = true;
+  const headers = Object.assign({}, opts.headers || {}, {"Content-Type": "application/json"});
+  return rawFetch(url, Object.assign({}, opts, {headers, body: JSON.stringify(body)}));
+};
 let settingsLoaded = false;
 let loadedSettings = null;
 let lastDevices = null;      // the device names from the last status, to notice plugging   // what the box had saved when the form was filled in
@@ -18,6 +38,7 @@ function showTab(name, remember = true) {
     $("panel-" + t).hidden = t !== t0;
   }
   document.body.dataset.tab = t0;
+  setTimeout(() => { if (window.placeAllBubbles) placeAllBubbles(); }, 50);
   if (t0 === "camera") loadCameraControls();
   if (window.EZ_VIEW_CARD) window.EZ_VIEW_CARD(t0, card);       // the phone page opens the card full-screen
   else if (card && $("card-" + card) && !$("card-" + card).hidden) {
@@ -734,6 +755,7 @@ if (document.body.dataset.view === "phone") {
   }
 
   function openCard(name) {
+    setTimeout(() => { if (window.placeAllBubbles) placeAllBubbles(); }, 50);   // the card is on screen by then
     const card = $("card-" + name);
     if (!card) return closeCard();
     if (open && open !== card) closeCard();
@@ -919,9 +941,9 @@ if ($("card-workspace")) {
     const seconds = waiting.reduce((n, j) => n + (j.trim[1] - j.trim[0]) /
       ((j.settings.preset === "join" ? ws.speed.join : ws.speed.shrink) || (j.settings.preset === "join" ? 20 : 1.5)), 0);
     const shrinking = waiting.some((j) => j.settings.preset !== "join");
-    $("ws_start").disabled = !waiting.length || !!ws.busy;
-    $("ws_start").dataset.time = fmtDur(seconds);
-    $("ws_start_text").textContent = !waiting.length ? "" :
+    $("ws_run").disabled = !waiting.length || !!ws.busy;
+    $("ws_run").dataset.time = fmtDur(seconds);
+    $("ws_run_text").textContent = !waiting.length ? "" :
       `≈ ${fmtDur(seconds)}` + (shrinking ? ", the stream stops" : ", the stream keeps running");
   }
   function savedRows() {
@@ -995,8 +1017,8 @@ if ($("card-workspace")) {
     } catch (e) { $("ws_result").textContent = "Could not reach the box."; }
     loadWorkspace();
   });
-  $("ws_start").addEventListener("click", async () => {
-    let question = `The stream stops while videos are shrunk, about ${$("ws_start").dataset.time}. Streamlabs or OBS will lose the ` +
+  $("ws_run").addEventListener("click", async () => {
+    let question = `The stream stops while videos are shrunk, about ${$("ws_run").dataset.time}. Streamlabs or OBS will lose the ` +
       "picture and the backup recording pauses. The stream comes back by itself when the queue ends.";
     if (window.lastStatus && window.lastStatus.streamlabs_connected) question = "Streamlabs or OBS is watching the stream right now.\n\n" + question;
     if (!ws.queue.some((j) => j.state === "waiting" && j.settings.preset !== "join")) question = "Start the queue? Joining doesn't stop the stream.";
@@ -1004,8 +1026,8 @@ if ($("card-workspace")) {
     try {
       const r = await (await fetch("/api/workspace/start", {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({confirm: true})})).json();
-      $("ws_start_text").textContent = r.ok ? "Started." : r.error;
-    } catch (e) { $("ws_start_text").textContent = "Could not reach the box."; }
+      $("ws_run_text").textContent = r.ok ? "Started." : r.error;
+    } catch (e) { $("ws_run_text").textContent = "Could not reach the box."; }
     setTimeout(loadWorkspace, 1500);
   });
   loadWorkspace();
@@ -1060,3 +1082,46 @@ function showLive(s) {
   }
 }
 setInterval(updateBadge, 1000);
+
+
+// ---------- ⚠ bubbles: hover or focus on a computer, tap on a phone; kept on screen ----------
+function placeBubble(w) {
+  const b = w.querySelector(".bubble");
+  if (!b || !w.getClientRects().length) return;      // not on screen right now
+  const shown = getComputedStyle(b).display !== "none";
+  if (!shown) Object.assign(b.style, {display: "block", visibility: "hidden"});   // measure it unseen
+  w.classList.remove("left", "below");
+  b.style.maxWidth = "";
+  const icon = w.getBoundingClientRect(), width = b.getBoundingClientRect().width;
+  const roomRight = window.innerWidth - (icon.left - 10) - 6, roomLeft = icon.right + 10 - 6;
+  if (width > roomRight) {
+    if (width <= roomLeft || roomLeft > roomRight) w.classList.add("left");
+    const room = w.classList.contains("left") ? roomLeft : roomRight;
+    if (width > room) b.style.maxWidth = Math.max(140, room) + "px";     // narrower, taller: stays on screen
+  }
+  if (b.getBoundingClientRect().top < 6) w.classList.add("below");
+  if (!shown) Object.assign(b.style, {display: "", visibility: ""});
+}
+// Placed ahead of time too: a card can open right under a resting finger or pointer, with no
+// hover event to place the bubble first.
+window.placeAllBubbles = placeAllBubbles;
+function placeAllBubbles() { for (const w of document.querySelectorAll(".warn")) placeBubble(w); }
+window.addEventListener("resize", placeAllBubbles);
+window.addEventListener("hashchange", () => setTimeout(placeAllBubbles, 50));
+setTimeout(placeAllBubbles, 300);
+function closeBubbles(except) {
+  for (const w of document.querySelectorAll(".warn.open")) if (w !== except) w.classList.remove("open");
+}
+for (const w of document.querySelectorAll(".warn")) {
+  w.addEventListener("mouseenter", () => placeBubble(w));
+  w.addEventListener("focus", () => placeBubble(w));
+  w.addEventListener("click", (e) => {
+    e.preventDefault();                   // inside a label: don't touch the field
+    e.stopPropagation();
+    const open = !w.classList.contains("open");
+    closeBubbles(w);
+    w.classList.toggle("open", open);
+    if (open) placeBubble(w);
+  });
+}
+document.addEventListener("click", () => closeBubbles(null));
