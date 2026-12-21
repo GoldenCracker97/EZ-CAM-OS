@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-import time
 from pathlib import Path
 
 from .modes import Mode
@@ -67,14 +66,11 @@ def corner_xy(corner: str, out_w: int, out_h: int, w: int, h: int) -> tuple[int,
     return x, y
 
 
-def extra_inputs(extras: Extras, fps: float, input_formats: dict, start: float | None = None) -> list[str]:
+def extra_inputs(extras: Extras, fps: float, input_formats: dict) -> list[str]:
     """FFmpeg input arguments for the extras, in the order the graph expects (after the mic).
 
-    start: the wall clock now. The cameras' frames carry wall-clock times (-ts mono2abs); a
-    picture would start at 0 and the overlay would wait for it to catch up (forever, in
-    practice), so each picture is shifted to start at the same clock.
-    """
-    t0 = f"{(time.time() if start is None else start):.3f}"
+    Pictures keep their own clock: FFmpeg starts every input at 0 by itself (a picture shifted
+    to the wall clock made the card wait forever)."""
     args = []
     if extras.pip_dev and extras.pip_mode:
         m = extras.pip_mode
@@ -85,9 +81,9 @@ def extra_inputs(extras: Extras, fps: float, input_formats: dict, start: float |
                  "-i", extras.pip_dev]
     rate = format(fps, "g")
     if extras.logo_path:
-        args += ["-itsoffset", t0, "-framerate", rate, "-i", extras.logo_path]   # read once: see the loop filter
+        args += ["-framerate", rate, "-i", extras.logo_path]          # read once: see the loop filter
     if extras.brb_path:
-        args += ["-itsoffset", t0, "-framerate", rate, "-i", extras.brb_path]
+        args += ["-framerate", rate, "-i", extras.brb_path]
     return args
 
 
@@ -127,15 +123,17 @@ def build_video_graph(main_chain: list[str], vaapi: bool, out_w: int, out_h: int
         lw = _even(out_w * extras.logo_size_pct / 100)
         lh = _even(lw * ih / iw)
         x, y = corner_xy(extras.logo_corner, out_w, out_h, lw, lh)
-        up = ",hwupload" if vaapi else ""      # before the loop: uploaded once, then repeated on the chip
-        parts.append(f"[{idx}:v]scale={lw}:{lh},format=rgba{up},loop=loop=-1:size=1[logo]")
+        # Repeated in plain memory, then uploaded each frame: a picture repeated after its upload
+        # to the graphics chip never produced video on a real box (Celeron J4005, iHD driver).
+        up = ",hwupload" if vaapi else ""
+        parts.append(f"[{idx}:v]scale={lw}:{lh},format=rgba,loop=loop=-1:size=1{up}[logo]")
         step(f"{{IN}}[logo]{overlay}=x={x}:y={y}{{OUT}}")
         idx += 1
     tail = "" if vaapi else ",format=yuv420p"
     if extras.brb_path:
         fmt = "nv12" if vaapi else "yuv420p"
         up = ",hwupload" if vaapi else ""
-        parts.append(f"[{idx}:v]scale={out_w}:{out_h},format={fmt}{up},loop=loop=-1:size=1[card]")
+        parts.append(f"[{idx}:v]scale={out_w}:{out_h},format={fmt},loop=loop=-1:size=1{up}[card]")
         if not vaapi:
             step("{IN}format=yuv420p{OUT}")
         ctl = f"tcp\\\\://127.0.0.1\\\\:{VIDEO_CONTROL_PORT}"
