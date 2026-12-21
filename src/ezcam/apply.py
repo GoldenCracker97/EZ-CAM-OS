@@ -112,6 +112,8 @@ def mark_restart_asked() -> None:
 def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
     if "pipeline" in actions or "stream" in actions:   # the stream server's restart restarts the stream too
         mark_restart_asked()
+    if "stream" in actions or "ssh" in actions:      # stream ports or SSH change what the firewall lets in
+        run(["systemctl", "--no-block", "restart", "ezcam-firewall.service"])
     if "network" in actions:
         from .network import apply_network
 

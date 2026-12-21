@@ -1,0 +1,14 @@
+[Unit]
+Description=EZCam: firewall (only the ports in use)
+DefaultDependencies=no
+After=local-fs.target data.mount ezcam-config.service
+Wants=network-pre.target
+Before=network-pre.target mediamtx.service ezcam-web.service ezcam-netwatch.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m ezcam.firewall
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

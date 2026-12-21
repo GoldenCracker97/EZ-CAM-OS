@@ -413,3 +413,14 @@ def test_workspace_recovery_runs_at_boot():
     preset = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
     assert "enable ezcam-workspace-recover.service\n" in preset
     assert "ezcam-workspace.service" not in preset          # the queue only runs when the user starts it
+
+
+def test_firewall_unit_runs_before_services():
+    unit = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-firewall.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.firewall\n" in unit
+    assert "Before=network-pre.target" in unit and "Wants=network-pre.target" in unit
+    assert "mediamtx.service" in unit and "ezcam-web.service" in unit
+    preset = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
+    assert "enable ezcam-firewall.service\n" in preset
+    conf = (ROOT / "os/system/mkosi.conf").read_text()
+    assert "nftables" in conf

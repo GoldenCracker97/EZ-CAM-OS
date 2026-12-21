@@ -41,11 +41,15 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ctl = HotspotController()
     linked = None
+    firewall_hotspot = None
     sync_connections(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]),
                      bool(load_saved(SAVED_CONFIG).config.wifi_ssid))
     while True:
         devices = _out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
         hotspot = parse_hotspot_active(devices)
+        if hotspot != firewall_hotspot:              # the hotspot needs DHCP and DNS let in; normal WiFi doesn't
+            subprocess.run(["systemctl", "--no-block", "restart", "ezcam-firewall.service"])
+            firewall_hotspot = hotspot
         iface = wifi_interface(devices)
         clients = count_stations(_out(["iw", "dev", iface, "station", "dump"])) if (hotspot and iface) else 0
         configured = bool(load_saved(SAVED_CONFIG).config.wifi_ssid)
@@ -58,6 +62,8 @@ def main() -> int:
         if action == "start_hotspot":
             event("No network: starting the EZCam-Setup hotspot", "warning")
             subprocess.run(["nmcli", "--wait", "15", "connection", "up", HOTSPOT_ID])
+            subprocess.run(["systemctl", "--no-block", "restart", "ezcam-firewall.service"])
+            firewall_hotspot = True
         elif action == "stop_hotspot":
             event("Stopping the setup hotspot")
             subprocess.run(["nmcli", "connection", "down", HOTSPOT_ID])
