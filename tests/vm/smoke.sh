@@ -90,11 +90,14 @@ done
 [[ "$reply" == "RTSP/1.0 401 Unauthorized" ]] || { echo "FAIL: encrypted stream port did not refuse a viewer without the password (got: $reply)"; fail=1; }
 plain=$(printf 'OPTIONS rtsp://127.0.0.1:18554/camera RTSP/1.0\r\nCSeq: 1\r\n\r\n' | timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18554 && cat >&3 && head -c 8 <&3' 2>/dev/null || true)
 [[ -z "$plain" ]] || { echo "FAIL: the unencrypted stream port still answers"; fail=1; }
-# The preview port must ask for the stream password too, and accept the right one.
-preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/camera/ || true)
-[[ "$preview" == 401 ]] || { echo "FAIL: the preview port did not ask for the stream password (got: $preview)"; fail=1; }
-preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -u 'ezcam:Smoke-Test_1.pw' https://127.0.0.1:18889/camera/ || true)
-[[ "$preview" == 200 ]] || { echo "FAIL: the preview port refused the right stream password (got: $preview)"; fail=1; }
+# The preview port must ask for the stream password too, and accept the right one: the stream
+# itself and the page's preview with sound.
+for p in camera preview; do
+  preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/$p/ || true)
+  [[ "$preview" == 401 ]] || { echo "FAIL: the preview port did not ask for the stream password on /$p (got: $preview)"; fail=1; }
+  preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -u 'ezcam:Smoke-Test_1.pw' https://127.0.0.1:18889/$p/ || true)
+  [[ "$preview" == 200 ]] || { echo "FAIL: the preview port refused the right stream password on /$p (got: $preview)"; fail=1; }
+done
 # The boot partition must not be mounted while the box runs (the updater opens it itself).
 if curl -s -m 30 http://127.0.0.1:18080/api/logs/download | grep -E "(boot|efi)\.(auto)?mount"; then
   echo "FAIL: the system mounted the boot partition by itself"; fail=1
@@ -140,6 +143,14 @@ srt_frames=${srt_frames:-0}
 srt_need=$(python3 -c "print(int(0.8 * $fps * $srt_s))")
 echo "    over SRT the viewer got $srt_frames frames (needs at least $srt_need)"
 (( srt_frames >= srt_need )) || { echo "FAIL: the stream could not be watched over SRT"; exit 1; }
+# The page's preview with sound: made on demand for its first viewer, picture copied, sound in
+# Opus, and the stream itself must not notice.
+starts_before=$(timeline | grep -c "Stream starting" || true)
+codecs=$(timeout 60 ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name -of csv=p=0 \
+  "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/preview" | sort | tr '\n' ' ' || true)
+echo "    preview with sound: $codecs"
+[[ "$codecs" == *h264* && "$codecs" == *opus* ]] || { echo "FAIL: the preview with sound did not start"; exit 1; }
+(( $(timeline | grep -c "Stream starting" || true) == starts_before )) || { echo "FAIL: the preview restarted the stream"; exit 1; }
 # A viewer was connected for 15 minutes, so the backup recording ran.
 recs=$(curl -s -m 10 http://127.0.0.1:18080/api/recordings | jq '[.files[] | select(.size > 0)] | length')
 echo "    backup recordings on the box: $recs"

@@ -148,7 +148,7 @@ def create_app(system) -> Flask:
         return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
                                tab_cards=TAB_CARDS, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
-                               preview_url=f"{scheme}://{bare_host()}:8889/camera",
+                               preview_url=f"{scheme}://{bare_host()}:8889/preview",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,

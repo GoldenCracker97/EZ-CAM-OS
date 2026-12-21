@@ -153,7 +153,7 @@ If you try other hardware, the **Download logs** file on the status page lists e
 
 1. Plug the camera (or capture device), the mic and your settings stick into the box.
 2. Turn the camera on and plug in the box's power.
-3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi: the status page shows a live preview and the exact stream address to use. The preview has no sound; the microphone is in the stream itself.
+3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi: the status page shows a live preview and the exact stream address to use. The preview starts muted; press its speaker to hear the microphone.
 
 The box remembers its settings, so you can take the settings stick out once it's running. It keeps them through restarts until you plug in a stick with a new `ezcam.conf`.
 
@@ -327,6 +327,8 @@ The stream address changes with these settings. The status page always shows the
 Replace `PASSWORD` with your stream password. Keep `rtsp_transport=tcp` in the FFmpeg Options.
 
 With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. With encryption, the browser warns once about the box's own certificate; that is expected, because the box makes its certificate itself.
+
+The preview has its own sound: browsers can't play the stream's AAC sound, so while someone watches the preview the box makes a copy of the picture with the sound in Opus (about 1% of the processor). It stops about 15 seconds after the last preview closes, needs the same stream password, and never touches the stream that Streamlabs, OBS, SRT and recordings get.
 
 The **Passwords** card on the **System** tab lists which of these are still open, and a dot on the tab shows that something is.
 

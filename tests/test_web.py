@@ -247,7 +247,7 @@ def test_status_page_by_hostname(client, fake):
 
 def test_status_page_normally(client):
     r = client.get("/", headers={"Host": "192.168.1.50"})
-    assert b"Stream address" in r.data and b"192.168.1.50:8889/camera" in r.data
+    assert b"Stream address" in r.data and b"192.168.1.50:8889/preview" in r.data
 
 
 def test_captive_probe_redirects(client, fake):
@@ -382,20 +382,20 @@ def test_status_page_has_restart_button(client):
 
 def test_preview_is_embedded_when_stream_is_open(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'<iframe src="http://192.168.1.50:8889/camera"' in page
+    assert b'<iframe src="http://192.168.1.50:8889/preview"' in page
 
 
 def test_preview_is_a_link_when_stream_is_protected(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1", stream_encryption=True)))
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b"<iframe" not in page and b'href="https://192.168.1.50:8889/camera"' in page
+    assert b"<iframe" not in page and b'href="https://192.168.1.50:8889/preview"' in page
     assert b"My-Stream_Pass.1" not in page and b"ezcam" in page
 
 
 def test_password_only_preview_link_stays_http(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'href="http://192.168.1.50:8889/camera"' in page
+    assert b'href="http://192.168.1.50:8889/preview"' in page
 
 
 def test_status_never_returns_the_stream_password(client, fake):
@@ -613,8 +613,8 @@ def test_changes_refused_from_other_names(client, fake, host):
     assert not fake.saved.exists() and not getattr(fake, "rebooted", False)
 
 
-def test_page_says_the_preview_has_no_sound(client, fake):
-    note = "The preview has no sound"
+def test_page_says_how_to_hear_the_preview(client, fake):
+    note = "For sound, press the speaker on the preview"
     assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
     assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)   # protected preview too
