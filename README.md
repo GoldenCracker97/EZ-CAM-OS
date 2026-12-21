@@ -128,6 +128,9 @@ If you try other hardware, the **Download logs** file on the status page lists e
 3. Plug in the installer stick. Turn the box on and press **F10** (or **F7** / **F12**; it depends on the model) for the boot menu. Choose the USB stick.
 4. The installer starts on its own and shows its progress. It asks no questions. After a few minutes it says **"Done. Remove the USB stick, then power the box back on."** and switches off.
 5. Remove the installer stick. You can unplug the screen and keyboard now. You won't need them again.
+6. Optional, for a quicker start: back in the BIOS, turn on **Fast Boot** (it skips the BIOS's own hardware scan,
+   a few seconds). Do this only after installing: with Fast Boot on, some BIOSes skip USB sticks at power-on, so
+   turn it off again before booting an installer stick. Settings sticks still work, since the box itself reads them.
 
 ### 3. Make your settings stick
 
@@ -212,7 +215,7 @@ If the chosen microphone is unplugged, the box switches back to the automatic ch
 
 A webcam needs a moment to capture and compress each picture, while a USB mic delivers sound almost at once, so the sound can come slightly **before** the picture. The box times every picture from the moment the camera took it, and since v0.1.9 the stream server passes the box's own timing on to Streamlabs and OBS unchanged. Before, it stamped packets on arrival, which could shift the sound by about a fifth of a second.
 
-**Let the box measure it:** open **http://ezcam.local/sync** on your phone, turn its sound up, hold the screen toward the camera close to the mic, and press **Start**. The phone flashes and beeps for about 25 seconds. The box watches its own stream for the flashes, listens for the beeps, and offers the matching **Sound delay**. It's good to a few tens of milliseconds. You can also set it by hand under **Camera → Video** (`audio_delay_ms`).
+**Let the box measure it:** open **http://ezcam.local/sync** on your phone, turn its sound up, hold the screen toward the camera close to the mic, and press **Start**. The phone flashes and beeps for about 30 seconds. The box watches its own stream for the flashes, listens for the beeps, and offers the matching **Sound delay**. It's good to a few tens of milliseconds. The box records its own stream for 30 seconds first and measures the recording afterwards, so a busy box can't miss flashes, and stray sounds or flashes are left out. **Use this delay** keeps the result for the camera in use: each camera remembers its own sound delay, and switching cameras applies it by itself. You can also set it by hand under **Camera → Video** (`audio_delay_ms`).
 
 The **Microphone** card on the **Live** tab shows the level as you speak (the bar turns red when it's too loud), with **Mute** and a **Gain** slider. Both change the stream at once, without a restart. If an unmuted microphone stays silent for a minute while streaming, the Status card and the timeline say so.
 
@@ -241,7 +244,7 @@ The box keeps the stream on its own drive, so nothing is lost if the network or 
 
 A tenth of the drive is always left free, oldest files first.
 
-**Recordings** shows a meter of the drive's space (recordings, other, free), the **space available for recordings** with about how many hours it holds at your current bitrate, and whether the hours you keep fit (right beside the recording settings). It lists the files with **Download** links; they play in VLC or any video player. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
+**Recordings** shows a meter of the drive's space (recordings, other, free), the **space available for recordings** with about how many hours it holds at your current bitrate, and whether the hours you keep fit (right beside the recording settings). It lists the files with **Download** and **Delete** buttons, and **Delete all recordings** clears them (the file being recorded right now is kept); they play in VLC or any video player. A file's size follows the video bitrate: at 30 Mbps a 10-minute file is about 2.3 GB, at 12 Mbps about 0.9 GB. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
 
 ### Picture extras
 

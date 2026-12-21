@@ -422,7 +422,12 @@ def create_app(system) -> Flask:
         s = system.sync_state()
         if s.get("state") != "done" or not isinstance(s.get("suggested_ms"), int):
             return jsonify({"ok": False, "error": "There is no measured result to use."}), 409
-        out = save({"audio_delay_ms": str(s["suggested_ms"])})
+        if system.set_camera_audio_delay(s["suggested_ms"]):      # kept for the camera in use
+            system.run_actions(["pipeline"], config())
+            event(f"Lip-sync test: sound delay for this camera set to {s['suggested_ms']} ms "
+                  f"(measured {s['offset_ms']} ms)")
+            return jsonify({"ok": True})
+        out = save({"audio_delay_ms": str(s["suggested_ms"])})    # no camera: the general setting
         if out.get("ok"):
             event(f"Lip-sync test: sound delay set to {s['suggested_ms']} ms (measured {s['offset_ms']} ms)")
         return jsonify(out), 200 if out.get("ok") else 400
@@ -486,6 +491,34 @@ def create_app(system) -> Flask:
     def api_recordings():
         disk = system.disk()
         return jsonify({"files": system.recordings(), "disk": disk, "estimate": estimate(disk, config())})
+
+    @app.post("/api/recordings/delete")
+    def api_recordings_delete():
+        """Delete chosen recordings, or all of them; never the one being written."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        listed = system.recordings()
+        current = {f["name"] for f in listed if f.get("current")}
+        if data.get("all") is True:
+            names = [f["name"] for f in listed if RECORDING_NAME.match(f["name"])]
+        else:
+            names = data.get("names")
+            if (not isinstance(names, list) or not names
+                    or not all(isinstance(n, str) and RECORDING_NAME.match(n) for n in names)):
+                return jsonify({"ok": False, "error": "Choose recordings by name"}), 400
+        deleted = 0
+        for name in names:
+            if name in current:
+                continue                        # still being written
+            try:
+                (system.recordings_dir() / name).unlink()
+                deleted += 1
+            except FileNotFoundError:
+                pass
+        if deleted:
+            event(f"Recordings: {deleted} deleted on the status page")
+        return jsonify({"ok": True, "deleted": deleted})
 
     @app.get("/recordings/<name>")
     def recording_file(name: str):

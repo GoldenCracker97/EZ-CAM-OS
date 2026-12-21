@@ -17,13 +17,13 @@ from typing import Callable
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
 from .audio import audio_filter
-from .camctl import apply_saved, camera_key, hold_frame_rate, saved_framerate
+from .camctl import apply_saved, camera_key, hold_frame_rate, saved_audio_delay, saved_framerate
 from .graph import DEFAULT_BRB, Extras, png_size
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
 from .mediamtx import publish_url
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, ENCODER_CACHE, EXTRAS_STATE, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
+from .paths import (BRB_STATE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
                     PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
@@ -50,6 +50,7 @@ def plan_pipeline(
     brb_on: bool = False,
     hevc_slow: bool = False,
     camera_framerate: Callable[[str], int | None] = lambda key: None,
+    camera_audio_delay: Callable[[str], int | None] = lambda key: None,
 ) -> PipelinePlan:
     """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
     camera, fallback = select_camera(cameras, cfg.camera)
@@ -80,6 +81,9 @@ def plan_pipeline(
         return PipelinePlan(None, state)
     modes, interlaced = query_modes(camera.dev)
     own = camera_framerate(camera.id.split("@")[0])      # this camera's own frame rate, if it has one
+    own_delay = camera_audio_delay(camera.id.split("@")[0])  # and its own sound delay
+    delay = own_delay if own_delay is not None else cfg.audio_delay_ms
+    state["audio_delay_ms"] = delay
     framerate = own if own is not None else cfg.framerate
     state["framerate_auto"] = framerate is None
     if own is not None:
@@ -112,7 +116,7 @@ def plan_pipeline(
         m = extras.pip_mode
         state["pip"] = {"name": extras.pip_name, "width": m.width, "height": m.height, "fps": m.fps}
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
-                               url=publish_url(cfg), audio_delay_ms=cfg.audio_delay_ms, codec=state["codec"],
+                               url=publish_url(cfg), audio_delay_ms=delay, codec=state["codec"],
                                audio_filter=audio_filter(cfg), extras=extras)
     return PipelinePlan(cmd, state)
 
@@ -130,16 +134,41 @@ def query_modes(dev: str) -> tuple[list[Mode], bool]:
     return parse_formats(formats.stdout), parse_interlaced(current.stdout)
 
 
+def encoder_key() -> str:
+    """What the graphics-chip check depends on: this version (its drivers), the kernel and the
+    chip itself. A kept result is reused only while all three are the same."""
+    build = read_json(Path("/usr/lib/ezcam/build.json"), {})
+    dev = Path("/sys/class/drm") / Path(RENDER_NODE).name / "device"
+    try:
+        chip = f"{(dev / 'vendor').read_text().strip()}:{(dev / 'device').read_text().strip()}"
+    except OSError:
+        chip = "none"
+    return f"{build.get('version', 'dev')}|{os.uname().release}|{chip}"
+
+
 def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> EncoderChoice:
     cached = read_json(ENCODER_CACHE, {})
     if cached.get("kind") in ("vaapi", "software"):
         return from_dict(cached)
+    # A hardware result from an earlier start of this same version, kernel and chip: no need to
+    # probe again (saves about 1.5 s before the stream starts). Never a software one, below.
+    kept = read_json(ENCODER_KEPT, {})
+    if (isinstance(kept, dict) and kept.get("key") == encoder_key() and exists(RENDER_NODE)
+            and (kept.get("choice") or {}).get("kind") == "vaapi"):
+        choice = from_dict(kept["choice"])
+        write_json_atomic(ENCODER_CACHE, to_dict(choice))
+        return choice
     # Right after power-on the graphics driver may still be loading; probing too
     # early would lock in software encoding until the next reboot.
     while not exists(RENDER_NODE) and now() < GPU_BOOT_WINDOW_S:
         sleep(1)
     choice = probe()
     write_json_atomic(ENCODER_CACHE, to_dict(choice))
+    if choice.kind == "vaapi":                   # a software result may only mean the driver was late
+        try:
+            write_json_atomic(ENCODER_KEPT, {"key": encoder_key(), "choice": to_dict(choice)})
+        except OSError:
+            pass
     if choice.kind == "vaapi":
         log.info("Encoder: vaapi (driver %s), JPEG decoding: %s, HEVC: %s", choice.driver,
                  "yes" if choice.mjpeg_hw_decode else "no", "yes" if choice.hevc else "no")
@@ -276,7 +305,8 @@ def main() -> int:
         wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
                              want_extras=guard_extras(wanted), brb_on=bool(read_json(BRB_STATE, {}).get("on")),
-                             hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate)
+                             hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate,
+                             camera_audio_delay=saved_audio_delay)
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:

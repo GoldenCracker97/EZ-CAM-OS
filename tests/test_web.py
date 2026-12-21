@@ -95,6 +95,12 @@ class FakeSystem:
     def set_camera_framerate(self, value):
         return False
 
+    def camera_audio_delay(self):
+        return None
+
+    def set_camera_audio_delay(self, ms):
+        return False
+
     def twitch_control(self):
         return getattr(self, "_twitch", {"manual": False, "stop_backup": 0})
 
@@ -1047,13 +1053,23 @@ def test_sync_page_for_the_phone(client):
     assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and "AudioContext" in page
 
 
-def test_sync_measurement_start_status_and_apply(client, fake):
+def test_sync_measurement_start_status_and_apply_for_this_camera(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", audio_delay_ms=100)))
-    started = []
+    started, delays = [], []
     fake.start_sync = lambda cfg: started.append(cfg.audio_delay_ms) or True
+    fake.set_camera_audio_delay = lambda ms: delays.append(ms) or True
     fake.sync = {"state": "done", "offset_ms": -120, "pairs": 6, "error": None, "current_ms": 100, "suggested_ms": 220}
     assert client.post("/api/sync/start").json["ok"] and started == [100]
     assert client.get("/api/sync").json["suggested_ms"] == 220
+    assert client.post("/api/sync/apply").json["ok"]
+    assert delays == [220] and ["pipeline"] in fake.actions               # kept for this camera
+    assert load_saved(fake.saved).config.audio_delay_ms == 100           # the general setting is untouched
+
+
+def test_sync_apply_without_a_camera_sets_the_general_delay(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", audio_delay_ms=100)))
+    fake.set_camera_audio_delay = lambda ms: False
+    fake.sync = {"state": "done", "offset_ms": -120, "pairs": 6, "error": None, "current_ms": 100, "suggested_ms": 220}
     assert client.post("/api/sync/apply").json["ok"]
     assert load_saved(fake.saved).config.audio_delay_ms == 220
 
@@ -1240,3 +1256,38 @@ def test_view_switch_sets_cookie_and_returns_home(client):
     assert client.get("/view/tablet", headers={"Host": "192.168.1.50"}).status_code == 404
     page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
     assert 'data-view="desktop"' in page                                   # the cookie wins
+
+
+# ---------- deleting recordings from the page (v0.2.3) ----------
+
+def make_recordings(fake):
+    d = fake.recordings_dir()
+    for n in ("2026-12-20_10-00-00-000000.mp4", "2026-12-20_10-10-00-000000.mp4", "2026-12-20_10-20-00-000000.mp4"):
+        (d / n).write_bytes(b"x")
+    fake.recordings = lambda: [{"name": n, "current": n.endswith("20-00-000000.mp4")}
+                               for n in sorted(p.name for p in d.iterdir() if p.suffix == ".mp4")]
+    return d
+
+
+def test_a_recording_can_be_deleted_but_not_the_one_being_written(client, fake):
+    d = make_recordings(fake)
+    assert client.post("/api/recordings/delete", json={"names": ["2026-12-20_10-00-00-000000.mp4"]}).status_code == 400
+    r = client.post("/api/recordings/delete", json={"names": ["2026-12-20_10-00-00-000000.mp4"], "confirm": True})
+    assert r.json == {"ok": True, "deleted": 1}
+    assert not (d / "2026-12-20_10-00-00-000000.mp4").exists()
+    r = client.post("/api/recordings/delete", json={"names": ["2026-12-20_10-20-00-000000.mp4"], "confirm": True})
+    assert r.json["deleted"] == 0 and (d / "2026-12-20_10-20-00-000000.mp4").exists()
+
+
+def test_delete_all_keeps_the_one_being_written(client, fake):
+    d = make_recordings(fake)
+    r = client.post("/api/recordings/delete", json={"all": True, "confirm": True})
+    assert r.json["deleted"] == 2 and [p.name for p in d.glob("*.mp4")] == ["2026-12-20_10-20-00-000000.mp4"]
+
+
+def test_delete_takes_only_recording_names(client, fake):
+    d = make_recordings(fake)
+    (fake.tmp / "ezcam.conf.keep").write_text("x")
+    for bad in (["../ezcam.conf.keep"], ["ezcam.conf"], "2026-12-20_10-00-00-000000.mp4", [7]):
+        assert client.post("/api/recordings/delete", json={"names": bad, "confirm": True}).status_code == 400
+    assert (fake.tmp / "ezcam.conf.keep").exists() and len(list(d.glob("*.mp4"))) == 3

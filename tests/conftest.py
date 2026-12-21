@@ -19,3 +19,4 @@ def no_real_run_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "BRB_STATE", tmp_path / "brb.json")
     monkeypatch.setattr(runner, "FPS_LIMIT", tmp_path / "fps_limit.json")
     monkeypatch.setattr(runner, "HEVC_SLOW", tmp_path / "hevc_slow.json")
+    monkeypatch.setattr(runner, "ENCODER_KEPT", tmp_path / "encoder-kept.json")

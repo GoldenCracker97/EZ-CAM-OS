@@ -22,3 +22,5 @@ MEDIAMTX_API = "http://127.0.0.1:9997"
 RTSP_PUBLISH_URL = "rtsp://127.0.0.1:8554/camera"
 RENDER_NODE = "/dev/dri/renderD128"
 NM_RUNTIME_DIR = Path("/run/NetworkManager/system-connections")
+# The graphics-chip check's hardware result, kept between starts (keyed: version, kernel, chip)
+ENCODER_KEPT = SAVED_CONFIG.parent / "encoder.json"

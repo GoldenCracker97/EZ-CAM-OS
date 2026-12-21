@@ -19,7 +19,13 @@ function showTab(name, remember = true) {
   document.body.dataset.tab = t0;
   if (t0 === "camera") loadCameraControls();
   if (window.EZ_VIEW_CARD) window.EZ_VIEW_CARD(t0, card);       // the phone page opens the card full-screen
-  else if (card && $("card-" + card)) $("card-" + card).scrollIntoView({block: "start"});
+  else if (card && $("card-" + card) && !$("card-" + card).hidden) {
+    const el = $("card-" + card);
+    el.scrollIntoView({block: "start", behavior: "smooth"});
+    el.classList.remove("flash");
+    void el.offsetWidth;                                          // restart the flash if it is still running
+    el.classList.add("flash");                                    // shows which card the link meant
+  }
   // Keep the place across the reloads that follow some saves; replaceState adds no history entry.
   const hash = "#" + t0 + (card ? "/" + card : "");
   if (remember && location.hash !== hash) history.pushState(null, "", hash);
@@ -84,6 +90,11 @@ async function refresh() {
       $("brb_toggle").classList.toggle("on", brbOn);
       $("card-twitch-live").hidden = s.settings.twitch_mode === "off";
       if ($("tile-twitch-live")) $("tile-twitch-live").hidden = $("card-twitch-live").hidden;
+      // The side menu lists only the cards that are shown (a switched-off card has nothing to jump to).
+      for (const a of document.querySelectorAll("[data-jump]")) {
+        const c = $("card-" + a.dataset.jump);
+        a.parentElement.hidden = Boolean(c && c.hidden);
+      }
       $("twitch_state").textContent = s.twitch_label;
       $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
       $("twitch_stop").hidden = !s.twitch_live;
@@ -245,7 +256,14 @@ async function loadRecordings() {
       const link = Object.assign(document.createElement("a"), {href: "/recordings/" + f.name, textContent: "Download"});
       [f.start + (f.current ? " (recording now)" : ""), gb(f.size)].forEach((t) =>
         tr.appendChild(Object.assign(document.createElement("td"), {textContent: t})));
-      tr.appendChild(document.createElement("td")).appendChild(link);
+      const cell = tr.appendChild(document.createElement("td"));
+      cell.className = "actions";
+      cell.appendChild(link);
+      if (!f.current) {                                   // the file being written can't be deleted
+        const del = Object.assign(document.createElement("button"), {type: "button", className: "quiet small", textContent: "Delete"});
+        del.addEventListener("click", () => deleteRecordings({names: [f.name]}, `Delete the recording from ${f.start}?`));
+        cell.appendChild(del);
+      }
       return tr;
     });
     if (!rows.length) {
@@ -260,6 +278,18 @@ async function loadRecordings() {
 }
 loadRecordings();
 setInterval(loadRecordings, 30000);
+
+async function deleteRecordings(which, question) {
+  if (!confirm(question)) return;
+  try {
+    const r = await (await fetch("/api/recordings/delete", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(Object.assign({confirm: true}, which))})).json();
+    $("recordings_result").textContent = r.ok ? `${r.deleted} deleted.` : (r.error || "Not deleted.");
+  } catch (e) { $("recordings_result").textContent = "Could not reach the box."; }
+  loadRecordings();
+}
+$("recordings_delete_all").addEventListener("click", () =>
+  deleteRecordings({all: true}, "Delete all recordings? The one being recorded right now is kept."));
 
 $("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
 $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
@@ -301,7 +331,19 @@ function collect(form, was) {
   return values;
 }
 
+// A card with changes that are not saved yet says so, beside its Save button (each card saves
+// on its own, so a ticked box elsewhere is easy to leave unsaved).
+function markUnsaved(form) {
+  const changed = loadedSettings && Object.keys(collect(form, loadedSettings)).length > 0;
+  form.classList.toggle("unsaved", Boolean(changed));
+  const out = form.querySelector(".save-result");
+  if (changed) out.textContent = "Not saved yet: press Save.";
+  else if (out.textContent === "Not saved yet: press Save.") out.textContent = "";
+}
+
 for (const form of SETTINGS_FORMS) {
+  form.addEventListener("input", () => markUnsaved(form));
+  form.addEventListener("change", () => markUnsaved(form));
   const out = form.querySelector(".save-result");
   const say = (t) => { out.textContent = t; if (window.EZ_SAVED) window.EZ_SAVED(t); };
   form.addEventListener("submit", (e) => {
@@ -326,6 +368,7 @@ for (const form of SETTINGS_FORMS) {
         loadedSettings = s.settings;
         fillForms(s.settings, form);
       } catch (err) { /* the next refresh shows it */ }
+      form.classList.remove("unsaved");
     }).catch(() => { say("Could not reach the box."); });
   });
 }

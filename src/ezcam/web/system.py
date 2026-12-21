@@ -15,8 +15,8 @@ from ..graph import VIDEO_CONTROL_PORT
 from ..sync import SYNC_STATE, run_measurement
 from ..encoder import from_dict
 from ..apply import run_actions
-from ..camctl import (camera_key, list_controls, reset_controls, save_control, save_framerate, saved_framerate,
-                      set_control)
+from ..camctl import (camera_key, list_controls, reset_controls, save_audio_delay, save_control, save_framerate,
+                      saved_audio_delay, saved_framerate, set_control)
 from ..configsource import SystemMounter, write_back
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
@@ -142,6 +142,17 @@ class System:
         save_framerate(camera_key(cam), value)
         return True
 
+    def camera_audio_delay(self) -> int | None:
+        cam = self._camera()
+        return saved_audio_delay(camera_key(cam)) if cam else None
+
+    def set_camera_audio_delay(self, ms: int) -> bool:
+        cam = self._camera()
+        if not cam:
+            return False
+        save_audio_delay(camera_key(cam), ms)
+        return True
+
     def reset_camera_controls(self) -> bool:
         cam = self._camera()
         if not cam:
@@ -167,7 +178,9 @@ class System:
         if self.pipeline_state().get("status") != "starting" or not (self.path_info() or {}).get("ready"):
             return False
         enc = from_dict(read_json(ENCODER_CACHE, {"kind": "software"}))
-        self._sync_thread = threading.Thread(target=run_measurement, args=(cfg, enc), daemon=True)
+        own = self.camera_audio_delay()
+        self._sync_thread = threading.Thread(target=run_measurement, args=(cfg, enc), daemon=True,
+                                             kwargs={"current_ms": own if own is not None else cfg.audio_delay_ms})
         self._sync_thread.start()
         return True
 

@@ -19,3 +19,9 @@ systemctl mask systemd-bless-boot.service
 # Builds a TPM policy the box never uses; on TPMs without AES-128-CFB (the NUC's) it fails at
 # every start.
 systemctl mask systemd-pcrlock-make-policy.service
+# The other TPM "PCR lock" and PCR phase services: the box keeps no TPM-bound secrets, two of
+# them failed at every start, and together they add to the start-up. The TPM itself stays usable.
+systemctl mask systemd-pcrlock-file-system.service systemd-pcrlock-firmware-code.service \
+  systemd-pcrlock-firmware-config.service systemd-pcrlock-machine-id.service \
+  systemd-pcrlock-secureboot-authority.service systemd-pcrlock-secureboot-policy.service \
+  systemd-pcrphase.service systemd-pcrphase-sysinit.service systemd-tpm2-setup.service
