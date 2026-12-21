@@ -412,7 +412,7 @@ def test_status_page_has_restart_button(client):
 
 def test_preview_is_embedded_when_stream_is_open(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'<iframe src="http://192.168.1.50:8889/preview"' in page
+    assert b'<iframe src="https://192.168.1.50:8889/preview"' in page
 
 
 def test_preview_is_a_link_when_stream_is_protected(client, fake):
@@ -422,10 +422,10 @@ def test_preview_is_a_link_when_stream_is_protected(client, fake):
     assert b"My-Stream_Pass.1" not in page and b"ezcam" in page
 
 
-def test_password_only_preview_link_stays_http(client, fake):
+def test_password_only_preview_link_is_https_like_the_page(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'href="http://192.168.1.50:8889/preview"' in page
+    assert b'href="https://192.168.1.50:8889/preview"' in page
 
 
 def test_status_never_returns_the_stream_password(client, fake):
@@ -1660,3 +1660,35 @@ def test_add_job_for_a_recording_deleted_meanwhile_explains(client, fake):
     assert r.status_code == 400 and "gone" in r.json["error"]
     assert client.get("/api/workspace").json["queue"] == []
     assert not any((fake.workspace_sources()).glob("*/*.mp4")) if fake.workspace_sources().exists() else True
+
+
+# ---------- HTTPS (v0.2.6) ----------
+
+def test_http_redirects_to_https(fake):
+    from ezcam.web import create_app, create_http_app
+    http = create_http_app(fake, create_app(fake))
+    from werkzeug.test import Client
+    r = Client(http).get("/recordings?x=1", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 301 and r.headers["Location"] == "https://192.168.1.50/recordings?x=1"
+
+
+def test_hotspot_setup_stays_on_http(fake):
+    from werkzeug.test import Client
+    from ezcam.web import create_app, create_http_app
+    fake.hotspot = True
+    c = Client(create_http_app(fake, create_app(fake)))
+    r = c.get("/", headers={"Host": "10.42.0.1"})
+    assert r.status_code == 200 and b"setup" in r.data.lower()
+    r = c.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "secret123"}, headers={"Host": "10.42.0.1"})
+    assert r.status_code == 200
+
+
+def test_cookies_are_secure(client):
+    r = client.get("/view/phone", headers={"Host": "192.168.1.50"})
+    cookie = r.headers["Set-Cookie"]
+    assert "Secure" in cookie and "HttpOnly" in cookie
+
+
+def test_preview_is_always_https(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'src="https://192.168.1.50:8889/preview"' in page

@@ -165,13 +165,12 @@ def create_app(system) -> Flask:
         cfg = config()
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
-        scheme = "https" if cfg.stream_encryption else "http"
         view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
         tabs = TAB_CARDS if view == "desktop" else {t: c for t, c in TAB_CARDS.items() if t not in DESKTOP_ONLY_TABS}
         return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
                                tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
-                               preview_url=f"{scheme}://{bare_host()}:8889/preview",
+                               preview_url=f"https://{bare_host()}:8889/preview",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
@@ -183,7 +182,7 @@ def create_app(system) -> Flask:
         if kind not in ("phone", "desktop"):
             return Response("Not found", status=404)
         r = redirect("/")
-        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax")
+        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax", secure=True, httponly=True)
         return r
 
     @app.get("/api/status")
@@ -841,3 +840,20 @@ def create_app(system) -> Flask:
         app.add_url_rule(path, f"captive{path}", captive)
 
     return app
+
+
+def create_http_app(system, app):
+    """Port 80: sends everything to HTTPS, except while the setup hotspot runs, when phones need
+    the setup page over plain HTTP (captive-portal checks never follow HTTPS)."""
+    def http_entry(environ, start_response):
+        if system.hotspot_active():
+            return app(environ, start_response)
+        host = (environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "").split(":")[0]
+        if host.startswith("["):                     # IPv6 literal with a port
+            host = environ.get("HTTP_HOST", "").rsplit("]", 1)[0] + "]"
+        path = urllib.parse.quote(environ.get("PATH_INFO", "/"))
+        query = environ.get("QUERY_STRING")
+        location = f"https://{host}{path}" + (f"?{query}" if query else "")
+        start_response("301 Moved Permanently", [("Location", location), ("Content-Length", "0")])
+        return [b""]
+    return http_entry

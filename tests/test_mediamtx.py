@@ -12,7 +12,7 @@ KEY, CERT = "/data/tls/server.key", "/data/tls/server.crt"
 
 def test_default_config_is_open_plain_rtsp():
     y = render_config(Config(), KEY, CERT)
-    assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: false" in y
+    assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: true" in y   # the preview is HTTPS like the page
     assert "rtmp: false" in y and "hls: false" in y and "moq: false" in y
     assert "\nsrt: true\n" in y                        # SRT for viewers (v0.1.8)
     assert "apiAddress: 127.0.0.1:9997" in y and "webrtcAddress: :8889" in y
@@ -95,7 +95,7 @@ def test_main_writes_private_config(monkeypatch, tmp_path):
     assert mediamtx.main() == 0
     assert 'pass: "My-Stream_Pass.1"' in out.read_text()
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
-    assert not (tmp_path / "tls").exists()      # no certificate needed without encryption
+    assert (tmp_path / "tls" / "server.crt").exists()      # always: the page and preview use HTTPS
 
 
 def test_main_with_encryption_makes_certificate(monkeypatch, tmp_path):
