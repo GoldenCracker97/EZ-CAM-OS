@@ -139,10 +139,37 @@ class FakeSystem:
         return d
 
     def recordings(self):
+        if getattr(self, "recs", None) is not None:
+            return self.recs
         return [{"name": "2026-12-20_10-10-00-000000.mp4", "start": "2026-12-20 10:10:00", "size": 1_000_000_000,
-                 "current": True},
+                 "start_ts": 1_797_760_200.0, "end": time.time(), "current": True},
                 {"name": "2026-12-20_10-00-00-000000.mp4", "start": "2026-12-20 10:00:00", "size": 20_000_000_000,
-                 "current": False}]
+                 "start_ts": 1_797_759_600.0, "end": 1_797_760_190.0, "current": False}]
+
+    # ---- Workspace ----
+    def workspace_queue(self):
+        from ezcam.workspace import Queue
+        return Queue(self.tmp / "workspace" / "queue.json")
+
+    def workspace_sources(self):
+        return self.tmp / "workspace" / "sources"
+
+    def saved_dir(self):
+        d = self.tmp / "saved"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def workspace_busy(self):
+        return getattr(self, "busy", None)
+
+    def workspace_speed(self):
+        return {}
+
+    def start_workspace(self):
+        self.workspace_started = getattr(self, "workspace_started", 0) + 1
+
+    def stop_workspace(self):
+        self.workspace_stopped = getattr(self, "workspace_stopped", 0) + 1
 
     def disk(self):
         return {"total": 110_000_000_000, "used": 30_000_000_000, "free": 80_000_000_000,
@@ -1313,3 +1340,117 @@ def test_a_picture_upload_must_say_it_is_a_picture(client, fake):
     assert r.status_code == 415 and not (fake.overlays_dir() / "logo.png").exists()
     r = client.post("/api/overlay/logo", data=PNG, content_type="image/png", headers={"Host": "ezcam.local"})
     assert r.status_code == 200
+
+
+# ---------- Workspace (v0.2.5) ----------
+
+WS_STREAM = "2026-12-21_16-00-00-000000"
+
+
+def _ws(fake):
+    rec = fake.recordings_dir()
+    t0 = time.mktime((2026, 12, 21, 16, 0, 0, 0, 0, -1))
+    names = [f"2026-12-21_16-{m:02d}-00-000000.mp4" for m in (0, 10)]
+    for n in names:
+        (rec / n).write_bytes(b"x" * 1000)
+    fake.recs = [{"name": names[1], "start": "2026-12-21 16:10:00", "size": 1000, "start_ts": t0 + 600,
+                  "end": t0 + 1200, "current": False},
+                 {"name": names[0], "start": "2026-12-21 16:00:00", "size": 1000, "start_ts": t0,
+                  "end": t0 + 600, "current": False}]
+    return names
+
+
+def _add(client, **over):
+    body = {"stream_id": WS_STREAM, "start_s": 0, "end_s": 1200, "delete_originals": False,
+            "settings": {"preset": "archive", "resolution": "720p30", "codec": "hevc", "mbps": 2.5}}
+    body.update(over)
+    return client.post("/api/workspace/jobs", json=body)
+
+
+def test_workspace_lists_streams_and_presets(client, fake):
+    _ws(fake)
+    data = client.get("/api/workspace").json
+    assert [s["id"] for s in data["streams"]] == [WS_STREAM] and data["streams"][0]["seconds"] == 1200
+    assert data["presets"]["smaller"]["mbps"] == 6 and data["queue"] == [] and data["busy"] is None
+
+
+def test_add_job_rejects_bad_trim(client, fake):
+    _ws(fake)
+    for start, end in ((600, 600), (700, 600), (0, 1300), (-5, 600)):
+        r = _add(client, start_s=start, end_s=end)
+        assert r.status_code == 400 and r.json["error"], (start, end)
+    assert client.get("/api/workspace").json["queue"] == []
+    r = _add(client, settings={"preset": "custom", "resolution": "720p30", "codec": "hevc", "mbps": 50})
+    assert r.status_code == 400 and "Mbps" in r.json["error"]
+    assert _add(client, stream_id="nope").status_code == 400
+
+
+def test_add_and_remove_job(client, fake):
+    _ws(fake)
+    r = _add(client)
+    assert r.json["ok"] and r.json["job"]["state"] == "waiting"
+    assert not getattr(fake, "workspace_started", 0)            # a shrink job waits for Start
+    job_id = r.json["job"]["id"]
+    assert client.delete(f"/api/workspace/jobs/{job_id}").json["ok"]
+    assert client.get("/api/workspace").json["queue"] == []
+
+
+def test_join_only_jobs_start_at_once_unless_a_shrink_job_waits(client, fake):
+    _ws(fake)
+    assert _add(client, settings={"preset": "join"}).json["ok"]
+    assert fake.workspace_started == 1
+    _add(client)                                                # a shrink job now waits
+    _add(client, settings={"preset": "join"})
+    assert fake.workspace_started == 1                          # never runs a shrink job without Start
+
+
+def test_start_needs_confirmation(client, fake):
+    _ws(fake)
+    _add(client)
+    assert client.post("/api/workspace/start", json={}).status_code == 400
+    assert client.post("/api/workspace/start", json={"confirm": True}).json["ok"] and fake.workspace_started == 1
+    assert client.post("/api/workspace/cancel", json={"confirm": True}).json["ok"] and fake.workspace_stopped == 1
+
+
+def test_start_refused_while_update_installs(client, fake):
+    _ws(fake)
+    _add(client)
+    fake.update = {"phase": "downloading"}
+    r = client.post("/api/workspace/start", json={"confirm": True})
+    assert r.status_code == 409 and not getattr(fake, "workspace_started", 0)
+
+
+def test_update_and_sync_refused_while_busy(client, fake):
+    fake.busy = {"job": "j1", "n": 1, "total": 1, "percent": 40, "left_s": 3000}
+    fake.update = {"latest": "v0.2.6", "available": True, "can_install": True}
+    for path, body in (("/api/update/install", {"confirm": True}), ("/api/sync/start", {}),
+                       ("/api/twitch", {"action": "start"})):
+        r = client.post(path, json=body)
+        assert r.status_code == 409 and r.json["error"] == "Not while the workspace is shrinking videos", path
+    assert fake.update_installs == 0
+    assert client.get("/api/status").json["workspace"]["percent"] == 40
+
+
+def test_saved_download_and_delete_only_saved_names(client, fake):
+    (fake.saved_dir() / "2026-12-21_1600-1620_archive.mp4").write_bytes(b"video")
+    assert client.get("/saved/2026-12-21_1600-1620_archive.mp4").data == b"video"
+    assert client.get("/saved/..%2Fezcam.conf").status_code == 404
+    assert client.get("/saved/missing.mp4").status_code == 404
+    assert client.post("/api/saved/delete", json={"names": ["2026-12-21_1600-1620_archive.mp4"]}).status_code == 400
+    r = client.post("/api/saved/delete", json={"names": ["2026-12-21_1600-1620_archive.mp4"], "confirm": True})
+    assert r.json["deleted"] == 1 and not list(fake.saved_dir().iterdir())
+
+
+def test_recordings_flag_pieces_in_saved_videos(client, fake):
+    names = _ws(fake)
+    job = _add(client).json["job"]
+    q = fake.workspace_queue()
+    jobs = q.load()
+    jobs[0].update(state="done", output="2026-12-21_1600-1620_archive.mp4")
+    q.save(jobs)
+    (fake.saved_dir() / "2026-12-21_1600-1620_archive.mp4").write_bytes(b"v")
+    data = client.get("/api/recordings").json
+    flags = {f["name"]: f.get("saved_in") for f in data["files"]}
+    assert flags[names[0]] == "2026-12-21_1600-1620_archive.mp4"
+    assert data["saved"][0]["name"] == "2026-12-21_1600-1620_archive.mp4" and data["saved"][0]["preset"] == "Archive"
+    assert job["id"]

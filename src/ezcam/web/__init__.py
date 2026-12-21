@@ -20,7 +20,8 @@ from ..configsource import apply_text
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
-from ..recordings import estimate
+from ..recordings import estimate, group_streams
+from .. import workspace as ws
 from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
@@ -30,6 +31,8 @@ from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
+SAVED_NAME = re.compile(r"^[\w.-]+\.mp4$")
+WORKSPACE_BUSY_TEXT = "Not while the workspace is shrinking videos"
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
 _PHONE = re.compile(r"iPhone|iPod|Mobi|Android.*Mobile", re.I)
 
@@ -176,6 +179,7 @@ def create_app(system) -> Flask:
                         system.wifi_status(), system.uptime_s(), bitrate,
                         health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
         out["version"] = system.version()
+        out["workspace"] = system.workspace_busy()
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
@@ -301,6 +305,8 @@ def create_app(system) -> Flask:
 
     @app.post("/api/update/install")
     def api_update_install():
+        if system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
@@ -315,6 +321,8 @@ def create_app(system) -> Flask:
 
     @app.post("/api/update/go-back")
     def api_update_go_back():
+        if system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
@@ -393,6 +401,8 @@ def create_app(system) -> Flask:
         action = data.get("action") if isinstance(data, dict) else None
         if action not in ("start", "stop"):
             return jsonify({"ok": False, "error": "Unknown action"}), 400
+        if action == "start" and system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         cfg = config()
         if action == "start" and not cfg.twitch_stream_key:
             return jsonify({"ok": False, "error": "Add your Twitch stream key under System, Twitch first."}), 409
@@ -413,6 +423,8 @@ def create_app(system) -> Flask:
 
     @app.post("/api/sync/start")
     def api_sync_start():
+        if system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         if not system.start_sync(config()):
             return jsonify({"ok": False, "error": "A test is already running, or the stream is not on."}), 409
         return jsonify({"ok": True})
@@ -497,7 +509,124 @@ def create_app(system) -> Flask:
     @app.get("/api/recordings")
     def api_recordings():
         disk = system.disk()
-        return jsonify({"files": system.recordings(), "disk": disk, "estimate": estimate(disk, config())})
+        files = [dict(f) for f in system.recordings()]
+        jobs = system.workspace_queue().load()
+        saved = saved_videos(jobs)
+        names = {s["name"] for s in saved}
+        used = {p: j["output"] for j in jobs if j.get("output") in names for p in j.get("pieces", [])}
+        for f in files:
+            f["saved_in"] = used.get(f["name"])
+        return jsonify({"files": files, "disk": disk, "estimate": estimate(disk, config()), "saved": saved})
+
+    # ---------- Workspace ----------
+
+    def saved_videos(jobs: list[dict]) -> list[dict]:
+        by_output = {j["output"]: j for j in jobs if j.get("output") and j.get("state") == "done"}
+        out = []
+        for p in sorted(system.saved_dir().glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True):
+            job = by_output.get(p.name)
+            s = (job or {}).get("settings") or {}
+            preset = ws.PRESETS.get(s.get("preset"), {}).get("label") or ("Custom" if s else "")
+            detail = "" if not s or ws.is_join(s) else f"{s['resolution']} {'HEVC' if s['codec'] == 'hevc' else 'H.264'}"
+            out.append({"name": p.name, "size": p.stat().st_size, "preset": preset, "detail": detail,
+                        "seconds": round(job["trim"][1] - job["trim"][0]) if job else None})
+        return out
+
+    def streams() -> list[dict]:
+        return group_streams([r for r in system.recordings() if "start_ts" in r])
+
+    @app.get("/api/workspace")
+    def api_workspace():
+        jobs = system.workspace_queue().load()
+        found = streams()
+        for s in found:
+            rate = s["size"] / s["seconds"] if s["seconds"] else 0
+            s["estimate"] = {k: ws.estimate_bytes({"preset": k, **v}, s["seconds"], rate) for k, v in ws.PRESETS.items()}
+        return jsonify({"streams": found, "presets": ws.PRESETS, "resolutions": list(ws.RESOLUTIONS),
+                        "mbps_range": ws.MBPS_RANGE, "queue": jobs, "saved": saved_videos(jobs),
+                        "busy": system.workspace_busy(), "speed": system.workspace_speed()})
+
+    @app.post("/api/workspace/jobs")
+    def api_workspace_add():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "error": "Nothing to add"}), 400
+        stream = next((s for s in streams() if s["id"] == data.get("stream_id")), None)
+        if stream is None:
+            return jsonify({"ok": False, "error": "That recording is gone or still being recorded."}), 400
+        try:
+            start, end = float(data.get("start_s")), float(data.get("end_s"))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "Set the trim start and end."}), 400
+        if start < 0 or end <= start or end > stream["seconds"] + 1:
+            return jsonify({"ok": False, "error": "The trim must start before it ends and stay inside the recording."}), 400
+        settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+        settings = {k: settings[k] for k in ("preset", "resolution", "codec", "mbps") if k in settings}
+        wrong = ws.validate_settings(settings)
+        if wrong:
+            return jsonify({"ok": False, "error": wrong}), 400
+        job = ws.add_job(system.workspace_queue(), system.workspace_sources(), system.recordings_dir(), stream,
+                         (start, min(end, stream["seconds"])), settings, data.get("delete_originals") is True)
+        # Joining never stops the stream, so it starts at once, but only when no shrink job waits:
+        # those run only after the user confirmed the warning (Start queue).
+        waiting = [j for j in system.workspace_queue().load() if j["state"] == "waiting"]
+        if all(ws.is_join(j["settings"]) for j in waiting):
+            system.start_workspace()
+        return jsonify({"ok": True, "job": job})
+
+    @app.delete("/api/workspace/jobs/<job_id>")
+    def api_workspace_remove(job_id: str):
+        if ws.remove_job(system.workspace_queue(), system.workspace_sources(), job_id):
+            return jsonify({"ok": True})
+        return jsonify({"ok": False, "error": "That job is running or gone."}), 409
+
+    @app.post("/api/workspace/start")
+    def api_workspace_start():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        if update_state()["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "Not while an update is being installed."}), 409
+        event("Workspace queue started on the status page")
+        system.start_workspace()
+        return jsonify({"ok": True})
+
+    @app.post("/api/workspace/cancel")
+    def api_workspace_cancel():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        event("Workspace cancelled on the status page")
+        system.stop_workspace()
+        return jsonify({"ok": True})
+
+    @app.get("/saved/<name>")
+    def saved_file(name: str):
+        if not SAVED_NAME.match(name):
+            return Response("Not found", status=404)
+        path = system.saved_dir() / name
+        if not path.is_file():
+            return Response("Not found", status=404)
+        return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name)
+
+    @app.post("/api/saved/delete")
+    def api_saved_delete():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        names = data.get("names")
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) and SAVED_NAME.match(n) for n in names):
+            return jsonify({"ok": False, "error": "Choose saved videos by name"}), 400
+        deleted = 0
+        for name in names:
+            try:
+                (system.saved_dir() / name).unlink()
+                deleted += 1
+            except FileNotFoundError:
+                pass
+        if deleted:
+            event(f"Workspace: {deleted} saved video{'s' if deleted != 1 else ''} deleted on the status page")
+        return jsonify({"ok": True, "deleted": deleted})
 
     @app.post("/api/recordings/delete")
     def api_recordings_delete():
