@@ -387,3 +387,14 @@ def test_a_stuck_stream_is_not_waited_for_at_a_restart():
 def test_go_back_service_runs_the_go_back_command():
     t = (UNITS / "ezcam-go-back@.service").read_text()
     assert "ExecStart=/usr/bin/python3 -m ezcam.update go-back %i" in t and "SuccessExitStatus=SIGTERM" in t
+
+
+def test_the_unused_tpm_lock_services_are_masked():
+    # Seen at every start on the box: six PCR-lock services, two failing; the box uses no
+    # TPM-bound secrets.
+    t = (SYS / "mkosi.postinst.chroot").read_text()
+    for unit in ("systemd-pcrlock-file-system.service", "systemd-pcrlock-firmware-code.service",
+                 "systemd-pcrlock-firmware-config.service", "systemd-pcrlock-machine-id.service",
+                 "systemd-pcrlock-secureboot-authority.service", "systemd-pcrlock-secureboot-policy.service",
+                 "systemd-pcrphase.service", "systemd-pcrphase-sysinit.service", "systemd-tpm2-setup.service"):
+        assert unit in t, unit

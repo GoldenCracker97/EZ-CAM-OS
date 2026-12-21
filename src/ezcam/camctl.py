@@ -132,6 +132,25 @@ def saved_framerate(camera_key: str, path: Path = STORE) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def save_audio_delay(camera_key: str, value: int | None, path: Path = STORE) -> None:
+    """This camera's own sound delay in ms (None: follow the general setting)."""
+    data = _load(path)
+    entry = data.setdefault(camera_key, {})
+    if not isinstance(entry, dict):
+        entry = data[camera_key] = {}
+    if value is None:
+        entry.pop("audio_delay_ms", None)
+    else:
+        entry["audio_delay_ms"] = max(0, min(2000, int(value)))
+    _store(data, path)
+
+
+def saved_audio_delay(camera_key: str, path: Path = STORE) -> int | None:
+    entry = _load(path).get(camera_key)
+    value = entry.get("audio_delay_ms") if isinstance(entry, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _ordered(values: dict) -> list[tuple[str, int]]:
     order = list(AUTOS) + [n for n, _ in CONTROLS if n not in AUTOS]
     return [(n, values[n]) for n in order if n in values]

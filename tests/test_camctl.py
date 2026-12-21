@@ -177,3 +177,12 @@ def test_frame_rate_is_kept_per_camera_beside_its_picture_settings(tmp_path):
     assert calls == [["v4l2-ctl", "-d", "/dev/video0", "-c", "brightness=150"]]   # the frame rate is not a control
     save_framerate("046d:085e", None, path=store)
     assert saved_framerate("046d:085e", path=store) is None
+
+
+def test_sound_delay_is_kept_per_camera(tmp_path):
+    from ezcam.camctl import save_audio_delay, saved_audio_delay
+    store = tmp_path / "controls.json"
+    save_audio_delay("046d:085e", 160, path=store)
+    assert saved_audio_delay("046d:085e", path=store) == 160 and saved_audio_delay("0fd9:0066", path=store) is None
+    save_audio_delay("046d:085e", None, path=store)
+    assert saved_audio_delay("046d:085e", path=store) is None

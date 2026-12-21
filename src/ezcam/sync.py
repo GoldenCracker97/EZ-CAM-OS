@@ -19,17 +19,27 @@ from .twitch import source_url
 
 SYNC_DIR = RUN_DIR / "sync"
 SYNC_STATE = RUN_DIR / "sync.json"
-CAPTURE_S = 20
+CAPTURE_S = 30
 # A reader lines sound and picture up only once the stream server's timing reports arrive (seen
 # after about 10 s through MediaMTX); earlier pairs are skipped.
 SETTLE_S = 11
 MAX_SPREAD_MS = 60
 PAIR_WITHIN_S = 0.5
-MIN_PAIRS = 3
+MIN_PAIRS = 5
+STRAY_MS = 40       # a pair further than this from the median is a stray sound or flash, not the phone
 _TIME = re.compile(r"pts_time:(-?[\d.]+)")
 
 
-def measure_command(cfg: Config, enc: EncoderChoice, folder: Path) -> list[str]:
+def capture_command(cfg: Config, clip: Path) -> list[str]:
+    """Copy the box's own stream to a file without decoding it: cheap, so it can't fall behind.
+    -t before -i limits the reading."""
+    return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-rtsp_transport", "tcp",
+            "-t", str(CAPTURE_S), "-i", source_url(cfg), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+            "-f", "mpegts", str(clip)]
+
+
+def measure_command(cfg: Config, enc: EncoderChoice, folder: Path, source: Path) -> list[str]:
+    """Measure the recorded clip at its own pace: brightness per frame, sound level per 10 ms."""
     # Only the picture's brightness is needed: on the graphics chip each frame is shrunk to 64x36
     # before it is copied back (copying every full 1080p60 frame made the reader fall behind).
     shrink = ("scale_vaapi=w=64:h=36:format=nv12,hwdownload,format=nv12" if enc.kind == "vaapi"
@@ -41,8 +51,7 @@ def measure_command(cfg: Config, enc: EncoderChoice, folder: Path) -> list[str]:
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
     if enc.kind == "vaapi":                      # decode and shrink on the graphics chip
         cmd += ["-hwaccel", "vaapi", "-hwaccel_device", RENDER_NODE, "-hwaccel_output_format", "vaapi"]
-    # -t before -i limits the reading, so both outputs end together.
-    return cmd + ["-rtsp_transport", "tcp", "-t", str(CAPTURE_S), "-i", source_url(cfg), "-filter_complex", graph,
+    return cmd + ["-i", str(source), "-filter_complex", graph,
                   "-map", "[v]", "-f", "null", "-", "-map", "[a]", "-f", "null", "-"]
 
 
@@ -88,6 +97,13 @@ def analyse(video: list[tuple[float, float]], audio: list[tuple[float, float]], 
         near = min(beeps, key=lambda b: abs(b - f), default=None)
         if near is not None and abs(near - f) <= PAIR_WITHIN_S:
             offsets.append(near - f)
+    paired = len(offsets)
+    if offsets:                                  # drop stray sounds or flashes, not the phone's
+        mid = statistics.median(offsets)
+        offsets = [o for o in offsets if abs(o - mid) * 1000 <= STRAY_MS]
+    if paired >= MIN_PAIRS > len(offsets):
+        return {"offset_ms": None, "pairs": len(offsets),
+                "error": "The timing kept changing during the test. Keep the phone still and try again."}
     if len(offsets) < MIN_PAIRS:
         return {"offset_ms": None, "pairs": len(offsets),
                 "error": f"Saw {len(flashes)} flashes and heard {len(beeps)} beeps. Hold the phone close to the "
@@ -110,13 +126,20 @@ def write_state(state: dict, path: Path = SYNC_STATE) -> None:
 
 
 def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, state: Path = SYNC_STATE,
-                    run=subprocess.run) -> dict:
+                    run=subprocess.run, current_ms: int | None = None) -> dict:
+    """Record the stream for CAPTURE_S, then measure the recording. current_ms: the sound delay in
+    use (the camera's own, else the general one), which the suggestion adds to."""
+    current = cfg.audio_delay_ms if current_ms is None else current_ms
     folder.mkdir(parents=True, exist_ok=True)
+    clip = folder / "clip.ts"
     write_state({"state": "measuring"}, state)
-    for name in ("video.txt", "audio.txt"):          # never measure the last run's files
+    for name in ("video.txt", "audio.txt", "clip.ts"):   # never measure the last run's files
         (folder / name).unlink(missing_ok=True)
     try:
-        run(measure_command(cfg, enc, folder), capture_output=True, timeout=CAPTURE_S + 30)
+        run(capture_command(cfg, clip), capture_output=True, timeout=CAPTURE_S + 30)
+        if not clip.exists():
+            raise OSError("nothing was recorded")
+        run(measure_command(cfg, enc, folder, clip), capture_output=True, timeout=180)
         video = parse_metadata((folder / "video.txt").read_text())
         audio = parse_metadata((folder / "audio.txt").read_text())
         result = analyse(video, audio, settle_s=SETTLE_S)
@@ -125,10 +148,12 @@ def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, st
     except (OSError, subprocess.SubprocessError):
         result = {"offset_ms": None, "pairs": 0,
                   "error": "The stream could not be read. Check the camera and mic are streaming, then try again."}
+    finally:
+        clip.unlink(missing_ok=True)
     if result["offset_ms"] is None:
         out = {"state": "failed", **result}
     else:
-        out = {"state": "done", **result, "current_ms": cfg.audio_delay_ms,
-               "suggested_ms": suggested_delay(result["offset_ms"], cfg.audio_delay_ms)}
+        out = {"state": "done", **result, "current_ms": current,
+               "suggested_ms": suggested_delay(result["offset_ms"], current)}
     write_state(out, state)
     return out

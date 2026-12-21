@@ -422,7 +422,12 @@ def create_app(system) -> Flask:
         s = system.sync_state()
         if s.get("state") != "done" or not isinstance(s.get("suggested_ms"), int):
             return jsonify({"ok": False, "error": "There is no measured result to use."}), 409
-        out = save({"audio_delay_ms": str(s["suggested_ms"])})
+        if system.set_camera_audio_delay(s["suggested_ms"]):      # kept for the camera in use
+            system.run_actions(["pipeline"], config())
+            event(f"Lip-sync test: sound delay for this camera set to {s['suggested_ms']} ms "
+                  f"(measured {s['offset_ms']} ms)")
+            return jsonify({"ok": True})
+        out = save({"audio_delay_ms": str(s["suggested_ms"])})    # no camera: the general setting
         if out.get("ok"):
             event(f"Lip-sync test: sound delay set to {s['suggested_ms']} ms (measured {s['offset_ms']} ms)")
         return jsonify(out), 200 if out.get("ok") else 400
