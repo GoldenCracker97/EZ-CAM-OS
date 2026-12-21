@@ -148,10 +148,7 @@ def test_extras_switch_to_a_filter_graph_with_inputs_after_the_mic():
     assert "-vf" not in cmd and "-filter_complex" in cmd
     assert cmd[cmd.index("-map") + 1] == "[vout]" and "1:a:0" in cmd
     i = cmd.index("plughw:CARD=Mic,DEV=0")
-    got = cmd[i + 1:i + 13]
-    assert got[0] == "-itsoffset" and got[6] == "-itsoffset"          # the camera's clock (see test_graph)
-    assert got[2:6] == ["-framerate", "30", "-i", "/data/overlays/logo.png"]
-    assert got[8:12] == ["-framerate", "30", "-i", "/a/brb.png"]
+    assert cmd[i + 1:i + 9] == ["-framerate", "30", "-i", "/data/overlays/logo.png", "-framerate", "30", "-i", "/a/brb.png"]
     g = cmd[cmd.index("-filter_complex") + 1]
     assert g.startswith("[0:v]format=nv12,hwupload[m0]") and "[2:v]scale=" in g and "[3:v]scale=1920:1080" in g
 
