@@ -19,7 +19,13 @@ function showTab(name, remember = true) {
   document.body.dataset.tab = t0;
   if (t0 === "camera") loadCameraControls();
   if (window.EZ_VIEW_CARD) window.EZ_VIEW_CARD(t0, card);       // the phone page opens the card full-screen
-  else if (card && $("card-" + card)) $("card-" + card).scrollIntoView({block: "start"});
+  else if (card && $("card-" + card) && !$("card-" + card).hidden) {
+    const el = $("card-" + card);
+    el.scrollIntoView({block: "start", behavior: "smooth"});
+    el.classList.remove("flash");
+    void el.offsetWidth;                                          // restart the flash if it is still running
+    el.classList.add("flash");                                    // shows which card the link meant
+  }
   // Keep the place across the reloads that follow some saves; replaceState adds no history entry.
   const hash = "#" + t0 + (card ? "/" + card : "");
   if (remember && location.hash !== hash) history.pushState(null, "", hash);
@@ -84,6 +90,11 @@ async function refresh() {
       $("brb_toggle").classList.toggle("on", brbOn);
       $("card-twitch-live").hidden = s.settings.twitch_mode === "off";
       if ($("tile-twitch-live")) $("tile-twitch-live").hidden = $("card-twitch-live").hidden;
+      // The side menu lists only the cards that are shown (a switched-off card has nothing to jump to).
+      for (const a of document.querySelectorAll("[data-jump]")) {
+        const c = $("card-" + a.dataset.jump);
+        a.parentElement.hidden = Boolean(c && c.hidden);
+      }
       $("twitch_state").textContent = s.twitch_label;
       $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
       $("twitch_stop").hidden = !s.twitch_live;

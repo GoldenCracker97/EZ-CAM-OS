@@ -194,3 +194,8 @@ body.sheet main.phone .card.open .save-result { display: block; }
 body[data-view="phone"] .switch-view { display: none; }
 body[data-view="phone"][data-tab="system"]:not(.sheet) .switch-view { display: block; position: fixed; right: .9rem;
   bottom: calc(66px + env(safe-area-inset-bottom)); margin: 0; }
+
+/* A card jumped to from the side menu flashes once */
+@keyframes jumped { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
+.card.flash { animation: jumped 1.2s ease-out; }
+.jump li[hidden] { display: none; }
