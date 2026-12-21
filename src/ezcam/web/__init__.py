@@ -92,6 +92,35 @@ def quiet_request_log() -> None:
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
+class PasswordGuard:
+    """Blocks an address for a while after repeated wrong page passwords; others are unaffected."""
+
+    def __init__(self, max_tries: int = 5, window_s: float = 600, block_s: float = 300, clock=time.monotonic):
+        self.max_tries, self.window_s, self.block_s, self.clock = max_tries, window_s, block_s, clock
+        self.fails: dict[str, list[float]] = {}
+        self.until: dict[str, float] = {}
+
+    def blocked(self, addr: str) -> bool:
+        return self.until.get(addr, 0) > self.clock()
+
+    def failed(self, addr: str) -> bool:
+        """Count a wrong password; True when this one starts a block."""
+        now = self.clock()
+        recent = [t for t in self.fails.get(addr, []) if now - t < self.window_s] + [now]
+        self.fails[addr] = recent
+        if len(recent) >= self.max_tries and not self.blocked(addr):
+            self.until[addr] = now + self.block_s
+            self.fails[addr] = []
+            return True
+        return False
+
+    def succeeded(self, addr: str) -> None:
+        self.fails.pop(addr, None)
+
+
+LOCKED_TEXT = "Too many wrong passwords. Try again in 5 minutes."
+
+
 def warn_icon(key: str, note: str | None) -> Markup:
     """A ⚠ that explains itself in a bubble on hover, focus or tap."""
     if not note:
@@ -100,8 +129,9 @@ def warn_icon(key: str, note: str | None) -> Markup:
                   '<span class="bubble" role="tooltip" id="warn-{k}">{n}</span></span>').format(k=key, n=note)
 
 
-def create_app(system) -> Flask:
+def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     app = Flask(__name__)
+    guard = guard or PasswordGuard()
     app.jinja_env.globals["warn"] = lambda key: warn_icon(key, disruption(key))
 
     @app.after_request
@@ -144,7 +174,7 @@ def create_app(system) -> Flask:
             pass
         if "." not in host or host.endswith(LOCAL_SUFFIXES):
             return None
-        return jsonify({"ok": False, "error": f"Open this page as http://{config().hostname}.local "
+        return jsonify({"ok": False, "error": f"Open this page as https://{config().hostname}.local "
                                               "or by the box's IP address to change anything."}), 403
 
     @app.before_request
@@ -154,6 +184,9 @@ def create_app(system) -> Flask:
         password = config().web_password
         if not password:
             return None
+        addr = request.remote_addr or "?"
+        if guard.blocked(addr):
+            return Response(LOCKED_TEXT, 429, {"Retry-After": "300"})
         header = request.headers.get("Authorization", "")
         if header.startswith("Basic "):
             try:
@@ -161,7 +194,11 @@ def create_app(system) -> Flask:
             except (ValueError, IndexError):
                 given = ""
             if hmac.compare_digest(given.encode(), password.encode()):
+                guard.succeeded(addr)
                 return None
+            if guard.failed(addr):                   # a wrong password, not a first visit without one
+                event(f"Status page: {guard.max_tries} wrong page passwords from {addr}; blocked for 5 minutes",
+                      "warning")
         return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="EZCam"'})
 
     @app.get("/")

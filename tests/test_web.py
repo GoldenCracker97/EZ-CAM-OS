@@ -1718,3 +1718,48 @@ def test_no_inline_scripts_in_templates():
         text = t.read_text()
         assert not _re.search(r"<script(?![^>]*\bsrc=)[^>]*>", text), t.name
         assert not _re.search(r"\son[a-z]+=", text), t.name
+
+
+# ---------- wrong-password lockout (v0.2.6) ----------
+
+def test_lockout_after_five_wrong_passwords(fake):
+    from ezcam.web import PasswordGuard, create_app
+    clock = [1000.0]
+    app = create_app(fake, guard=PasswordGuard(clock=lambda: clock[0]))
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
+    c = app.test_client()
+    me = {"REMOTE_ADDR": "192.168.1.20"}
+    for _ in range(5):
+        assert c.get("/api/status", headers=auth("wrong"), environ_base=me).status_code == 401
+    r = c.get("/api/status", headers=auth("wrong"), environ_base=me)
+    assert r.status_code == 429 and r.get_data(as_text=True) == "Too many wrong passwords. Try again in 5 minutes."
+    assert c.get("/api/status", headers=auth("right-one"), environ_base=me).status_code == 429   # even the right one
+    assert c.get("/api/status", headers=auth("right-one"), environ_base={"REMOTE_ADDR": "192.168.1.21"}).status_code == 200
+    clock[0] += 301
+    assert c.get("/api/status", headers=auth("right-one"), environ_base=me).status_code == 200
+
+
+def test_correct_password_resets_the_count(fake):
+    from ezcam.web import PasswordGuard, create_app
+    app = create_app(fake, guard=PasswordGuard(clock=lambda: 0.0))
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
+    c = app.test_client()
+    for _ in range(4):
+        c.get("/api/status", headers=auth("wrong"))
+    assert c.get("/api/status", headers=auth("right-one")).status_code == 200
+    for _ in range(4):
+        assert c.get("/api/status", headers=auth("wrong")).status_code == 401
+    assert c.get("/api/status").status_code == 401                  # no password at all isn't a wrong one
+
+
+def test_lockout_logged_once(fake, monkeypatch):
+    import ezcam.web as web
+    lines = []
+    monkeypatch.setattr(web, "event", lambda line, level="info": lines.append(line))
+    app = web.create_app(fake, guard=web.PasswordGuard(clock=lambda: 0.0))
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
+    c = app.test_client()
+    for _ in range(8):
+        c.get("/api/status", headers=auth("wrong"))
+    assert [l for l in lines if "wrong page passwords" in l] == \
+        ["Status page: 5 wrong page passwords from 127.0.0.1; blocked for 5 minutes"]
