@@ -141,8 +141,11 @@ automatic), `live_record_only`, `live_badge`, `live_confirm`, `live_backup_guard
 
 1. **Record only while live:** with detection working, recording follows live instead of
    readers (`recording_mode` "streaming" becomes "while live"; "always" still means always).
-   Twitch reports late, so the first minute of a Twitch-detected stream may be missing; the card
-   says so under the switch when Twitch is chosen.
+   Twitch reports late, so the first minute of a Twitch-detected stream may be missing. The card
+   always shows this (user's requirement), in two places while Twitch is chosen: next to the
+   Twitch choice ("Twitch is checked about once a minute, so the box can learn you're live up to
+   a minute late.") and under this switch ("The first minute of a stream may not be recorded.
+   Streamlabs reports live instantly.").
 2. **LIVE badge:** a red "LIVE 1:12:05" in the page header (desktop) and on the phone's Live
    screen, from `/api/status` (`live: {on, since, source}`).
 3. **Are you sure?** While live, any save that changes a ⚠ setting, and any ⚠ button, first
