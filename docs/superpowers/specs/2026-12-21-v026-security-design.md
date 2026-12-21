@@ -1,7 +1,7 @@
 # v0.2.6: tighter security, clips, network discovery, backups — design
 
 Date: 2026-12-21
-Status: Draft for approval
+Status: Approved by the user (2026-12-21); signed updates dropped
 
 ## Intent
 
@@ -12,10 +12,10 @@ must work without them understanding it, and none may make the stream less stabl
 
 ## Goals
 
-**Security (all eight, user's decision)**
+**Security (seven items; signed updates dropped, user's decision)**
 1. The status page is served over **HTTPS**.
 2. A **firewall** closes every port the box isn't using.
-3. **Signed updates**: the box only installs releases signed with the project's key.
+3. ~~Signed updates~~: dropped. Updates come over HTTPS from GitHub with SHA256 checks as today; the account is well protected (user), and a key kept in CI would not stop an account takeover anyway.
 4. A **unique setup-hotspot password** per box instead of the shared `ezcamsetup`.
 5. **Wrong-password lockout** on the status page.
 6. **Least privilege**: the status page no longer runs as root; other services are sandboxed.
@@ -38,7 +38,6 @@ must work without them understanding it, and none may make the stream less stabl
 - A security change that can stop the stream, lock the user out of their own box, or leave the box
   unreachable after an update.
 - A backup file that contains any password, key or token.
-- An update that installs without a valid signature (once signing is in place).
 
 ## Constraints
 
@@ -49,7 +48,6 @@ must work without them understanding it, and none may make the stream less stabl
 - The setup hotspot's captive page must stay plain HTTP (phones probe captive portals over HTTP).
 - Old releases (v0.2.5 and earlier) are unsigned; boxes on them update to v0.2.6 without checking
   a signature (they don't know how), which is expected.
-- CI builds the release; signing needs a private key there, kept as a GitHub Actions secret.
 
 ## Design
 
@@ -74,19 +72,9 @@ must work without them understanding it, and none may make the stream less stabl
   "everything blocked").
 - Outbound is unrestricted (updates, Twitch, Streamlabs, NTP).
 
-### 3. Signed updates
-- CI signs each release's `SHA256SUMS` with an **Ed25519** key (OpenSSL, no extra package): a
-  `SHA256SUMS.sig` is attached next to it. The private key is the Actions secret
-  `EZCAM_RELEASE_KEY`; a release build without it fails instead of shipping unsigned.
-- The public key is in the repository (`os/system/release-key.pem`) and in the image
-  (`/usr/share/ezcam/release-key.pem`). Before installing, the box checks the signature with
-  `openssl pkeyutl -verify`, then the checksums as today. A missing or wrong signature: "This
-  update isn't signed by EZ-RTSP-OS, so it was not installed." and nothing changes.
-- **Going back** applies the same rule, so only signed versions (v0.2.6 and later) are offered;
-  older ones need a reinstall from the USB installer (the page says so when the list is empty).
-- Test builds (pull requests, the VM test's update server) sign with a throwaway key generated in
-  CI, and only those test images trust it.
-- Key creation: see "Decisions needing the user" below.
+### 3. Signed updates (dropped)
+
+Not built in v0.2.6. Going back to older versions keeps working as today.
 
 ### 4. Unique setup-hotspot password
 - `setup_hotspot_password` defaults to empty; at first start the box makes one (10 characters from
@@ -150,18 +138,9 @@ must work without them understanding it, and none may make the stream less stabl
   stream restart if needed; the ⚠ confirmation applies while live.
 - A test checks that no secret field from the settings ever appears in a backup.
 
-## Decisions needing the user
-
-- **The signing key.** Proposal: this session creates the key pair, stores the private key directly
-  as the repository secret `EZCAM_RELEASE_KEY` through GitHub's API (never shown in chat, never
-  written to the repository), and commits only the public key. Nobody holds a copy outside GitHub;
-  if the secret were ever lost, a new key would mean one reinstall from the USB installer for
-  self-updates to resume. Alternative: the user makes the key on their own computer and adds it.
-
 ## Calls made by the designer (the user can change these)
 
 - HTTPS always, redirect from HTTP, except the setup hotspot's captive page.
-- Going back only to signed versions (none until v0.2.7 exists).
 - Lockout: 5 tries / 10 minutes / 5-minute block per address.
 - The hotspot password is shown on the status page (it only protects setup).
 - No HSTS (keeps the box reachable if its certificate is remade).
