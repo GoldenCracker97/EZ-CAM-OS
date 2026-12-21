@@ -7,6 +7,7 @@ import hmac
 import ipaddress
 import json
 import re
+import urllib.parse
 import logging
 import time
 from pathlib import Path
@@ -100,7 +101,14 @@ def create_app(system) -> Flask:
         A website can point its own name at the box's address and then talk to it from the
         visitor's browser. Such a name is never an IP address or a home-network name.
         """
-        if request.method != "POST" or system.hotspot_active():
+        if request.method not in ("POST", "DELETE"):
+            return None
+        # A change sent by another website through the visitor's browser: the browser says
+        # where the page that sent it came from, and it is not this box's own page.
+        origin = request.headers.get("Origin")
+        if origin and origin != "null" and urllib.parse.urlsplit(origin).netloc.lower() != (request.host or "").lower():
+            return jsonify({"ok": False, "error": "Changes are only accepted from the box's own page."}), 403
+        if system.hotspot_active():
             return None                              # on the setup hotspot every name leads to the box
         host = bare_host().lower()
         try:
@@ -432,6 +440,9 @@ def create_app(system) -> Flask:
     def api_overlay_upload(kind: str):
         if kind not in ("logo", "brb"):
             return Response("Not found", status=404)
+        # Only a request that says it carries a picture (a browser sends that only from this page)
+        if request.mimetype not in ("image/png", "image/jpeg"):
+            return jsonify({"ok": False, "error": "Use a PNG picture or a JPEG photo."}), 415
         if (request.content_length or 0) > OVERLAY_MAX_BYTES:       # refused before reading any of it
             return jsonify({"ok": False, "error": "The picture is over 5 MB."}), 413
         data = request.stream.read(OVERLAY_MAX_BYTES + 1)            # never more than the limit in memory
