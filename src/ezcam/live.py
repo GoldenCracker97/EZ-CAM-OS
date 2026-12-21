@@ -220,6 +220,7 @@ class LiveTracker:
         self.on, self.since, self.known = False, None, None
         self.problem = None
         self.source = "off"
+        self.seen_written = None              # when open_seen last reached the drive
         data = read_json(self.periods_path, {})
         periods = [list(p) for p in (data.get("periods") or [])]
         if periods and periods[-1][1] is None:          # the box restarted while she was live
@@ -228,6 +229,16 @@ class LiveTracker:
 
     def _save_periods(self, periods: list, open_seen) -> None:
         write_json_atomic(self.periods_path, {"periods": periods, "open_seen": open_seen})
+
+    def _save_if_needed(self, periods: list, before: list, now: float) -> None:
+        """The periods live on the SSD: write when they change, and refresh open_seen (how long an
+        open period has lasted, for a restart) about once a minute."""
+        if periods != before:
+            self._save_periods(periods, now if self.on else None)
+            self.seen_written = now if self.on else None
+        elif self.on and (self.seen_written is None or now - self.seen_written >= 60):
+            self._save_periods(periods, now)
+            self.seen_written = now
 
     def _periods(self) -> list:
         return [list(p) for p in (read_json(self.periods_path, {}).get("periods") or [])]
@@ -248,6 +259,7 @@ class LiveTracker:
             self.problem = None
         self.source = source
         periods = self._periods()
+        before = [list(p) for p in periods]
         if live is None:
             self.known = None
             if problem and problem != self.problem:
@@ -258,7 +270,7 @@ class LiveTracker:
                     periods[-1][1] = now
                 self.on, self.since = False, None
             self._prune(periods, now)
-            self._save_periods(periods, None)
+            self._save_if_needed(periods, before, now)
             self._write_state()
             return lines
         self.problem = None
@@ -273,10 +285,34 @@ class LiveTracker:
             lines.append((f"No longer live ({_dur(now - self.since)})", "info"))
             self.on, self.since = False, None
         self._prune(periods, now)
-        self._save_periods(periods, now if self.on else None)
+        self._save_if_needed(periods, before, now)
         self._write_state()
         return lines
 
     @staticmethod
     def _prune(periods: list, now: float) -> None:
         periods[:] = [p for p in periods if (p[1] if p[1] is not None else now) >= now - PERIODS_KEEP_S]
+
+
+class TwitchThread:
+    """Runs TwitchLive in its own thread, so a slow answer from Twitch never holds up the
+    watchdog's stall check. state(now) gives the last answer."""
+
+    def __init__(self, client_id: str, client_secret: str, channel: str, twitch=None):
+        self.twitch = twitch or TwitchLive(client_id, client_secret, channel)
+        self.answer: tuple[bool | None, str | None] = (None, None)
+        self.stopped = threading.Event()
+
+    def _run(self) -> None:
+        while not self.stopped.is_set():
+            self.answer = self.twitch.check(time.monotonic())
+            self.stopped.wait(5)
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+    def state(self, now: float) -> tuple[bool | None, str | None]:
+        return self.answer

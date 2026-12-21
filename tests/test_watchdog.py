@@ -629,3 +629,40 @@ def test_watchdog_does_not_restart_the_stream_for_the_workspace(monkeypatch, tmp
     workspace.clear_busy()
     one_pass()
     assert restart in runs                   # without the mark the same stall restarts the stream
+
+
+# ---------- live detection in the watchdog (v0.2.5) ----------
+
+def test_live_watch_follows_the_settings_and_never_blocks(tmp_path):
+    from ezcam.config import Config
+    from ezcam.live import LiveTracker
+    from ezcam.watchdog import LiveWatch
+    made = []
+
+    class Fake:
+        def __init__(self, kind, *a, **k):
+            self.kind, self.args, self.answer = kind, a, (True, None)
+            made.append(self)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            self.stopped = True
+
+        def state(self, now):
+            return self.answer
+
+    lw = LiveWatch(LiveTracker(tmp_path / "l.json", tmp_path / "p.json"),
+                   make_twitch=lambda *a, **k: Fake("twitch", *a), make_streamlabs=lambda *a, **k: Fake("streamlabs", *a))
+    assert lw.update(0, Config(), []) == (None, []) and made == []
+    tw = Config(live_detection="twitch", twitch_channel="c", twitch_client_id="i", twitch_client_secret="s")
+    live, lines = lw.update(1, tw, [])
+    assert live is True and lines == [("Live on Twitch", "info")] and made[-1].kind == "twitch"
+    sl = Config(live_detection="streamlabs", streamlabs_token="t")
+    lw.update(2, sl, ["192.168.1.20"])
+    assert made[-1].kind == "streamlabs" and getattr(made[-2], "stopped", False)
+    address_fn = made[-1].args[0]
+    assert address_fn() == "192.168.1.20"                 # the computer watching the stream
+    lw.update(3, Config(live_detection="streamlabs", streamlabs_token="t", streamlabs_address="10.0.0.5"), [])
+    assert made[-1].args[0]() == "10.0.0.5"               # a manual address wins

@@ -191,3 +191,23 @@ def test_group_streams_splits_on_gaps_and_skips_the_current_one(tmp_path):
     assert s["id"] == p1.name[:-4] and s["size"] == 300
     assert s["start_ts"] == t0 and s["end_ts"] == t0 + 1200 and s["seconds"] == 1200
     assert p3.name not in s["pieces"]
+
+
+# ---------- recording follows live status (v0.2.5) ----------
+
+LIVE_CFG = Config(live_detection="twitch", twitch_channel="c", twitch_client_id="i", twitch_client_secret="s")
+
+
+def test_records_only_while_live():
+    assert want_recording(LIVE_CFG, viewer=True, data_ok=True, live=False) is False   # Streamlabs open, not live
+    assert want_recording(LIVE_CFG, viewer=False, data_ok=True, live=True) is True
+    from dataclasses import replace
+    assert want_recording(replace(LIVE_CFG, live_record_only=False), viewer=True, data_ok=True, live=False) is True
+    assert want_recording(replace(LIVE_CFG, recording_mode="always"), viewer=False, data_ok=True, live=False) is True
+    assert want_recording(LIVE_CFG, viewer=False, data_ok=False, live=True) is False
+
+
+def test_unknown_live_falls_back_to_viewers():
+    assert want_recording(LIVE_CFG, viewer=True, data_ok=True, live=None) is True
+    assert want_recording(LIVE_CFG, viewer=False, data_ok=True, live=None) is False
+    assert want_recording(Config(), viewer=True, data_ok=True, live=False) is True        # detection off

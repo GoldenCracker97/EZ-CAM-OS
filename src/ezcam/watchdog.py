@@ -32,6 +32,7 @@ from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STA
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
 from .workspace import busy as workspace_busy
+from .live import LiveTracker, StreamlabsLive, TwitchThread
 
 log = logging.getLogger("ezcam.watchdog")
 INTERVAL_S = 2
@@ -360,12 +361,12 @@ class TwitchRunner:
         self.reason = None
         self.stops_seen = 0
 
-    def update(self, now: float, cfg, viewer: bool, streaming: bool, control: dict) -> None:
+    def update(self, now: float, cfg, viewer: bool, streaming: bool, control: dict, live: bool | None = None) -> None:
         self.control.manual = bool(control.get("manual"))
         if int(control.get("stop_backup") or 0) > self.stops_seen:
             self.stops_seen = int(control.get("stop_backup") or 0)
             self.control.stop_backup()
-        want = self.control.decide(now, cfg, viewer, streaming)
+        want = self.control.decide(now, cfg, viewer, streaming, live)
         if want == self.live:
             return
         self.live = want
@@ -393,10 +394,11 @@ class RecordingControl:
         self.on = None
         self.checked = None
 
-    def update(self, now: float, cfg, viewer: bool, data_ok: bool) -> None:
+    def update(self, now: float, cfg, viewer: bool, data_ok: bool, live: bool | None = None) -> None:
         if cfg.recording_mode == "always" and cfg.recording:
             return                                   # the stream server records by itself
-        want = want_recording(cfg, viewer, data_ok)
+        want = want_recording(cfg, viewer, data_ok, live)
+        by_live = live is not None and cfg.live_detection != "off" and cfg.live_record_only
         if want == self.on and self.checked is not None and now - self.checked < self.check_s:
             return
         self.checked = now
@@ -407,7 +409,8 @@ class RecordingControl:
             if want:
                 event(f"Recording started: keeping the last {cfg.recording_keep_hours} h on the box")
             elif self.on:
-                event("Recording stopped: Streamlabs or OBS disconnected" if cfg.recording and data_ok
+                event(("Recording stopped: no longer live" if by_live else
+                       "Recording stopped: Streamlabs or OBS disconnected") if cfg.recording and data_ok
                       else "Recording stopped")
         self.on = want
 
@@ -543,16 +546,55 @@ class DeviceWatch:
         return lines
 
 
+class LiveWatch:
+    """Knows whether she is live, from the source the settings name (Twitch or Streamlabs). The
+    checker runs in its own thread; a settings change replaces it."""
+
+    def __init__(self, tracker=None, make_twitch=TwitchThread, make_streamlabs=StreamlabsLive):
+        self.tracker = tracker or LiveTracker()
+        self.make_twitch, self.make_streamlabs = make_twitch, make_streamlabs
+        self.key = None
+        self.checker = None
+        self.addresses: list[str] = []
+        self.manual = ""
+
+    def _replace(self, cfg) -> None:
+        if self.checker is not None:
+            self.checker.stop()
+        self.checker = None
+        self.manual = cfg.streamlabs_address
+        if cfg.live_detection == "twitch":
+            self.checker = self.make_twitch(cfg.twitch_client_id, cfg.twitch_client_secret, cfg.twitch_channel)
+        elif cfg.live_detection == "streamlabs":
+            self.checker = self.make_streamlabs(
+                lambda: self.manual or (self.addresses[0] if self.addresses else None), cfg.streamlabs_token)
+        if self.checker is not None:
+            self.checker.start()
+
+    def update(self, now: float, cfg, outside_addresses: list[str]) -> tuple[bool | None, list]:
+        key = (cfg.live_detection, cfg.twitch_channel, cfg.twitch_client_id, cfg.twitch_client_secret,
+               cfg.streamlabs_token, cfg.streamlabs_address)
+        self.addresses = list(outside_addresses)
+        if key != self.key:
+            self.key = key
+            self._replace(cfg)
+        live, problem = self.checker.state(now) if self.checker is not None else (None, None)
+        lines = self.tracker.update(now, cfg, live, problem)
+        return self.tracker.live_now(), lines
+
+
 class ViewerWatch:
     """Says when streaming software (OBS, Streamlabs) starts or stops reading the stream."""
 
     def __init__(self):
         self.connected = False
+        self.addresses: list[str] = []
 
     def update(self, outside: list | None) -> str | None:
         """outside: status.outside_readers(), the readers on other computers."""
         if outside is None:                          # the stream server is not answering: no news
             return None
+        self.addresses = [r["address"] for r in outside if r.get("address")]
         now = bool(outside)
         if now == self.connected:
             return None
@@ -611,6 +653,7 @@ def main() -> int:
     srt_watch = SrtWatch()
     recorder = RecordingControl(_api_get_camera_config, _api_set_record)
     twitch = TwitchRunner()
+    live_watch = LiveWatch()
     subprocess.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])   # start from a known state
     levels = AudioLevels()
     threading.Thread(target=listen_for_levels, args=(levels,), daemon=True).start()
@@ -630,7 +673,7 @@ def main() -> int:
             health_logged, cleaned, srt_last, mic_was_silent, restarts_checked = _loop_once(
                 safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch, recorder, twitch,
                 levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-                pip_frames=pip_frames)
+                pip_frames=pip_frames, live_watch=live_watch)
         except Exception as e:                       # noqa: BLE001 - last resort: never let the watchdog die
             safe.run("loop", _raise, e)
             time.sleep(INTERVAL_S)
@@ -643,7 +686,7 @@ def _raise(e: Exception):
 def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch,
                recorder, twitch,
                levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-               pip_frames=None):
+               pip_frames=None, live_watch=None):
     """One pass of the watchdog. Each job runs through `safe`, so one failing job (a bad answer
     from the stream server, a device that vanished mid-read) never stops the stall check."""
     state = read_json(PIPELINE_STATE, {})
@@ -685,9 +728,15 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         event(dropped, "warning")
     cfg = load_saved(SAVED_CONFIG).config                 # read once per pass
     data_ok = os.path.ismount(SAVED_CONFIG.parent)
-    safe.run("recording", recorder.update, now, cfg, viewers.connected, data_ok)
+    live = None
+    if live_watch is not None:
+        live, lines = safe.run("live detection", live_watch.update, time.time(), cfg, viewers.addresses,
+                               default=(None, []))
+        for line, level in lines:
+            event(line, level)
+    safe.run("recording", recorder.update, now, cfg, viewers.connected, data_ok, live)
     safe.run("twitch", twitch.update, now, cfg, viewers.connected, bool(info and info.get("ready")),
-             read_json(TWITCH_CONTROL, {}))
+             read_json(TWITCH_CONTROL, {}), live)
     snapshot["twitch"] = safe.run("twitch", twitch.state)
     if data_ok and now - cleaned >= 60:
         cleaned = now

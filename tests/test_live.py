@@ -179,3 +179,14 @@ def test_old_periods_are_dropped(tmp_path):
     day = 86400
     t.update(91 * day, TW, True, None)
     assert load_periods(tmp_path / "periods.json") == [(91 * day, None)]
+
+
+def test_periods_file_is_written_rarely(tmp_path, monkeypatch):
+    t = LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")
+    writes = []
+    real = live.write_json_atomic
+    monkeypatch.setattr(live, "write_json_atomic", lambda p, d: (writes.append(p), real(p, d)))
+    for now in range(0, 300, 2):                     # a watchdog pass every 2 s for 5 minutes, live all along
+        t.update(now, TW, True, None)
+    period_writes = [p for p in writes if p == tmp_path / "periods.json"]
+    assert len(period_writes) <= 6, len(period_writes)     # the start, then about once a minute (it's on the SSD)

@@ -19,11 +19,16 @@ FREE_SHARE = 0.10            # always leave a tenth of the data partition free
 CURRENT_S = 15               # a file written to this recently is the one being recorded
 
 
-def want_recording(cfg: Config, viewer: bool, data_ok: bool) -> bool:
-    """Record now? Only onto the data partition; by default only while Streamlabs or OBS watches."""
+def want_recording(cfg: Config, viewer: bool, data_ok: bool, live: bool | None = None) -> bool:
+    """Record now? Only onto the data partition; by default only while Streamlabs or OBS watches,
+    or, when the box knows whether she is live (live detection), only while she is live."""
     if not cfg.recording or not data_ok:
         return False
-    return cfg.recording_mode == "always" or viewer
+    if cfg.recording_mode == "always":
+        return True
+    if live is not None and cfg.live_detection != "off" and cfg.live_record_only:
+        return live
+    return viewer
 
 
 def _files(folder: Path) -> list[Path]:
