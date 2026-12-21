@@ -1256,3 +1256,38 @@ def test_view_switch_sets_cookie_and_returns_home(client):
     assert client.get("/view/tablet", headers={"Host": "192.168.1.50"}).status_code == 404
     page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
     assert 'data-view="desktop"' in page                                   # the cookie wins
+
+
+# ---------- deleting recordings from the page (v0.2.3) ----------
+
+def make_recordings(fake):
+    d = fake.recordings_dir()
+    for n in ("2026-12-20_10-00-00-000000.mp4", "2026-12-20_10-10-00-000000.mp4", "2026-12-20_10-20-00-000000.mp4"):
+        (d / n).write_bytes(b"x")
+    fake.recordings = lambda: [{"name": n, "current": n.endswith("20-00-000000.mp4")}
+                               for n in sorted(p.name for p in d.iterdir() if p.suffix == ".mp4")]
+    return d
+
+
+def test_a_recording_can_be_deleted_but_not_the_one_being_written(client, fake):
+    d = make_recordings(fake)
+    assert client.post("/api/recordings/delete", json={"names": ["2026-12-20_10-00-00-000000.mp4"]}).status_code == 400
+    r = client.post("/api/recordings/delete", json={"names": ["2026-12-20_10-00-00-000000.mp4"], "confirm": True})
+    assert r.json == {"ok": True, "deleted": 1}
+    assert not (d / "2026-12-20_10-00-00-000000.mp4").exists()
+    r = client.post("/api/recordings/delete", json={"names": ["2026-12-20_10-20-00-000000.mp4"], "confirm": True})
+    assert r.json["deleted"] == 0 and (d / "2026-12-20_10-20-00-000000.mp4").exists()
+
+
+def test_delete_all_keeps_the_one_being_written(client, fake):
+    d = make_recordings(fake)
+    r = client.post("/api/recordings/delete", json={"all": True, "confirm": True})
+    assert r.json["deleted"] == 2 and [p.name for p in d.glob("*.mp4")] == ["2026-12-20_10-20-00-000000.mp4"]
+
+
+def test_delete_takes_only_recording_names(client, fake):
+    d = make_recordings(fake)
+    (fake.tmp / "ezcam.conf.keep").write_text("x")
+    for bad in (["../ezcam.conf.keep"], ["ezcam.conf"], "2026-12-20_10-00-00-000000.mp4", [7]):
+        assert client.post("/api/recordings/delete", json={"names": bad, "confirm": True}).status_code == 400
+    assert (fake.tmp / "ezcam.conf.keep").exists() and len(list(d.glob("*.mp4"))) == 3

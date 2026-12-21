@@ -256,7 +256,14 @@ async function loadRecordings() {
       const link = Object.assign(document.createElement("a"), {href: "/recordings/" + f.name, textContent: "Download"});
       [f.start + (f.current ? " (recording now)" : ""), gb(f.size)].forEach((t) =>
         tr.appendChild(Object.assign(document.createElement("td"), {textContent: t})));
-      tr.appendChild(document.createElement("td")).appendChild(link);
+      const cell = tr.appendChild(document.createElement("td"));
+      cell.className = "actions";
+      cell.appendChild(link);
+      if (!f.current) {                                   // the file being written can't be deleted
+        const del = Object.assign(document.createElement("button"), {type: "button", className: "quiet small", textContent: "Delete"});
+        del.addEventListener("click", () => deleteRecordings({names: [f.name]}, `Delete the recording from ${f.start}?`));
+        cell.appendChild(del);
+      }
       return tr;
     });
     if (!rows.length) {
@@ -271,6 +278,18 @@ async function loadRecordings() {
 }
 loadRecordings();
 setInterval(loadRecordings, 30000);
+
+async function deleteRecordings(which, question) {
+  if (!confirm(question)) return;
+  try {
+    const r = await (await fetch("/api/recordings/delete", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(Object.assign({confirm: true}, which))})).json();
+    $("recordings_result").textContent = r.ok ? `${r.deleted} deleted.` : (r.error || "Not deleted.");
+  } catch (e) { $("recordings_result").textContent = "Could not reach the box."; }
+  loadRecordings();
+}
+$("recordings_delete_all").addEventListener("click", () =>
+  deleteRecordings({all: true}, "Delete all recordings? The one being recorded right now is kept."));
 
 $("camera_select").addEventListener("change", (e) => post({camera: e.target.value}));
 $("mic_select").addEventListener("change", (e) => post({mic: e.target.value}));
