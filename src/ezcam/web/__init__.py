@@ -18,7 +18,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from markupsafe import Markup, escape
 
 from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect
-from ..config import THEMES, Config, load_saved, parse, to_text
+from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, load_saved, make_password, parse, to_text
 from ..configsource import apply_text
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
@@ -249,6 +249,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                        "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
+        hotspot_pw = system.hotspot_password(cfg)
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
                            "wifi_security": cfg.wifi_security,
                            "hostname": cfg.hostname,
@@ -282,7 +283,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                            "live_confirm": cfg.live_confirm, "live_backup_guard": cfg.live_backup_guard,
                            "live_keep_days": cfg.live_keep_days,
                            "stream_password_set": bool(cfg.stream_password),
-                           "hotspot_password_default": cfg.setup_hotspot_password == Config().setup_hotspot_password}
+                           "hotspot_password": hotspot_pw,
+                           "hotspot_password_default": hotspot_pw == OLD_HOTSPOT_DEFAULT}
         return jsonify(out)
 
     @app.get("/api/cameras")
@@ -375,6 +377,17 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         result = save({"stream_password": password})
         if result["ok"]:
             event("A new stream password was made on the status page")
+        return jsonify({"ok": result["ok"], "warnings": result.get("warnings", [])}), 200 if result["ok"] else 400
+
+    @app.post("/api/hotspot-password/generate")
+    def api_hotspot_password_generate():
+        """A new setup-hotspot password, 10 easy-to-read characters, saved and shown on the card."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        result = save({"setup_hotspot_password": make_password(10)})
+        if result["ok"]:
+            event("A new setup hotspot password was made on the status page")
         return jsonify({"ok": result["ok"], "warnings": result.get("warnings", [])}), 200 if result["ok"] else 400
 
     @app.get("/api/stream-address")

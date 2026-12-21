@@ -47,7 +47,7 @@ class Config:
     camera: str = "auto"
     mic: str = "auto"  # auto, none, or a microphone name
     framerate: int | None = None  # None means auto
-    setup_hotspot_password: str = "ezcamsetup"
+    setup_hotspot_password: str = ""   # empty: the box's own, made at first start (network.hotspot_password)
     web_password: str = ""
     stream_password: str = ""
     stream_encryption: bool = False
@@ -102,6 +102,15 @@ _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
 # The stream server (MediaMTX) only takes these in a password.
 STREAM_PASSWORD_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$()*+.;<=>[]^_-,@#&")
+
+
+EASY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"   # no look-alikes (0 O 1 l I)
+OLD_HOTSPOT_DEFAULT = "ezcamsetup"    # what every box used before v0.2.6
+
+
+def make_password(n: int = 10) -> str:
+    import secrets
+    return "".join(secrets.choice(EASY_ALPHABET) for _ in range(n))
 
 
 def stream_password_problem(v: str) -> str | None:
@@ -393,7 +402,7 @@ def parse(text: str) -> ParseResult:
 
     if "setup_hotspot_password" in raw:
         v = raw["setup_hotspot_password"]
-        if 8 <= len(v) <= 63:
+        if v == "" or 8 <= len(v) <= 63:           # empty: the box's own (made after its first settings)
             values["setup_hotspot_password"] = v
         else:
             bad("setup_hotspot_password", "must be 8-63 characters")
@@ -512,6 +521,7 @@ def to_text(cfg: Config) -> str:
         f"{line('framerate')}\n"
         "# holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture\n"
         f"{line('audio_delay_ms')}\n"
+        "# the setup hotspot's password; empty = this box's own (written on the stick and the status page)\n"
         f"{line('setup_hotspot_password')}\n"
         "# empty = no password on the status page\n"
         f"{line('web_password')}\n"

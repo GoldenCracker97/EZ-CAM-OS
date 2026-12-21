@@ -77,6 +77,10 @@ class System:
         cameras = list_cameras()
         return [(m.name, mic_kind(m, cameras)) for m in list_mics()]
 
+    def hotspot_password(self, cfg) -> str:
+        from ..network import hotspot_password
+        return hotspot_password(cfg)
+
     def hotspot_active(self) -> bool:
         return parse_hotspot_active(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))
 

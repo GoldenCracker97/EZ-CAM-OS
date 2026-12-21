@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import urllib.request
 
-from .config import Config
+from .config import OLD_HOTSPOT_DEFAULT, Config
 from .mediamtx import srt_address, srt_off_reason, stream_address
 from .paths import MEDIAMTX_API
 
@@ -120,7 +120,7 @@ def security_notes(cfg: Config) -> list[str]:
         notes.append("The stream is not encrypted on your network. Turn on encryption under System, Passwords.")
     if not cfg.web_password:
         notes.append("Anyone on your network can change settings on this page. Add a page password under System, Passwords.")
-    if cfg.setup_hotspot_password == Config().setup_hotspot_password:
+    if cfg.setup_hotspot_password == OLD_HOTSPOT_DEFAULT:          # set before v0.2.6, still the shared one
         notes.append("The setup hotspot uses the default password. Change it under System, Passwords.")
     return notes
 

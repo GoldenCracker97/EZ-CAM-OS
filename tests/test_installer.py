@@ -227,3 +227,24 @@ def test_legacy_boot_notice():
 
     assert boot_mode_notice(True) is None
     assert "UEFI" in boot_mode_notice(False)
+
+
+def test_installer_leaves_a_hotspot_password_on_every_layout():
+    for disk in (BLANK, AB, OLD):
+        steps = install_steps(disk, "e.raw", "r.raw", "v0.2.6")
+        names = [s[0] for s in steps]
+        assert ["<hotspot-password>", "/dev/sda4"] in steps
+        assert names.index("<hotspot-password>") == len(steps) - 2      # after the data partition is ready, before sync
+
+
+def test_installer_shows_the_hotspot_password(tmp_path):
+    from ezcam.installer import ensure_box_hotspot_password
+    class M:
+        def mount(self, dev, d, ro): Path(d).mkdir(parents=True, exist_ok=True); return True
+        def unmount(self, d): pass
+    assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "ezcamsetup"   # fresh: no settings
+    (tmp_path / "mnt" / "ezcam.conf").write_text("wifi_ssid = Home\n")
+    pw = ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt")
+    assert (tmp_path / "mnt" / "hotspot-password").read_text().strip() == pw and len(pw) == 10
+    (tmp_path / "mnt" / "ezcam.conf").write_text("setup_hotspot_password = ezcamsetup\n")
+    assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "ezcamsetup"   # the box's real one

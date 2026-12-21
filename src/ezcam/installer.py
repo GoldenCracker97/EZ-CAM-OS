@@ -14,14 +14,17 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .config import Config
 from .configsource import SystemMounter, emmc_disks, sd_card_disks
 from .update import ROOT_LABEL_PREFIX, valid_version
 
 MIN_DISK = 12 * 1024**3
-KEPT_SETTINGS = ("ezcam.conf", "ssh", "tls")     # what survives a move to the two-slot layout
+KEPT_SETTINGS = ("ezcam.conf", "ssh", "tls", "hotspot-password")     # what survives a move to the two-slot layout
 BACKUP_DIR = Path("/run/ezcam-installer/settings")
 MOUNT_DIR = Path("/run/ezcam-installer/mnt")
 BACKUP_STEP, RESTORE_STEP = "<backup-settings>", "<restore-settings>"
+HOTSPOT_PASSWORD_SHOWN = ""
+HOTSPOT_STEP = "<hotspot-password>"            # make sure the box has its own setup-hotspot password
 WIPE_COUNTDOWN_S = 15
 IMAGE_DIRS = [Path("/run/live/medium/ezcam"), Path("/usr/share/ezcam/system")]
 SFDISK_SENTINEL = "<sfdisk-script>"
@@ -129,6 +132,7 @@ def install_steps(disk: Disk, esp_img: str, root_img: str, version: str) -> list
         # Same layout: rewrite the boot partition and the first slot, keep the data partition.
         return write + [["sfdisk", "--part-label", disk.path, "2", ROOT_LABEL_PREFIX + version],
                         ["sfdisk", "--part-label", disk.path, "3", ROOT_LABEL_PREFIX + "empty"],
+                        [HOTSPOT_STEP, p(4)],
                         ["sync"]]
     steps: list[list[str]] = []
     if disk.layout == "old":
@@ -138,8 +142,24 @@ def install_steps(disk: Disk, esp_img: str, root_img: str, version: str) -> list
     steps.append(["mkfs.ext4", "-F", "-L", "ezcam-data", p(4)])
     if disk.layout == "old":
         steps.append([RESTORE_STEP, p(4)])
+    steps.append([HOTSPOT_STEP, p(4)])
     steps.append(["sync"])
     return steps
+
+
+def ensure_box_hotspot_password(device: str, mounter, mount_dir: Path = MOUNT_DIR) -> str:
+    """The setup-hotspot password the installed box will use: its saved setting if any, else its
+    own (kept, or made now). Shown on the installer's last screen."""
+    from .config import load_saved
+    from .network import hotspot_password
+    if not mounter.mount(device, mount_dir, False):
+        raise InstallError("The data partition could not be opened to set the setup WiFi password.")
+    try:
+        conf = Path(mount_dir) / "ezcam.conf"
+        cfg = load_saved(conf).config if conf.exists() else Config()
+        return hotspot_password(cfg, Path(mount_dir) / "hotspot-password")
+    finally:
+        mounter.unmount(mount_dir)
 
 
 def backup_settings(device: str, backup_dir: Path, mounter, mount_dir: Path = MOUNT_DIR) -> list[str]:
@@ -209,6 +229,10 @@ def _run_step(step: list[str], version: str) -> None:
     if step[0] == RESTORE_STEP:
         restore_settings(step[1], BACKUP_DIR, SystemMounter())
         return
+    if step[0] == HOTSPOT_STEP:
+        global HOTSPOT_PASSWORD_SHOWN
+        HOTSPOT_PASSWORD_SHOWN = ensure_box_hotspot_password(step[1], SystemMounter())
+        return
     if step[0] == "sfdisk" and step[-1] == SFDISK_SENTINEL:
         result = subprocess.run(step[:2], input=sfdisk_script(version), text=True)
     else:
@@ -253,6 +277,10 @@ def main() -> int:
         while True:
             time.sleep(3600)
     print("\nDone. Remove the USB stick, then power the box back on.", flush=True)
+    if HOTSPOT_PASSWORD_SHOWN:
+        print(f"\nSetup WiFi password: {HOTSPOT_PASSWORD_SHOWN}", flush=True)
+        print("Write it down. You need it only if the box can't join your WiFi and starts its EZCam-Setup "
+              "hotspot. It is also on the status page under System, Passwords.", flush=True)
     if notice:
         print("\n" + notice, flush=True)
     print("Switching off in 10 seconds...", flush=True)

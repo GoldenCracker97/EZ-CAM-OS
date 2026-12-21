@@ -32,7 +32,8 @@ wifi_password =
 # framerate = auto
 # holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture
 # audio_delay_ms = 0
-# setup_hotspot_password = ezcamsetup
+# the setup hotspot's password; empty = this box's own (written on the stick and the status page)
+# setup_hotspot_password =
 # empty = no password on the status page
 # web_password =
 # empty = anyone on your network can watch the stream;

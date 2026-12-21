@@ -164,7 +164,8 @@ async function refresh() {
       if (!micLoaded) { showMic(s.settings.mic_muted, s.settings.mic_gain_db); micLoaded = true; }
       $("web_password_state").textContent = s.settings.web_password_set ? "(set)" : "(none: anyone on your network can open this page)";
       $("stream_password_state").textContent = s.settings.stream_password_set ? "(set)" : "(none: anyone on your network can watch)";
-      $("hotspot_password_state").textContent = s.settings.hotspot_password_default ? "(still the default, ezcamsetup)" : "(changed)";
+      $("hotspot_password_state").textContent = s.settings.hotspot_password_default
+        ? "(still the shared default, ezcamsetup)" : `(now: ${s.settings.hotspot_password})`;
       document.querySelector("[name=remove_web_password]").disabled = !s.settings.web_password_set;
       document.querySelector("[name=remove_stream_password]").disabled = !s.settings.stream_password_set;
       keepChoice($("camera_select"), s.settings.camera);
@@ -1161,3 +1162,14 @@ if ($("nudge")) {
   });
   $("nudge").querySelector("a").addEventListener("click", (e) => { e.preventDefault(); showTab("system/protection"); });
 }
+
+
+// ---------- Make one for me: the setup hotspot's password ----------
+$("make_hotspot_password").addEventListener("click", async () => {
+  if (!confirm("Make a new setup hotspot password? The old one stops working.")) return;
+  try {
+    const r = await fetch("/api/hotspot-password/generate", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({confirm: true})});
+    if (r.ok) refresh();
+  } catch (e) { /* the next refresh shows the state */ }
+});

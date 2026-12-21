@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-from .config import Config
+from .config import OLD_HOTSPOT_DEFAULT, Config, make_password
 from .paths import NM_RUNTIME_DIR
 
 WIFI_ID = "ezcam-wifi"
@@ -54,7 +54,41 @@ def render_wifi_keyfile(cfg: Config) -> str:
     return text
 
 
-def render_hotspot_keyfile(cfg: Config) -> str:
+from .paths import SAVED_CONFIG as _SAVED
+HOTSPOT_PASSWORD_FILE = _SAVED.parent / "hotspot-password"
+
+
+def hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
+    """The setup hotspot's password: the setting if one is set, else this box's own, made once
+    (10 easy-to-read characters) and kept on the data partition.
+
+    Until the box has its first settings it uses the old shared one (ezcamsetup): the box has no
+    screen, so a password nobody can read would make a brand-new box impossible to set up.
+    """
+    if cfg.setup_hotspot_password:
+        return cfg.setup_hotspot_password
+    path = Path(path)
+    if not (path.parent / "ezcam.conf").exists() and not path.exists():
+        return OLD_HOTSPOT_DEFAULT
+    try:
+        kept = path.read_text().strip()
+        if 8 <= len(kept) <= 63:
+            return kept
+    except OSError:
+        pass
+    pw = make_password(10)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(pw + "\n")
+        os.chmod(path, 0o600)
+    except OSError:
+        pass                                   # no data partition: this start's password only
+    return pw
+
+
+def render_hotspot_keyfile(cfg: Config, password: str | None = None) -> str:
     return (
         "[connection]\n"
         f"id={HOTSPOT_ID}\n"
@@ -72,7 +106,7 @@ def render_hotspot_keyfile(cfg: Config) -> str:
         "proto=rsn\n"
         "pairwise=ccmp\n"
         "group=ccmp\n"
-        f"psk={_kf_escape(cfg.setup_hotspot_password)}\n"
+        f"psk={_kf_escape(password or hotspot_password(cfg))}\n"
         "\n"
         "[ipv4]\n"
         "method=shared\n"

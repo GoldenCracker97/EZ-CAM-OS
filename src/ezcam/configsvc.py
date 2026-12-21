@@ -13,6 +13,7 @@ import sys
 import time
 
 from .events import event
+from .network import hotspot_password
 from .apply import ALL_ACTIONS, actions_for, run_actions
 from .config import load_saved, parse
 from .configsource import (SystemMounter, apply_stick_text, blank_stick, list_config_volumes, scan_sticks,
@@ -58,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         # the file is already blank.
         kept = data_mounted() and SAVED_CONFIG.exists() and not any("could not be saved" in w for w in result.warnings)
         if kept and parse(found.text).present:
-            if blank_stick(found.device, SystemMounter(), USB_MOUNT_DIR):
+            if blank_stick(found.device, SystemMounter(), USB_MOUNT_DIR, hotspot_password=hotspot_password(cfg)):
                 event(f"The settings file on {name} was replaced by a blank one, so no passwords stay on it")
             else:
                 warnings.append(f"The settings file on {name} couldn't be blanked (is the stick write-protected?); "

@@ -96,7 +96,7 @@ def test_stream_address_and_preview_follow_security_settings():
 def test_security_notes():
     from ezcam.status import security_notes
 
-    open_notes = security_notes(Config())
+    open_notes = security_notes(Config(setup_hotspot_password="ezcamsetup"))   # an older box, still on the shared one
     assert len(open_notes) == 4
     assert any("stream password" in n for n in open_notes) and any("encrypt" in n for n in open_notes)
     assert any("page password" in n for n in open_notes) and any("hotspot" in n for n in open_notes)
@@ -109,7 +109,7 @@ def test_security_notes():
 def test_security_notes_point_at_the_settings_on_the_page():
     from ezcam.status import security_notes
 
-    notes = security_notes(Config())
+    notes = security_notes(Config(setup_hotspot_password="ezcamsetup"))
     assert len(notes) == 4
     assert all("System, Passwords" in n and "_" not in n for n in notes)
 
@@ -296,3 +296,8 @@ def test_a_slow_second_camera_is_a_warning_naming_it():
     snap = dict(SNAP, pip_fps=12.0)
     s = summary(dict(PIPE_CAMLINK, pip=PIP), health=health_summary(snap, now=1004.0))
     assert any("HD Pro Webcam C920" in w and "12 of 30" in w for w in s["warnings"])
+
+
+def test_own_hotspot_password_needs_no_note():
+    from ezcam.status import security_notes
+    assert not any("hotspot" in n for n in security_notes(Config()))     # empty: the box's own password

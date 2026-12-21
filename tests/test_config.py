@@ -65,7 +65,7 @@ def test_invalid_values_fall_back_with_warning():
         c.framerate,
         c.setup_hotspot_password,
         c.ssh_enabled,
-    ) == (12, "ezcam", None, "ezcamsetup", False)
+    ) == (12, "ezcam", None, "", False)            # empty hotspot password: the box's own
     for key in (
         "video_bitrate_mbps",
         "hostname",

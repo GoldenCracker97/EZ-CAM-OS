@@ -63,6 +63,11 @@ class FakeSystem:
     def hotspot_active(self):
         return self.hotspot
 
+    own_hotspot = "ezcamsetup"       # a box with no settings yet
+
+    def hotspot_password(self, cfg):
+        return cfg.setup_hotspot_password or self.own_hotspot
+
     def logs(self, lines):
         return "log line\n"
 
@@ -1776,3 +1781,23 @@ def test_nudge_shown_without_page_password(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="pagepw")))
     page = client.get("/", headers={"Host": "192.168.1.50", **auth("pagepw")}).get_data(as_text=True)
     assert NUDGE not in page
+
+
+# ---------- the setup hotspot's password on the page (v0.2.6) ----------
+
+def test_status_shows_the_setup_wifi_password(client, fake):
+    fake.own_hotspot = "Kd7xQm2Pvn"
+    s = client.get("/api/status", headers={"Host": "192.168.1.50"}).get_json()["settings"]
+    assert s["hotspot_password"] == "Kd7xQm2Pvn" and s["hotspot_password_default"] is False
+
+
+def test_old_default_still_warns_and_can_be_replaced(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", setup_hotspot_password="ezcamsetup")))
+    s = client.get("/api/status", headers={"Host": "192.168.1.50"}).get_json()
+    assert s["settings"]["hotspot_password_default"] is True
+    assert any("default password" in n for n in s["security_notes"])
+    assert client.post("/api/hotspot-password/generate", json={}, headers={"Host": "192.168.1.50"}).status_code == 400
+    r = client.post("/api/hotspot-password/generate", json={"confirm": True}, headers={"Host": "192.168.1.50"})
+    assert r.status_code == 200
+    new = load_saved(fake.saved).config.setup_hotspot_password
+    assert len(new) == 10 and new != "ezcamsetup"
