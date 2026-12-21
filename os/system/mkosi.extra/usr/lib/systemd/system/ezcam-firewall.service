@@ -10,5 +10,13 @@ Type=oneshot
 ExecStart=/usr/bin/python3 -m ezcam.firewall
 RemainAfterExit=yes
 
+# Sandboxing: limits what a fault here could reach (src/ezcam tests check the list).
+# Sandbox: no PrivateTmp (it runs before /tmp is ready, ahead of the network)
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
 [Install]
 WantedBy=multi-user.target

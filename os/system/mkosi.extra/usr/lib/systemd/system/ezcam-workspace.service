@@ -11,3 +11,10 @@ ExecStopPost=/usr/bin/python3 -m ezcam.workspace --restore
 KillSignal=SIGTERM
 TimeoutStopSec=30
 Nice=5
+# Sandboxing: limits what a fault here could reach (src/ezcam tests check the list).
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes

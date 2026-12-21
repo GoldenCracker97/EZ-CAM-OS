@@ -20,5 +20,13 @@ RestartSec=2
 RestartSteps=4
 RestartMaxDelaySec=10
 
+# Sandboxing: limits what a fault here could reach (src/ezcam tests check the list).
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
 [Install]
 WantedBy=multi-user.target

@@ -3,5 +3,6 @@ Description=EZCam: read settings from a newly plugged-in drive
 After=ezcam-config.service
 
 [Service]
+# Not sandboxed: mounts USB sticks and SD cards to read the settings.
 Type=oneshot
 ExecStart=/usr/bin/python3 -m ezcam.configsvc scan

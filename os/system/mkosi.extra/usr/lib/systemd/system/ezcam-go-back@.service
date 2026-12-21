@@ -3,6 +3,7 @@ Description=EZCam: go back to version %i
 After=network.target ezcam-config.service
 
 [Service]
+# Not sandboxed: rewrites the boot partition and a system slot.
 Type=oneshot
 # Started only from the status page, with a version the box offered. May download for minutes.
 ExecStart=/usr/bin/python3 -m ezcam.update go-back %i

@@ -3,5 +3,6 @@ Description=EZCam: look for a newer release
 After=network.target ezcam-config.service
 
 [Service]
+# Not sandboxed: reads the boot partition's versions.
 Type=oneshot
 ExecStart=/usr/bin/python3 -m ezcam.update check

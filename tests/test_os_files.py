@@ -453,3 +453,23 @@ def test_saved_settings_are_not_world_readable(tmp_path):
     p = tmp_path / "ezcam.conf"
     save_atomic(p, "wifi_password = secret123\n")
     assert stat.S_IMODE(p.stat().st_mode) == 0o660
+
+
+SANDBOX = ("NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes", "ProtectKernelTunables=yes",
+           "ProtectControlGroups=yes", "RestrictSUIDSGID=yes")
+
+
+def test_services_are_sandboxed():
+    units = sorted((ROOT / "os/system/mkosi.extra/usr/lib/systemd/system").glob("*.service"))
+    assert units
+    for u in units:
+        text = u.read_text()
+        if "# Not sandboxed:" in text:          # with the reason (mounts, disks, kernel modules)
+            continue
+        for opt in SANDBOX:
+            name = opt.split("=")[0]
+            assert opt + "\n" in text or f"# Sandbox: no {name}" in text, f"{u.name}: {opt}"
+    exempt = {u.name for u in units if "# Not sandboxed:" in u.read_text()}
+    assert exempt == {"ezcam-bless.service", "ezcam-config-scan.service", "ezcam-config.service",
+                      "ezcam-go-back@.service", "ezcam-logstore.service", "ezcam-update-check.service",
+                      "ezcam-update.service"}

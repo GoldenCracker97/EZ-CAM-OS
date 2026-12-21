@@ -11,6 +11,7 @@ Before=systemd-journal-flush.service sysinit.target shutdown.target
 Conflicts=shutdown.target
 
 [Service]
+# Not sandboxed: bind-mounts the log store, which must be seen by the whole system.
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/python3 -m ezcam.logstore start
