@@ -1,0 +1,24 @@
+<section class="card wide" id="card-workspace" data-tab="workspace" data-title="Workspace">
+  <h2>Workspace</h2>
+  <p class="hint more">Turn a recorded stream, or part of it, into one smaller or joined file.
+    Shrinking stops the stream until the queue ends; Join only doesn't.</p>
+  <div class="ws-grid">
+    <label class="ws-wide">Stream <select id="ws_stream"></select></label>
+    <label>Start <input id="ws_start" value="00:00:00" inputmode="numeric" autocomplete="off"></label>
+    <label>End <input id="ws_end" inputmode="numeric" autocomplete="off"></label>
+    <p id="ws_length" class="hint ws-wide"></p>
+    <label>Preset <select id="ws_preset"></select></label>
+    <label id="ws_resolution_row">Resolution <select id="ws_resolution"></select></label>
+    <label id="ws_codec_row">Codec <select id="ws_codec">
+      <option value="hevc">HEVC (smaller)</option><option value="h264">H.264 (plays anywhere)</option></select></label>
+    <label id="ws_quality_row" class="ws-wide">Quality <input id="ws_quality" type="range">
+      <span id="ws_quality_text"></span></label>
+    <p id="ws_join_note" class="hint ws-wide" hidden>Picture and sound are copied as recorded, so the file is as big
+      as the pieces. Cuts land on the nearest second.</p>
+    <label class="check ws-wide"><input id="ws_delete" type="checkbox"> Delete the original pieces when done</label>
+  </div>
+  <p><button type="button" id="ws_add">Add to queue</button> <span id="ws_result" class="hint"></span></p>
+  <h3>Queue</h3>
+  <table id="ws_queue" class="report"><tbody><tr><td>Nothing queued.</td></tr></tbody></table>
+  <p><button type="button" id="ws_start">Start queue</button> <span id="ws_start_text" class="hint"></span></p>
+</section>

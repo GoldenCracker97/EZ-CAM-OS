@@ -1454,3 +1454,16 @@ def test_recordings_flag_pieces_in_saved_videos(client, fake):
     assert flags[names[0]] == "2026-12-21_1600-1620_archive.mp4"
     assert data["saved"][0]["name"] == "2026-12-21_1600-1620_archive.mp4" and data["saved"][0]["preset"] == "Archive"
     assert job["id"]
+
+
+def test_workspace_tab_on_desktop_not_on_phone(client):
+    desk = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="tab-workspace"' in desk and 'id="card-workspace"' in desk and 'id="card-saved"' in desk
+    phone = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"}).get_data(as_text=True)
+    assert 'id="tab-workspace"' not in phone and 'id="card-workspace"' not in phone
+
+
+def test_banner_element_on_every_page(client):
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64)", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"):
+        page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True)
+        assert 'id="busy"' in page and 'id="busy_cancel"' in page

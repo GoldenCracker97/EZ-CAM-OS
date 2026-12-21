@@ -50,13 +50,15 @@ TAB_CARDS = {
     "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
     "camera": ["devices", "video", "picture", "extras"],
     "recordings": ["storage", "recording"],
+    "workspace": ["workspace", "saved"],          # desktop only: the phone page has no room for it
     "system": ["update", "wifi", "protection", "box", "twitch", "restart", "stability", "logs"],
 }
-TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "system": "System"}
+TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "workspace": "Workspace", "system": "System"}
+DESKTOP_ONLY_TABS = {"workspace"}
 CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
                "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
                "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
-               "storage": "Recordings", "recording": "Settings",
+               "storage": "Recordings", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
                "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch",
                "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
@@ -148,8 +150,9 @@ def create_app(system) -> Flask:
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
         scheme = "https" if cfg.stream_encryption else "http"
         view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
+        tabs = TAB_CARDS if view == "desktop" else {t: c for t, c in TAB_CARDS.items() if t not in DESKTOP_ONLY_TABS}
         return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
-                               tab_cards=TAB_CARDS, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
+                               tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
                                preview_url=f"{scheme}://{bare_host()}:8889/preview",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),

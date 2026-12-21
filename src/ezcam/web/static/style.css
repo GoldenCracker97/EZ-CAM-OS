@@ -208,3 +208,16 @@ button.small { padding: .15rem .55rem; font-size: .8rem; }
 /* A card with changes not saved yet */
 form.settings.unsaved .save button { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
 form.settings.unsaved .save-result { color: var(--warn); }
+
+/* ---------- Workspace, busy banner, badges ---------- */
+.busy { display: flex; align-items: center; gap: .75rem; justify-content: center; padding: .5rem 1rem;
+        background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #5c4300); border-bottom: 1px solid currentColor;
+        font-weight: 600; }
+.busy[hidden] { display: none; }
+.badge { display: inline-block; padding: .05rem .45rem; border-radius: 999px; font-size: .78rem; line-height: 1.4;
+         border: 1px solid currentColor; opacity: .85; white-space: nowrap; }
+.badge.saved { background: var(--accent, #2f6fde); border-color: transparent; color: #fff; opacity: 1; }
+.ws-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem 1rem; align-items: end; }
+.ws-grid .ws-wide { grid-column: 1 / -1; }
+.ws-grid [hidden] { display: none; }
+#ws_quality { width: min(22rem, 60%); vertical-align: middle; }

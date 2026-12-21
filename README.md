@@ -26,7 +26,7 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - [Quick start](#quick-start)
 - [Hardware](#hardware)
 - [Install](#install): [flash](#1-flash-the-installer) · [install](#2-install-one-time-with-a-screen) · [settings](#3-make-your-settings-stick) · [plug in](#4-plug-in-and-go) · [Streamlabs and OBS](#5-add-it-to-streamlabs-or-obs)
-- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [camera picture](#camera-picture-and-lighting-presets) · [recordings](#backup-recordings) · [picture extras](#picture-extras) · [straight to Twitch](#straight-to-twitch) · [the status page](#the-status-page)
+- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [camera picture](#camera-picture-and-lighting-presets) · [recordings](#backup-recordings) · [workspace](#workspace-shrink-and-join-recordings) · [picture extras](#picture-extras) · [straight to Twitch](#straight-to-twitch) · [the status page](#the-status-page)
 - [Built for stable streaming](#built-for-stable-streaming)
 - [Security](#security)
 - [If the box can't join your WiFi](#if-the-box-cant-join-your-wifi)
@@ -51,7 +51,8 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - **Optional passwords and encryption** for the stream and the page.
 - **Updates itself** from this project's releases, falls back by itself if an update doesn't start, and can go back to any older version.
 - **Logs that survive restarts**, with a plain-language timeline of what happened.
-- **Backup recording** of the last 8 hours on the box's drive, with a space meter and downloads.
+- **Backup recording** of the last 8 hours on the box's drive, in 4-hour files, with a space meter and downloads.
+- **A Workspace** to shrink and join recordings into one file each, with presets, a quality slider, trimming and a queue.
 - **Microphone level, gain and mute** on the page, live, without restarting the stream.
 - **Camera picture controls** (brightness, gain, white balance, exposure, focus, zoom) and **lighting presets**.
 - **A lip-sync test** with your phone, which sets the sound delay for you.
@@ -237,7 +238,7 @@ restarts the stream for a moment.
 
 ### Backup recordings
 
-The box keeps the stream on its own drive, so nothing is lost if the network or the streaming PC fails. By default it records **while Streamlabs or OBS is connected**, sparing the drive, in 10-minute files, and keeps the **last 8 hours**. **Recordings → Recording settings** changes:
+The box keeps the stream on its own drive, so nothing is lost if the network or the streaming PC fails. By default it records **while Streamlabs or OBS is connected**, sparing the drive, in 4-hour files (a new file also starts whenever the stream restarts), and keeps the **last 8 hours**. **Recordings → Recording settings** changes:
 
 - when it records (or **always**),
 - how many hours it keeps,
@@ -246,7 +247,24 @@ The box keeps the stream on its own drive, so nothing is lost if the network or 
 
 A tenth of the drive is always left free, oldest files first.
 
-**Recordings** shows a meter of the drive's space (recordings, other, free), the **space available for recordings** with about how many hours it holds at your current bitrate, and whether the hours you keep fit (right beside the recording settings). It lists the files with **Download** and **Delete** buttons, and **Delete all recordings** clears them (the file being recorded right now is kept); they play in VLC or any video player. A file's size follows the video bitrate: at 30 Mbps a 10-minute file is about 2.3 GB, at 12 Mbps about 0.9 GB. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
+**Recordings** shows a meter of the drive's space (recordings, other, free), the **space available for recordings** with about how many hours it holds at your current bitrate, and whether the hours you keep fit (right beside the recording settings). It lists the files with **Download** and **Delete** buttons, and **Delete all recordings** clears them (the file being recorded right now is kept); they play in VLC or any video player. A file's size follows the video bitrate: at 30 Mbps an hour is about 13.5 GB, at 20 Mbps about 9 GB, at 12 Mbps about 5.4 GB. Old recordings are deleted a whole file at a time, so the box holds up to the hours you keep plus one file. Saved videos made in the Workspace are listed at the top with a **Saved** badge, and a recording that went into one says so. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
+
+### Workspace: shrink and join recordings
+
+The **Workspace** tab (on the computer page) turns a recorded stream, or part of it, into **one file**, smaller or simply joined. Pick the stream, trim its start and end, pick a preset (or adjust it), and **Add to queue**:
+
+| Preset | Picture | Format | Quality | About 4 hours |
+|---|---|---|---|---|
+| Smaller | 1080p 60 fps (as recorded) | HEVC | 6 Mbps | 11 GB |
+| Archive | 720p 30 fps | HEVC | 2.5 Mbps | 4.8 GB |
+| Plays anywhere | 720p 30 fps | H.264 | 4 Mbps | 7 GB |
+| Join only | as recorded | copied | as recorded | same as the recording |
+
+Changing the resolution, format or the **Quality** slider makes it **Custom**; the estimated file size updates as you go. Sound is always copied unchanged.
+
+- **Shrinking stops the stream.** It uses the same graphics chip as the stream, so **Start queue** first warns how long the stream will be off. Streamlabs or OBS loses the picture and the backup recording pauses until the queue ends; then the stream comes back by itself, also if a job fails or you press **Cancel** (on the banner every page shows while it runs). If the box restarts in the middle, the stream comes back and the queue waits for you to start it again.
+- **Join only** copies the pieces into one file in a few minutes and never stops the stream; cuts land on the nearest second.
+- **Saved videos** are never deleted automatically; download or delete them under **Saved videos** or **Recordings**. Recordings waiting in the queue are kept until their job has run, even past the keep time. Tick **Delete the original pieces when done** to free their space afterwards.
 
 ### Picture extras
 
