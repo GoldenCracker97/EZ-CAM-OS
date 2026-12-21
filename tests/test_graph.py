@@ -67,3 +67,16 @@ def test_the_second_camera_reports_each_frame():
     assert ("metadata=mode=add:key=ezcam.pip:value=1,metadata=mode=print:key=ezcam.pip:"
             f"file=udp\\\\://127.0.0.1\\\\:{PIP_FRAMES_PORT}?pkt_size=64") in pip_branch
     assert g.count("ezcam.pip") == 2                       # only on the second camera
+
+
+def test_the_logo_ends_with_the_camera_so_the_stream_stops_at_once():
+    # FFmpeg 7.1 (the box's): with an endlessly repeated logo the stream ignored the stop request
+    # and was killed 8 s later at every restart. Ending the overlay with the camera fixes it.
+    ex = Extras(logo_path="/data/overlays/logo.png", logo_size=(300, 300))
+    for vaapi in (True, False):
+        g = build_video_graph(["scale_vaapi=format=nv12"] if vaapi else ["null"], vaapi, 1920, 1080, ex)
+        overlay = next(p for p in g.split(";") if "[logo]" in p and "overlay" in p)
+        assert ":shortest=1" in overlay
+    pip = Extras(pip_dev="/dev/video4", pip_mode=Mode("MJPG", 1280, 720, 30.0))
+    g = build_video_graph(["null"], False, 1920, 1080, pip)
+    assert "shortest" not in g            # an unplugged second camera must not end the stream
