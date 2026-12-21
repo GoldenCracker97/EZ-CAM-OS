@@ -541,3 +541,23 @@ def test_emergency_mode_stays_at_30_fps_even_when_60_is_chosen():
         return [Mode("MJPG", 1920, 1080, 60.0), Mode("MJPG", 1920, 1080, 30.0)], False
     p = plan_pipeline(Config(framerate=60), [CAMLINK], [], qm, SW)
     assert p.state["camera"]["fps"] == 30.0                       # the processor can't encode 1080p60
+
+
+# ---------- the Workspace stops the stream: the runner waits (v0.2.5) ----------
+
+def test_runner_waits_while_workspace_busy(monkeypatch, tmp_path):
+    from ezcam import workspace
+    workspace.set_busy({"job": "j1"})
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "_encoder", lambda: pytest.fail("must not touch the graphics chip"))
+    monkeypatch.setattr(runner, "plan_pipeline", lambda *a, **k: pytest.fail("must not plan a stream"))
+    monkeypatch.setattr(runner.os, "execvp", lambda *a: pytest.fail("must not exec"))
+
+    def stop(s):
+        raise StopLoop
+
+    monkeypatch.setattr(runner.time, "sleep", stop)
+    with pytest.raises(StopLoop):
+        runner.main()
+    assert read_json(tmp_path / "pipeline.json", {})["status"] == "workspace"

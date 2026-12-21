@@ -1,0 +1,41 @@
+<section class="card" id="card-live" data-tab="system" data-title="When live">
+  <h2>When live</h2>
+  <form class="settings" data-card="live">
+    <label>Find out from
+      <select name="live_detection">
+        <option value="off">Off: the box doesn't check</option>
+        <option value="twitch">Twitch</option>
+        <option value="streamlabs">Streamlabs</option>
+      </select>
+    </label>
+    <div class="when-twitch">
+      <p class="hint">Twitch is checked about once a minute, so the box can learn you're live up to a minute late.</p>
+      <label>Twitch channel <input name="twitch_channel" autocomplete="off"></label>
+      <div class="row2">
+        <label>Client ID <input name="twitch_client_id" autocomplete="off"></label>
+        <label>Client secret <input name="twitch_client_secret" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+      </div>
+      <p class="hint more">How to get these (2 minutes): on dev.twitch.tv open Your Console, Applications, Register Your
+        Application. Any name, OAuth Redirect URL <b>http://localhost</b>, category Other. Copy the Client ID, then press
+        New Secret and copy that.</p>
+    </div>
+    <div class="when-streamlabs">
+      <label>Token <input name="streamlabs_token" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+      <p id="live_streamlabs_computer" class="hint"></p>
+      <label>Streamlabs computer (empty = automatic) <input name="streamlabs_address" autocomplete="off" data-empty-ok></label>
+      <p class="hint more">In Streamlabs: Settings, Remote Control, tick Allow third party connections, then show the
+        details and copy the token.</p>
+    </div>
+    <p id="live_status" class="hint"></p>
+    <fieldset class="when-on">
+      <legend>While you're live</legend>
+      <label class="check"><input type="checkbox" name="live_record_only"> Record only while live</label>
+      <p class="hint when-twitch">The first minute of a stream may not be recorded. Streamlabs reports live instantly.</p>
+      <label class="check"><input type="checkbox" name="live_badge"> Show a LIVE badge and timer on every page</label>
+      <label class="check"><input type="checkbox" name="live_confirm"> Ask "You're live. Are you sure?" before anything marked ⚠</label>
+      <label class="check"><input type="checkbox" name="live_backup_guard"> Twitch backup only takes over if you were live</label>
+      <label>Keep live recordings (days, 1–90) <input name="live_keep_days" type="number" min="1" max="90"></label>
+    </fieldset>
+    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+  </form>
+</section>

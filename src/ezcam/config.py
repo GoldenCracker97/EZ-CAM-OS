@@ -17,6 +17,7 @@ class Config:
     wifi_ssid: str = ""
     wifi_password: str = ""
     wifi_country: str = "US"
+    wifi_security: str = "auto"  # auto (WPA2, and WPA2/WPA3 mixed networks) or wpa3 (WPA3-only networks)
     wifi_band: str = "auto"  # auto, 2.4 or 5 (GHz): force one band, e.g. 5 GHz for speed or 2.4 for range
     hostname: str = "ezcam"
     video_bitrate_mbps: int = 12
@@ -26,7 +27,7 @@ class Config:
     recording: bool = True  # keep the stream on the box's drive as a backup
     recording_mode: str = "streaming"  # streaming: while Streamlabs or OBS is connected; always
     recording_keep_hours: int = 8  # oldest recordings are deleted after this
-    recording_file_minutes: int = 10  # each recording file covers this long
+    recording_file_minutes: int = 240  # each recording file covers this long (a new one also starts at each stream restart)
     recording_max_gb: int = 0  # 0: no cap other than keeping a tenth of the partition free
     twitch_mode: str = "off"  # straight to Twitch: off, manual, backup or always
     twitch_stream_key: str = ""  # never shown on the page
@@ -53,6 +54,17 @@ class Config:
     theme: str = "default"  # the look of the status page, one of THEMES
     ssh_enabled: bool = False
     ssh_password: str = ""
+    live_detection: str = "off"  # how the box learns you're live: off, twitch or streamlabs
+    twitch_channel: str = ""  # the Twitch channel to check (live_detection = twitch)
+    twitch_client_id: str = ""  # from a free app at dev.twitch.tv
+    twitch_client_secret: str = ""  # never shown on the page
+    streamlabs_token: str = ""  # Streamlabs Settings > Remote Control; never shown on the page
+    streamlabs_address: str = ""  # Streamlabs' computer; empty = the computer watching the stream
+    live_record_only: bool = True  # while detection works: record only while you're live
+    live_badge: bool = True  # a LIVE badge with a timer on every page
+    live_confirm: bool = True  # ask "You're live. Are you sure?" before anything that disrupts the stream
+    live_backup_guard: bool = True  # the Twitch backup only takes over if you were live
+    live_keep_days: int = 7  # recordings made while live are kept this many days
     update_url: str = ""  # for testing: another server speaking the GitHub releases API
     test_camera: bool = False  # for testing: load the kernel's virtual test camera
 
@@ -83,10 +95,25 @@ VERBATIM_KEYS = {
     "web_password",
     "stream_password",
     "ssh_password",
+    "twitch_client_secret",
+    "streamlabs_token",
 }
 _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
-_STREAM_PASSWORD_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+# The stream server (MediaMTX) only takes these in a password.
+STREAM_PASSWORD_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$()*+.;<=>[]^_-,@#&")
+
+
+def stream_password_problem(v: str) -> str | None:
+    """What is wrong with a stream password, in plain words, or None."""
+    if " " in v:
+        return "Spaces can't be used in the stream password"
+    bad = next((c for c in v if c not in STREAM_PASSWORD_CHARS), None)
+    if bad is not None:
+        return f"The character “{bad}” can't be used in the stream password"
+    if not 8 <= len(v) <= 64:
+        return "The stream password needs at least 8 characters (64 at most)"
+    return None
 _QUOTED_RE = re.compile(r'^"(.*)"\s*(#.*)?$')
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0"}
@@ -147,7 +174,8 @@ def parse(text: str) -> ParseResult:
     if "wifi_password" in raw:
         pw = raw["wifi_password"]
         values["wifi_password"] = pw
-        if not _valid_wifi_password(pw):
+        wpa3 = raw.get("wifi_security", "").strip().lower() == "wpa3"
+        if not wpa3 and not _valid_wifi_password(pw):
             warnings.append("wifi_password should be 8-63 characters; WiFi may not connect")
 
     if "wifi_country" in raw:
@@ -213,7 +241,7 @@ def parse(text: str) -> ParseResult:
             values["recording_mode"] = v
         else:
             bad("recording_mode", "must be streaming or always")
-    for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 60, "minutes"),
+    for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 240, "minutes"),
                                  ("recording_max_gb", 0, 2000, "GB")):
         if key in raw:
             v = raw[key]
@@ -316,6 +344,44 @@ def parse(text: str) -> ParseResult:
         else:
             bad("theme", "must be one of " + ", ".join(THEMES))
 
+    if "live_detection" in raw:
+        v = raw["live_detection"].strip().lower()
+        if v in ("off", "twitch", "streamlabs"):
+            values["live_detection"] = v
+        else:
+            bad("live_detection", "must be off, twitch or streamlabs")
+    for key, pattern, why in (("twitch_channel", r"[A-Za-z0-9_]{0,25}", "must be a Twitch channel name (letters, numbers, _)"),
+                              ("twitch_client_id", r"[A-Za-z0-9]{0,64}", "must be the Client ID from dev.twitch.tv"),
+                              ("twitch_client_secret", r"[A-Za-z0-9]{0,64}", "must be the Client Secret from dev.twitch.tv"),
+                              ("streamlabs_token", r"[A-Za-z0-9._-]{0,200}", "must be the token from Streamlabs' Remote Control"),
+                              ("streamlabs_address", r"[A-Za-z0-9.:-]{0,253}", "must be a computer name or IP address")):
+        if key in raw:
+            v = raw[key].strip()
+            if re.fullmatch(pattern, v):
+                values[key] = v
+            else:
+                bad(key, why)
+    for key in ("live_record_only", "live_badge", "live_confirm", "live_backup_guard"):
+        if key in raw:
+            v = raw[key].lower()
+            if v in _TRUE | _FALSE:
+                values[key] = v in _TRUE
+            else:
+                bad(key, "must be true or false")
+    if "live_keep_days" in raw:
+        v = raw["live_keep_days"]
+        if v.isascii() and v.isdigit() and 1 <= int(v) <= 90:
+            values["live_keep_days"] = int(v)
+        else:
+            bad("live_keep_days", "must be a whole number of days from 1 to 90")
+
+    if "wifi_security" in raw:
+        v = raw["wifi_security"].strip().lower()
+        if v in ("auto", "wpa3"):
+            values["wifi_security"] = v
+        else:
+            bad("wifi_security", "must be auto or wpa3")
+
     if "framerate" in raw:
         v = raw["framerate"]
         if v.lower() == "auto":
@@ -337,11 +403,11 @@ def parse(text: str) -> ParseResult:
 
     if raw.get("stream_password"):
         v = raw["stream_password"]
-        if _STREAM_PASSWORD_RE.match(v):
+        wrong = stream_password_problem(v)
+        if wrong is None:
             values["stream_password"] = v
         else:
-            warnings.append("stream_password must be 8-64 letters, numbers or . _ - ; "
-                            "it was ignored, so the stream has NO password")
+            warnings.append(f"{wrong}; it was ignored, so the stream has NO password")
 
     if "stream_encryption" in raw:
         v = raw["stream_encryption"].lower()
@@ -425,6 +491,8 @@ def to_text(cfg: Config) -> str:
         "\n"
         "# Optional (defaults shown)\n"
         f"{line('wifi_country')}\n"
+        "# auto (WPA2, or WPA2/WPA3 mixed: most networks) or wpa3 (WPA3-only networks; any password length)\n"
+        f"{line('wifi_security')}\n"
         "# auto, 2.4 or 5 (GHz): auto lets the box pick; 5 is faster, 2.4 reaches further\n"
         f"{line('wifi_band')}\n"
         f"{line('hostname')}\n"
@@ -455,7 +523,7 @@ def to_text(cfg: Config) -> str:
         f"{line('recording')}\n"
         "# streaming = only while Streamlabs or OBS is connected (spares the drive); always\n"
         f"{line('recording_mode')}\n"
-        "# hours to keep (1 to 168), minutes per file (1 to 60), space cap in GB (0 = none)\n"
+        "# hours to keep (1 to 168), minutes per file (1 to 240), space cap in GB (0 = none)\n"
         f"{line('recording_keep_hours')}\n"
         f"{line('recording_file_minutes')}\n"
         f"{line('recording_max_gb')}\n"
@@ -482,6 +550,22 @@ def to_text(cfg: Config) -> str:
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"
         f"{line('srt_latency_ms')}\n"
         f"{line('stream_encryption')}\n"
+        "# knowing when you're live: off, twitch (checked about once a minute, so up to a minute late) or\n"
+        "# streamlabs (instant; Streamlabs Settings > Remote Control > Allow third party connections)\n"
+        f"{line('live_detection')}\n"
+        f"{line('twitch_channel')}\n"
+        f"{line('twitch_client_id')}\n"
+        f"{line('twitch_client_secret')}\n"
+        f"{line('streamlabs_token')}\n"
+        "# Streamlabs' computer: empty = the computer watching the stream\n"
+        f"{line('streamlabs_address')}\n"
+        "# while you're live: record only then, LIVE badge, ask before disruptive changes, backup only if live\n"
+        f"{line('live_record_only')}\n"
+        f"{line('live_badge')}\n"
+        f"{line('live_confirm')}\n"
+        f"{line('live_backup_guard')}\n"
+        "# days to keep recordings made while live (1 to 90)\n"
+        f"{line('live_keep_days')}\n"
         "# look of the status page: " + ", ".join(list(THEMES)[:-1]) + " or " + list(THEMES)[-1] + "\n"
         f"{line('theme')}\n"
         f"{line('ssh_enabled')}\n"

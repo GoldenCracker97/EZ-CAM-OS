@@ -585,3 +585,84 @@ def test_only_the_boxs_own_reader_fell_behind():
     w.feed("WAR [RTSPS] [session d8f00081] reader is too slow, discarding 100 frames", 1)
     line = w.flush(70)
     assert line.startswith("The box's own reader") and "viewer's network" not in line
+
+
+# ---------- the Workspace stops the stream on purpose (v0.2.5) ----------
+
+def test_watchdog_does_not_restart_the_stream_for_the_workspace(monkeypatch, tmp_path):
+    import ezcam.watchdog as wd
+    from ezcam import workspace
+
+    def boom(*a, **k):
+        raise OSError("not needed here")
+
+    for name in ("fetch_path_info", "outside_readers", "list_cameras", "list_mics", "cleanup", "fetch_srt_conns"):
+        monkeypatch.setattr(wd, name, boom)
+    monkeypatch.setattr(wd, "write_snapshot", lambda *a, **k: None)
+    monkeypatch.setattr(wd, "event", lambda *a, **k: None)
+    monkeypatch.setattr(wd, "_n_restarts", lambda: None)
+    monkeypatch.setattr(wd, "INTERVAL_S", 0)
+    monkeypatch.setattr(wd, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(wd, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    runs = []
+    monkeypatch.setattr(wd.subprocess, "run", lambda args, **k: runs.append(args))
+
+    class Stalled:
+        stall_s = 20
+
+        def update(self, *a, **k):
+            return True                      # would restart the stream
+
+        def reset(self):
+            pass
+
+    def one_pass():
+        wd._loop_once(wd.Safely(), Stalled(), wd.HealthReporter(), None, wd.ViewerWatch(), wd.DeviceWatch(),
+                      wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(),
+                      wd.RecordingControl(lambda: None, lambda on: True), wd.TwitchRunner(run=lambda *a, **k: None),
+                      wd.AudioLevels(), wd.RestartWatch(), 0.0, 0.0, None, False, 0.0)
+
+    restart = ["systemctl", "--no-block", "restart", "ezcam-pipeline.service"]
+    workspace.set_busy({"job": "j1"})
+    one_pass()
+    assert restart not in runs
+    workspace.clear_busy()
+    one_pass()
+    assert restart in runs                   # without the mark the same stall restarts the stream
+
+
+# ---------- live detection in the watchdog (v0.2.5) ----------
+
+def test_live_watch_follows_the_settings_and_never_blocks(tmp_path):
+    from ezcam.config import Config
+    from ezcam.live import LiveTracker
+    from ezcam.watchdog import LiveWatch
+    made = []
+
+    class Fake:
+        def __init__(self, kind, *a, **k):
+            self.kind, self.args, self.answer = kind, a, (True, None)
+            made.append(self)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            self.stopped = True
+
+        def state(self, now):
+            return self.answer
+
+    lw = LiveWatch(LiveTracker(tmp_path / "l.json", tmp_path / "p.json"),
+                   make_twitch=lambda *a, **k: Fake("twitch", *a), make_streamlabs=lambda *a, **k: Fake("streamlabs", *a))
+    assert lw.update(0, Config(), []) == (None, []) and made == []
+    tw = Config(live_detection="twitch", twitch_channel="c", twitch_client_id="i", twitch_client_secret="s")
+    live, lines = lw.update(1, tw, [])
+    assert live is True and lines == [("Live on Twitch", "info")] and made[-1].kind == "twitch"
+    sl = Config(live_detection="streamlabs", streamlabs_token="t")
+    lw.update(2, sl, ["192.168.1.20"])
+    assert made[-1].kind == "streamlabs" and getattr(made[-2], "stopped", False)
+    address_fn = made[-1].args[0]
+    assert address_fn() == "192.168.1.20"                 # the computer watching the stream
+    lw.update(3, Config(live_detection="streamlabs", streamlabs_token="t", streamlabs_address="10.0.0.5"), [])
+    assert made[-1].args[0]() == "10.0.0.5"               # a manual address wins

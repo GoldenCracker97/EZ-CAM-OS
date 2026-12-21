@@ -139,10 +139,40 @@ class FakeSystem:
         return d
 
     def recordings(self):
+        if getattr(self, "recs", None) is not None:
+            return self.recs
         return [{"name": "2026-12-20_10-10-00-000000.mp4", "start": "2026-12-20 10:10:00", "size": 1_000_000_000,
-                 "current": True},
+                 "start_ts": 1_797_760_200.0, "end": time.time(), "current": True},
                 {"name": "2026-12-20_10-00-00-000000.mp4", "start": "2026-12-20 10:00:00", "size": 20_000_000_000,
-                 "current": False}]
+                 "start_ts": 1_797_759_600.0, "end": 1_797_760_190.0, "current": False}]
+
+    # ---- Workspace ----
+    def workspace_queue(self):
+        from ezcam.workspace import Queue
+        return Queue(self.tmp / "workspace" / "queue.json")
+
+    def workspace_sources(self):
+        return self.tmp / "workspace" / "sources"
+
+    def saved_dir(self):
+        d = self.tmp / "saved"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def workspace_busy(self):
+        return getattr(self, "busy", None)
+
+    def live_state(self):
+        return getattr(self, "live", {})
+
+    def workspace_speed(self):
+        return {}
+
+    def start_workspace(self):
+        self.workspace_started = getattr(self, "workspace_started", 0) + 1
+
+    def stop_workspace(self):
+        self.workspace_stopped = getattr(self, "workspace_stopped", 0) + 1
 
     def disk(self):
         return {"total": 110_000_000_000, "used": 30_000_000_000, "free": 80_000_000_000,
@@ -247,7 +277,7 @@ def test_status_page_by_hostname(client, fake):
 
 def test_status_page_normally(client):
     r = client.get("/", headers={"Host": "192.168.1.50"})
-    assert b"Stream address" in r.data and b"192.168.1.50:8889/camera" in r.data
+    assert b"Stream address" in r.data and b"192.168.1.50:8889/preview" in r.data
 
 
 def test_captive_probe_redirects(client, fake):
@@ -293,7 +323,7 @@ def test_status_includes_saved_settings(client, fake):
     expected = {"wifi_ssid": "Home", "wifi_country": "US", "hostname": "ezcam", "video_bitrate_mbps": 20,
                 "audio_delay_ms": 0, "video_codec": "h264", "srt_latency_ms": 300, "protocol": "both",
                 "recording": True, "recording_mode": "streaming", "recording_keep_hours": 8,
-                "recording_file_minutes": 10, "recording_max_gb": 0, "mic_gain_db": 0, "mic_muted": False,
+                "recording_file_minutes": 240, "recording_max_gb": 0, "mic_gain_db": 0, "mic_muted": False,
                 "framerate": "auto", "camera": "HD Pro Webcam C920", "mic": "auto", "stream_encryption": False,
                 "theme": "default", "web_password_set": False, "stream_password_set": False,
                 "hotspot_password_default": True, "twitch_mode": "off", "twitch_key_set": True}
@@ -382,20 +412,20 @@ def test_status_page_has_restart_button(client):
 
 def test_preview_is_embedded_when_stream_is_open(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'<iframe src="http://192.168.1.50:8889/camera"' in page
+    assert b'<iframe src="http://192.168.1.50:8889/preview"' in page
 
 
 def test_preview_is_a_link_when_stream_is_protected(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1", stream_encryption=True)))
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b"<iframe" not in page and b'href="https://192.168.1.50:8889/camera"' in page
+    assert b"<iframe" not in page and b'href="https://192.168.1.50:8889/preview"' in page
     assert b"My-Stream_Pass.1" not in page and b"ezcam" in page
 
 
 def test_password_only_preview_link_stays_http(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'href="http://192.168.1.50:8889/camera"' in page
+    assert b'href="http://192.168.1.50:8889/preview"' in page
 
 
 def test_status_never_returns_the_stream_password(client, fake):
@@ -538,7 +568,7 @@ def test_passwords_can_be_removed(client, fake):
 def test_bad_stream_password_is_refused_instead_of_leaving_the_stream_open(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
     r = client.post("/api/settings", json={"stream_password": "has spaces in it"})
-    assert r.status_code == 400 and "stream_password" in r.json["error"]
+    assert r.status_code == 400 and "stream password" in r.json["error"]
     assert load_saved(fake.saved).config.stream_password == "Stream-Pass_1"
 
 
@@ -613,8 +643,8 @@ def test_changes_refused_from_other_names(client, fake, host):
     assert not fake.saved.exists() and not getattr(fake, "rebooted", False)
 
 
-def test_page_says_the_preview_has_no_sound(client, fake):
-    note = "The preview has no sound"
+def test_page_says_how_to_hear_the_preview(client, fake):
+    note = "For sound, press the speaker on the preview"
     assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="Stream-Pass_1")))
     assert note in client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)   # protected preview too
@@ -1211,7 +1241,7 @@ def test_recording_settings_sit_with_the_recordings(client):
 
 def test_each_settings_card_has_its_own_save(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
-    assert page.count('class="settings"') == page.count("save-result") == 7
+    assert page.count('class="settings"') == page.count("save-result") == 8          # the When live card is the eighth
 
 
 # ---------- phone page, chosen by device (v0.2.0) ----------
@@ -1313,3 +1343,320 @@ def test_a_picture_upload_must_say_it_is_a_picture(client, fake):
     assert r.status_code == 415 and not (fake.overlays_dir() / "logo.png").exists()
     r = client.post("/api/overlay/logo", data=PNG, content_type="image/png", headers={"Host": "ezcam.local"})
     assert r.status_code == 200
+
+
+# ---------- Workspace (v0.2.5) ----------
+
+WS_STREAM = "2026-12-21_16-00-00-000000"
+
+
+def _ws(fake):
+    rec = fake.recordings_dir()
+    t0 = time.mktime((2026, 12, 21, 16, 0, 0, 0, 0, -1))
+    names = [f"2026-12-21_16-{m:02d}-00-000000.mp4" for m in (0, 10)]
+    for n in names:
+        (rec / n).write_bytes(b"x" * 1000)
+    fake.recs = [{"name": names[1], "start": "2026-12-21 16:10:00", "size": 1000, "start_ts": t0 + 600,
+                  "end": t0 + 1200, "current": False},
+                 {"name": names[0], "start": "2026-12-21 16:00:00", "size": 1000, "start_ts": t0,
+                  "end": t0 + 600, "current": False}]
+    return names
+
+
+def _add(client, **over):
+    body = {"stream_id": WS_STREAM, "start_s": 0, "end_s": 1200, "delete_originals": False,
+            "settings": {"preset": "archive", "resolution": "720p30", "codec": "hevc", "mbps": 2.5}}
+    body.update(over)
+    return client.post("/api/workspace/jobs", json=body)
+
+
+def test_workspace_lists_streams_and_presets(client, fake):
+    _ws(fake)
+    data = client.get("/api/workspace").json
+    assert [s["id"] for s in data["streams"]] == [WS_STREAM] and data["streams"][0]["seconds"] == 1200
+    assert data["presets"]["smaller"]["mbps"] == 6 and data["queue"] == [] and data["busy"] is None
+
+
+def test_add_job_rejects_bad_trim(client, fake):
+    _ws(fake)
+    for start, end in ((600, 600), (700, 600), (0, 1300), (-5, 600)):
+        r = _add(client, start_s=start, end_s=end)
+        assert r.status_code == 400 and r.json["error"], (start, end)
+    assert client.get("/api/workspace").json["queue"] == []
+    r = _add(client, settings={"preset": "custom", "resolution": "720p30", "codec": "hevc", "mbps": 50})
+    assert r.status_code == 400 and "Mbps" in r.json["error"]
+    assert _add(client, stream_id="nope").status_code == 400
+
+
+def test_add_and_remove_job(client, fake):
+    _ws(fake)
+    r = _add(client)
+    assert r.json["ok"] and r.json["job"]["state"] == "waiting"
+    assert not getattr(fake, "workspace_started", 0)            # a shrink job waits for Start
+    job_id = r.json["job"]["id"]
+    assert client.delete(f"/api/workspace/jobs/{job_id}").json["ok"]
+    assert client.get("/api/workspace").json["queue"] == []
+
+
+def test_join_only_jobs_start_at_once_unless_a_shrink_job_waits(client, fake):
+    _ws(fake)
+    assert _add(client, settings={"preset": "join"}).json["ok"]
+    assert fake.workspace_started == 1
+    _add(client)                                                # a shrink job now waits
+    _add(client, settings={"preset": "join"})
+    assert fake.workspace_started == 1                          # never runs a shrink job without Start
+
+
+def test_start_needs_confirmation(client, fake):
+    _ws(fake)
+    _add(client)
+    assert client.post("/api/workspace/start", json={}).status_code == 400
+    assert client.post("/api/workspace/start", json={"confirm": True}).json["ok"] and fake.workspace_started == 1
+    assert client.post("/api/workspace/cancel", json={"confirm": True}).json["ok"] and fake.workspace_stopped == 1
+
+
+def test_start_refused_while_update_installs(client, fake):
+    _ws(fake)
+    _add(client)
+    fake.update = {"phase": "downloading"}
+    r = client.post("/api/workspace/start", json={"confirm": True})
+    assert r.status_code == 409 and not getattr(fake, "workspace_started", 0)
+
+
+def test_update_and_sync_refused_while_busy(client, fake):
+    fake.busy = {"job": "j1", "n": 1, "total": 1, "percent": 40, "left_s": 3000}
+    fake.update = {"latest": "v0.2.6", "available": True, "can_install": True}
+    for path, body in (("/api/update/install", {"confirm": True}), ("/api/sync/start", {}),
+                       ("/api/twitch", {"action": "start"})):
+        r = client.post(path, json=body)
+        assert r.status_code == 409 and r.json["error"] == "Not while the workspace is shrinking videos", path
+    assert fake.update_installs == 0
+    assert client.get("/api/status").json["workspace"]["percent"] == 40
+
+
+def test_saved_download_and_delete_only_saved_names(client, fake):
+    (fake.saved_dir() / "2026-12-21_1600-1620_archive.mp4").write_bytes(b"video")
+    assert client.get("/saved/2026-12-21_1600-1620_archive.mp4").data == b"video"
+    assert client.get("/saved/..%2Fezcam.conf").status_code == 404
+    assert client.get("/saved/missing.mp4").status_code == 404
+    assert client.post("/api/saved/delete", json={"names": ["2026-12-21_1600-1620_archive.mp4"]}).status_code == 400
+    r = client.post("/api/saved/delete", json={"names": ["2026-12-21_1600-1620_archive.mp4"], "confirm": True})
+    assert r.json["deleted"] == 1 and not list(fake.saved_dir().iterdir())
+
+
+def test_recordings_flag_pieces_in_saved_videos(client, fake):
+    names = _ws(fake)
+    job = _add(client).json["job"]
+    q = fake.workspace_queue()
+    jobs = q.load()
+    jobs[0].update(state="done", output="2026-12-21_1600-1620_archive.mp4")
+    q.save(jobs)
+    (fake.saved_dir() / "2026-12-21_1600-1620_archive.mp4").write_bytes(b"v")
+    data = client.get("/api/recordings").json
+    flags = {f["name"]: f.get("saved_in") for f in data["files"]}
+    assert flags[names[0]] == "2026-12-21_1600-1620_archive.mp4"
+    assert data["saved"][0]["name"] == "2026-12-21_1600-1620_archive.mp4" and data["saved"][0]["preset"] == "Archive"
+    assert job["id"]
+
+
+def test_workspace_tab_on_desktop_not_on_phone(client):
+    desk = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="tab-workspace"' in desk and 'id="card-workspace"' in desk and 'id="card-saved"' in desk
+    phone = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"}).get_data(as_text=True)
+    assert 'id="tab-workspace"' not in phone and 'id="card-workspace"' not in phone
+
+
+def test_banner_element_on_every_page(client):
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64)", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"):
+        page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True)
+        assert 'id="busy"' in page and 'id="busy_cancel"' in page
+
+
+# ---------- live detection settings (v0.2.5) ----------
+
+def test_live_secrets_never_reach_the_page(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="twitch", twitch_channel="chan",
+                                           twitch_client_id="cid123", twitch_client_secret="SuperSecret123",
+                                           streamlabs_token="TokSecret.456")))
+    r = client.get("/api/status")
+    text = r.get_data(as_text=True)
+    assert "SuperSecret123" not in text and "TokSecret.456" not in text
+    s = r.json["settings"]
+    assert s["twitch_client_secret_set"] is True and s["streamlabs_token_set"] is True
+    assert s["live_detection"] == "twitch" and s["twitch_channel"] == "chan" and s["live_keep_days"] == 7
+    log = client.get("/api/logs/download").get_data(as_text=True)
+    assert "SuperSecret123" not in log and "TokSecret.456" not in log
+
+
+def test_live_settings_can_be_saved_from_the_page(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    r = client.post("/api/settings", json={"live_detection": "streamlabs", "streamlabs_token": "tok-1",
+                                           "live_record_only": False, "live_keep_days": "14"})
+    assert r.json["ok"], r.json
+    c = load_saved(fake.saved).config
+    assert (c.live_detection, c.streamlabs_token, c.live_record_only, c.live_keep_days) == ("streamlabs", "tok-1", False, 14)
+    assert fake.actions == []                       # none of these restart anything
+
+
+# ---------- When live card and LIVE badges (v0.2.5) ----------
+
+def test_when_live_card_shows_the_required_twitch_notes(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'id="card-live"' in page and 'name="live_detection"' in page and 'id="live_badge"' in page
+    assert "Twitch is checked about once a minute, so the box can learn you're live up to a minute late." in page
+    assert "The first minute of a stream may not be recorded. Streamlabs reports live instantly." in page
+
+
+def test_status_reports_live(client, fake):
+    fake.live = {"on": True, "since": time.time() - 4325, "source": "twitch", "problem": None}
+    assert client.get("/api/status").json["live"]["on"] is False      # detection is off: a stale file means nothing
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="twitch", twitch_channel="c",
+                                           twitch_client_id="i", twitch_client_secret="s")))
+    live = client.get("/api/status").json["live"]
+    assert live["on"] is True and live["source"] == "twitch" and 4320 <= live["live_for_s"] <= 4335
+    fake.live = {"on": False, "since": None, "source": "twitch", "problem": "Can't reach Twitch"}
+    live = client.get("/api/status").json["live"]
+    assert live["on"] is False and live["problem"] == "Can't reach Twitch" and live["live_for_s"] is None
+
+
+def test_streamlabs_computer_is_the_one_watching(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="streamlabs", streamlabs_token="t")))
+    fake.outside_readers = lambda: [{"kind": "rtsp", "address": "192.168.1.20"}]
+    assert client.get("/api/status").json["live"]["streamlabs_computer"] == "192.168.1.20"
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="streamlabs", streamlabs_token="t",
+                                           streamlabs_address="10.0.0.5")))
+    assert client.get("/api/status").json["live"]["streamlabs_computer"] == "10.0.0.5"
+
+
+# ---------- ⚠ icons and the live confirmation (v0.2.5) ----------
+
+from html.parser import HTMLParser  # noqa: E402
+
+from ezcam.apply import disruption  # noqa: E402
+from ezcam.config import KEYS  # noqa: E402
+
+
+class LabelIcons(HTMLParser):
+    """For each named setting field: whether its label holds a ⚠ icon."""
+
+    def __init__(self):
+        super().__init__()
+        self.labels, self.fields = [], {}
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "label":
+            self.labels.append({"warn": False, "names": []})
+        elif tag == "span" and "warn" in (a.get("class") or "").split() and self.labels:
+            self.labels[-1]["warn"] = True
+        elif tag in ("input", "select", "textarea") and a.get("name") in KEYS and self.labels:
+            self.labels[-1]["names"].append(a["name"])
+
+    def handle_endtag(self, tag):
+        if tag == "label" and self.labels:
+            lab = self.labels.pop()
+            for n in lab["names"]:
+                self.fields[n] = lab["warn"]
+
+
+def test_every_disruptive_setting_has_an_icon(client):
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64)", IPHONE):
+        p = LabelIcons()
+        p.feed(client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True))
+        assert len(p.fields) > 20
+        wrong = {n: has for n, has in p.fields.items() if has != (disruption(n) is not None)}
+        assert wrong == {}, wrong
+
+
+def test_disruptive_buttons_and_selects_have_icons(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    for key in ("reboot", "update", "go_back", "workspace_start", "camera_framerate", "camera", "mic"):
+        assert f'id="warn-{key}"' in page, key
+    assert 'role="tooltip"' in page
+
+
+def _live(fake, **over):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", live_detection="twitch", twitch_channel="c",
+                                           twitch_client_id="i", twitch_client_secret="s", **over)))
+    fake.live = {"on": True, "since": time.time() - 60, "source": "twitch", "problem": None}
+
+
+def test_disruptive_save_refused_while_live_without_confirm(client, fake):
+    _live(fake)
+    r = client.post("/api/settings", json={"video_bitrate_mbps": "20"})
+    assert r.status_code == 409 and r.json["error"] == "Live now: confirm first"
+    assert r.json["confirm"] == "restart the stream (a few seconds without picture)"
+    assert load_saved(fake.saved).config.video_bitrate_mbps == 12 and fake.actions == []
+    _ws(fake)
+    _add(client)                                       # a shrink job waits: starting it stops the stream
+    for path, body in (("/api/reboot", {"confirm": True}), ("/api/workspace/start", {"confirm": True})):
+        r = client.post(path, json=body)
+        assert r.status_code == 409 and r.json["confirm"], path
+    assert not fake.rebooted
+
+
+def test_confirmed_save_goes_through_while_live(client, fake):
+    _live(fake)
+    r = client.post("/api/settings", json={"video_bitrate_mbps": "20", "confirm_live": True})
+    assert r.json["ok"] and load_saved(fake.saved).config.video_bitrate_mbps == 20
+    assert client.post("/api/reboot", json={"confirm": True, "confirm_live": True}).json["ok"] and fake.rebooted
+
+
+def test_no_confirmation_needed_when_not_live_or_switched_off(client, fake):
+    _live(fake)
+    assert client.post("/api/settings", json={"mic_gain_db": "3"}).json["ok"]          # not disruptive
+    _live(fake, live_confirm=False)
+    assert client.post("/api/settings", json={"video_bitrate_mbps": "15"}).json["ok"]   # switch off
+    _live(fake)
+    fake.live = {"on": False, "since": None, "source": "twitch", "problem": None}
+    assert client.post("/api/settings", json={"video_bitrate_mbps": "16"}).json["ok"]   # not live
+
+
+def test_every_id_on_the_page_is_unique(client):
+    import re as _re
+    from collections import Counter
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64)", IPHONE):
+        page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": ua}).get_data(as_text=True)
+        dupes = {k: n for k, n in Counter(_re.findall(r'\sid="([^"]+)"', page)).items() if n > 1}
+        assert dupes == {}, dupes
+
+
+# ---------- Make one for me, and Copy address with the password inside (v0.2.5) ----------
+
+def test_make_a_stream_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/stream-password/generate", json={}).status_code == 400       # needs confirmation
+    r = client.post("/api/stream-password/generate", json={"confirm": True})
+    assert r.json["ok"] and "password" not in r.json
+    pw = load_saved(fake.saved).config.stream_password
+    assert len(pw) == 20 and pw.isalnum() and pw.isascii()
+    assert ["stream"] == [a for a in fake.actions[-1] if a == "stream"]                  # the stream server picks it up
+    r2 = client.post("/api/stream-password/generate", json={"confirm": True})
+    assert load_saved(fake.saved).config.stream_password != pw
+
+
+def test_copy_address_has_the_real_password_converted(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", hostname="studio", stream_password="cat@home#1",
+                                           stream_encryption=True)))
+    r = client.get("/api/stream-address")
+    assert r.headers["Cache-Control"] == "no-store"
+    assert r.json["rtsp"] == "rtsps://ezcam:cat%40home%231@studio.local:8322/camera"
+    assert r.json["srt"] == ("srt://studio.local:8890?streamid=read:camera:ezcam:cat%40home%231"
+                             "&passphrase=cat%40home%231")
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.get("/api/stream-address").json["rtsp"] == "rtsp://ezcam.local:8554/camera"
+
+
+def test_copy_address_needs_the_page_password(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="pagepw", stream_password="cat@home#1")))
+    assert client.get("/api/stream-address").status_code == 401
+    assert "cat" in client.get("/api/stream-address", headers=auth("pagepw")).json["rtsp"]
+
+
+def test_add_job_for_a_recording_deleted_meanwhile_explains(client, fake):
+    names = _ws(fake)
+    (fake.recordings_dir() / names[1]).unlink()            # the clean-up got there first
+    r = _add(client)
+    assert r.status_code == 400 and "gone" in r.json["error"]
+    assert client.get("/api/workspace").json["queue"] == []
+    assert not any((fake.workspace_sources()).glob("*/*.mp4")) if fake.workspace_sources().exists() else True

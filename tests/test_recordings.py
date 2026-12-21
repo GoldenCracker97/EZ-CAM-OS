@@ -19,18 +19,18 @@ def make(folder: Path, name: str, size: int, mtime: float):
 def test_recording_settings_and_defaults():
     c = parse("").config
     assert (c.recording, c.recording_mode, c.recording_keep_hours, c.recording_file_minutes, c.recording_max_gb) == \
-        (True, "streaming", 8, 10, 0)
+        (True, "streaming", 8, 240, 0)
     c = parse("recording = no\nrecording_mode = always\nrecording_keep_hours = 24\n"
               "recording_file_minutes = 30\nrecording_max_gb = 40").config
     assert (c.recording, c.recording_mode, c.recording_keep_hours, c.recording_file_minutes, c.recording_max_gb) == \
         (False, "always", 24, 30, 40)
-    for bad in ("recording_keep_hours = 0", "recording_keep_hours = 1000", "recording_file_minutes = 90",
+    for bad in ("recording_keep_hours = 0", "recording_keep_hours = 1000", "recording_file_minutes = 241",
                 "recording_mode = sometimes", "recording_max_gb = -1"):
         r = parse(bad)
         assert r.warnings, bad
     text = to_text(Config())
     for key in ("recording = true", "recording_mode = streaming", "recording_keep_hours = 8",
-                "recording_file_minutes = 10", "recording_max_gb = 0"):
+                "recording_file_minutes = 240", "recording_max_gb = 0"):
         assert key in text, key
     from ezcam.apply import actions_for
     assert actions_for({"recording_keep_hours"}) == ["stream", "pipeline"]
@@ -44,7 +44,7 @@ def test_stream_server_records_to_the_data_partition():
     t = render_config(Config(), "k", "c", data_ok=True)
     assert "    recordPath: /data/recordings/%path/%Y-%m-%d_%H-%M-%S-%f\n" in t
     assert "    recordFormat: fmp4\n    recordPartDuration: 1s\n" in t
-    assert "    recordSegmentDuration: 10m\n    recordDeleteAfter: 8h\n" in t
+    assert "    recordSegmentDuration: 240m\n    recordDeleteAfter: 0s\n" in t   # the box deletes old ones itself
     assert "    record: false\n" in t                        # "streaming": the watchdog turns it on and off
     assert "    record: true\n" in render_config(Config(recording_mode="always"), "k", "c", data_ok=True)
 
@@ -135,7 +135,7 @@ def test_estimate_space_and_hours_at_the_current_bitrate():
     # Recordings may use what they have plus the free space, less the tenth kept free: 21 + 80 - 11 = 90 GB.
     assert e["available_bytes"] == 90 * GB
     assert e["bytes_per_hour"] == 5_472_000_000                       # (12 + 0.16) Mbps for an hour
-    assert e["hours"] == 16.4 and e["keep_needs_bytes"] == 43_776_000_000 and e["fits"] is True
+    assert e["hours"] == 16.4 and e["keep_needs_bytes"] == 65_664_000_000 and e["fits"] is True   # 8 h plus one 4-hour piece
 
 
 def test_estimate_respects_the_space_limit_and_warns_when_the_keep_time_wont_fit():
@@ -157,3 +157,102 @@ def test_cleanup_also_deletes_by_age(tmp_path):
     make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 1000, now - 60)
     assert cleanup(tmp_path, max_gb=0, disk=lambda p: (100e9, 1e9, 99e9), keep_hours=8, now=now) == 1
     assert sorted(p.name for p in tmp_path.iterdir())[0] == "2026-12-20_05-00-00-000000.mp4"
+
+
+def test_estimate_counts_the_extra_piece_kept_with_long_pieces():
+    cfg = Config(video_bitrate_mbps=20, recording_keep_hours=8, recording_file_minutes=240)
+    e = estimate({"total": 110e9, "free": 100e9, "recordings": 0}, cfg)
+    assert e["keep_needs_bytes"] == 12 * e["bytes_per_hour"]
+
+
+# ---------- streams: runs of back-to-back pieces (Workspace) ----------
+
+import time  # noqa: E402
+
+from ezcam.recordings import group_streams  # noqa: E402
+
+
+def _name(ts: float) -> str:
+    return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(ts)) + "-000000.mp4"
+
+
+def test_group_streams_splits_on_gaps_and_skips_the_current_one(tmp_path):
+    t0 = time.mktime((2026, 12, 21, 16, 0, 0, 0, 0, -1))
+    p1 = make(tmp_path, _name(t0), 100, t0 + 600)                  # 16:00-16:10
+    p2 = make(tmp_path, _name(t0 + 605), 200, t0 + 1200)           # starts 5 s after p1 ends
+    p3 = make(tmp_path, _name(t0 + 1800), 300, t0 + 2400)          # 10 min gap: a new stream
+    now = time.time()
+    make(tmp_path, _name(t0 + 2405), 400, now)                     # still being written
+    items = list_recordings(tmp_path, now=now)
+    assert all("start_ts" in i and "end" in i for i in items)
+    streams = group_streams(items)
+    assert [s["pieces"] for s in streams] == [[p1.name, p2.name]]  # p3 runs into the current piece
+    s = streams[0]
+    assert s["id"] == p1.name[:-4] and s["size"] == 300
+    assert s["start_ts"] == t0 and s["end_ts"] == t0 + 1200 and s["seconds"] == 1200
+    assert p3.name not in s["pieces"]
+
+
+# ---------- recording follows live status (v0.2.5) ----------
+
+LIVE_CFG = Config(live_detection="twitch", twitch_channel="c", twitch_client_id="i", twitch_client_secret="s")
+
+
+def test_records_only_while_live():
+    assert want_recording(LIVE_CFG, viewer=True, data_ok=True, live=False) is False   # Streamlabs open, not live
+    assert want_recording(LIVE_CFG, viewer=False, data_ok=True, live=True) is True
+    from dataclasses import replace
+    assert want_recording(replace(LIVE_CFG, live_record_only=False), viewer=True, data_ok=True, live=False) is True
+    assert want_recording(replace(LIVE_CFG, recording_mode="always"), viewer=False, data_ok=True, live=False) is True
+    assert want_recording(LIVE_CFG, viewer=False, data_ok=False, live=True) is False
+
+
+def test_unknown_live_falls_back_to_viewers():
+    assert want_recording(LIVE_CFG, viewer=True, data_ok=True, live=None) is True
+    assert want_recording(LIVE_CFG, viewer=False, data_ok=True, live=None) is False
+    assert want_recording(Config(), viewer=True, data_ok=True, live=False) is True        # detection off
+
+
+# ---------- live recordings are kept longer; the box does all age deletion (v0.2.5) ----------
+
+def _at(ts):
+    return time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(ts)) + "-000000.mp4"
+
+
+def test_live_pieces_kept_days_not_hours(tmp_path):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    day = 86400
+    old_plain = make(tmp_path, _at(now - 30 * 3600), 1000, now - 29 * 3600)
+    old_live = make(tmp_path, _at(now - 30 * 3600 + 60), 1000, now - 29 * 3600 + 60)
+    ancient_live = make(tmp_path, _at(now - 9 * day), 1000, now - 9 * day + 3600)
+    make(tmp_path, _at(now - 60), 1000, now)                                   # being written
+    periods = [(now - 30 * 3600 + 30, now - 29 * 3600 + 30), (now - 9 * day, now - 9 * day + 3600)]
+    # old_plain overlaps the first period's start too, so give it its own time before the period
+    os.utime(old_plain, (now - 30 * 3600 + 10, now - 30 * 3600 + 10))
+    n = cleanup(tmp_path, 0, disk=lambda p: (100e9, 10e9, 90e9), keep_hours=8, now=now,
+                live_periods=periods, live_keep_days=7)
+    assert n == 2 and not old_plain.exists() and not ancient_live.exists() and old_live.exists()
+
+
+def test_space_still_wins_over_live(tmp_path):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    live_piece = make(tmp_path, _at(now - 7200), 5_000_000_000, now - 3600)
+    make(tmp_path, _at(now - 60), 1000, now)
+    deleted_live = []
+    n = cleanup(tmp_path, 1, disk=lambda p: (100e9, 50e9, 50e9), keep_hours=8, now=now,
+                live_periods=[(now - 7200, None)], live_keep_days=7, deleted_live=deleted_live)
+    assert n == 1 and not live_piece.exists() and deleted_live == [live_piece.name]
+
+
+def test_recordings_are_marked_live(tmp_path):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    make(tmp_path, _at(now - 7200), 1000, now - 3600)
+    make(tmp_path, _at(now - 3500), 1000, now - 3000)
+    items = list_recordings(tmp_path, now=now, periods=[(now - 3400, now - 3300)])
+    assert [i["live"] for i in items] == [True, False]
+
+
+def test_streams_are_marked_live_when_any_piece_was():
+    items = [{"name": "a.mp4", "start": "x", "start_ts": 0, "end": 600, "size": 1, "current": False, "live": False},
+             {"name": "b.mp4", "start": "y", "start_ts": 605, "end": 1200, "size": 1, "current": False, "live": True}]
+    assert group_streams(items)[0]["live"] is True

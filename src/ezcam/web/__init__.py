@@ -7,6 +7,7 @@ import hmac
 import ipaddress
 import json
 import re
+import secrets
 import urllib.parse
 import logging
 import time
@@ -14,13 +15,16 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
 
-from ..apply import actions_for
+from markupsafe import Markup, escape
+
+from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect
 from ..config import THEMES, Config, load_saved, parse, to_text
 from ..configsource import apply_text
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
-from ..recordings import estimate
+from ..recordings import estimate, group_streams
+from .. import workspace as ws
 from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
@@ -30,6 +34,8 @@ from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
+SAVED_NAME = re.compile(r"^[\w.-]+\.mp4$")
+WORKSPACE_BUSY_TEXT = "Not while the workspace is shrinking videos"
 PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
 _PHONE = re.compile(r"iPhone|iPod|Mobi|Android.*Mobile", re.I)
 
@@ -47,22 +53,28 @@ TAB_CARDS = {
     "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
     "camera": ["devices", "video", "picture", "extras"],
     "recordings": ["storage", "recording"],
-    "system": ["update", "wifi", "protection", "box", "twitch", "restart", "stability", "logs"],
+    "workspace": ["workspace", "saved"],          # desktop only: the phone page has no room for it
+    "system": ["update", "wifi", "protection", "box", "twitch", "live", "restart", "stability", "logs"],
 }
-TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "system": "System"}
+TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "workspace": "Workspace", "system": "System"}
+DESKTOP_ONLY_TABS = {"workspace"}
 CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
                "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
                "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
-               "storage": "Recordings", "recording": "Settings",
-               "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch",
+               "storage": "Recordings", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
+               "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch", "live": "When live",
                "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
-BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled"}
-SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "video_bitrate_mbps", "audio_delay_ms",
+BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled",
+             "live_record_only", "live_badge", "live_confirm", "live_backup_guard"}
+SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "wifi_security", "hostname", "video_bitrate_mbps", "audio_delay_ms",
                  "video_codec", "srt_latency_ms", "protocol", "recording", "recording_mode", "mic_gain_db", "mic_muted", "twitch_mode",
                  "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct", "brb_enabled",
                  "recording_keep_hours", "recording_file_minutes", "recording_max_gb",
+                 "live_detection", "twitch_channel", "twitch_client_id", "twitch_client_secret", "streamlabs_token",
+                 "streamlabs_address", "live_record_only", "live_badge", "live_confirm", "live_backup_guard",
+                 "live_keep_days",
                  "framerate",
                  "camera", "mic", "setup_hotspot_password", "web_password", "stream_password",
                  "stream_encryption", "theme"}
@@ -80,8 +92,18 @@ def quiet_request_log() -> None:
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
+def warn_icon(key: str, note: str | None) -> Markup:
+    """A ⚠ that explains itself in a bubble on hover, focus or tap."""
+    if not note:
+        return Markup("")
+    return Markup('<span class="warn" tabindex="0" aria-describedby="warn-{k}">⚠'
+                  '<span class="bubble" role="tooltip" id="warn-{k}">{n}</span></span>').format(k=key, n=note)
+
+
 def create_app(system) -> Flask:
     app = Flask(__name__)
+    app.jinja_env.globals["warn"] = lambda key: warn_icon(key, disruption(key))
+    app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
     sample: dict = {"prev": None}
 
@@ -145,10 +167,11 @@ def create_app(system) -> Flask:
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
         scheme = "https" if cfg.stream_encryption else "http"
         view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
+        tabs = TAB_CARDS if view == "desktop" else {t: c for t, c in TAB_CARDS.items() if t not in DESKTOP_ONLY_TABS}
         return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
-                               tab_cards=TAB_CARDS, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
+                               tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
-                               preview_url=f"{scheme}://{bare_host()}:8889/camera",
+                               preview_url=f"{scheme}://{bare_host()}:8889/preview",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
@@ -176,9 +199,18 @@ def create_app(system) -> Flask:
                         system.wifi_status(), system.uptime_s(), bitrate,
                         health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
         out["version"] = system.version()
+        out["workspace"] = system.workspace_busy()
+        live = system.live_state() or {}
+        outside = system.outside_readers() or []
+        on = bool(live.get("on")) and cfg.live_detection != "off"
+        out["live"] = {"on": on, "since": live.get("since") if on else None,
+                       "live_for_s": round(time.time() - live["since"]) if on and live.get("since") else None,
+                       "source": cfg.live_detection, "problem": live.get("problem") if cfg.live_detection != "off" else None,
+                       "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
+                           "wifi_security": cfg.wifi_security,
                            "hostname": cfg.hostname,
                            "video_bitrate_mbps": cfg.video_bitrate_mbps, "audio_delay_ms": cfg.audio_delay_ms,
                            "video_codec": cfg.video_codec, "srt_latency_ms": cfg.srt_latency_ms,
@@ -201,6 +233,14 @@ def create_app(system) -> Flask:
                            "stream_encryption": cfg.stream_encryption,
                            # passwords are never sent to the page, only whether they are set
                            "web_password_set": bool(cfg.web_password),
+                           "live_detection": cfg.live_detection, "twitch_channel": cfg.twitch_channel,
+                           "twitch_client_id": cfg.twitch_client_id,
+                           "twitch_client_secret_set": bool(cfg.twitch_client_secret),
+                           "streamlabs_token_set": bool(cfg.streamlabs_token),
+                           "streamlabs_address": cfg.streamlabs_address,
+                           "live_record_only": cfg.live_record_only, "live_badge": cfg.live_badge,
+                           "live_confirm": cfg.live_confirm, "live_backup_guard": cfg.live_backup_guard,
+                           "live_keep_days": cfg.live_keep_days,
                            "stream_password_set": bool(cfg.stream_password),
                            "hotspot_password_default": cfg.setup_hotspot_password == Config().setup_hotspot_password}
         return jsonify(out)
@@ -227,6 +267,32 @@ def create_app(system) -> Flask:
         before = parse(to_text(current)).warnings
         return [w.split(";")[0].strip() for w in parse(to_text(merged)).warnings if w not in before]
 
+    SEVERITY = ("network", "hostname", "stream", "pipeline")
+
+    def live_on() -> bool:
+        cfg = config()
+        return cfg.live_detection != "off" and cfg.live_confirm and bool((system.live_state() or {}).get("on"))
+
+    def live_confirm_needed(effect: str | None, data) -> tuple | None:
+        """While you're live, a request that disrupts the stream needs "confirm_live": true, which
+        the page adds after asking. A stale page can't skip the question."""
+        if not effect or not live_on() or (isinstance(data, dict) and data.get("confirm_live") is True):
+            return None
+        return jsonify({"ok": False, "error": "Live now: confirm first", "confirm": effect}), 409
+
+    def settings_effect(data: dict) -> str | None:
+        current = config()
+        effects = set()
+        for k, v in data.items():
+            old = getattr(current, k, None)
+            same = (old == v) if isinstance(v, bool) else (str(old if old is not None else "auto") == str(v))
+            if not same and disruption_effect(k):
+                effects.add(disruption_effect(k))
+        for kind in SEVERITY:          # the strongest effect is the one to say
+            if EFFECTS[kind] in effects:
+                return EFFECTS[kind]
+        return None
+
     def save(values: dict, apply: bool = True) -> dict:
         current = config()
         merged = dataclasses.replace(current, **{k: v if isinstance(v, bool) else str(v) for k, v in values.items()})
@@ -245,10 +311,48 @@ def create_app(system) -> Flask:
     @app.post("/api/settings")
     def api_settings():
         data = request.get_json(silent=True)
+        confirmed = isinstance(data, dict) and data.pop("confirm_live", None) is True
         if not isinstance(data, dict) or not data or set(data) - SETTINGS_KEYS or not clean(data):
             return jsonify({"ok": False, "error": "Unknown or missing settings"}), 400
+        refused = live_confirm_needed(settings_effect(data), {"confirm_live": confirmed})
+        if refused:
+            return refused
         result = save(data)
         return jsonify(result), 200 if result["ok"] else 400
+
+    @app.post("/api/stream-password/generate")
+    def api_stream_password_generate():
+        """Make a strong stream password (letters and numbers: works everywhere) and save it.
+        It is never sent back; Copy address puts it into the address for Streamlabs."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        refused = live_confirm_needed(disruption_effect("stream_password"), data)
+        if refused:
+            return refused
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"   # no look-alikes
+        password = "".join(secrets.choice(alphabet) for _ in range(20))
+        result = save({"stream_password": password})
+        if result["ok"]:
+            event("A new stream password was made on the status page")
+        return jsonify({"ok": result["ok"], "warnings": result.get("warnings", [])}), 200 if result["ok"] else 400
+
+    @app.get("/api/stream-address")
+    def api_stream_address():
+        """The addresses for Streamlabs or OBS with the real password inside, converted so the
+        symbols in it can't confuse the address. Only for whoever may open this page."""
+        cfg = config()
+        pw = urllib.parse.quote(cfg.stream_password, safe="")
+        out = {"rtsp": None, "srt": None}
+        shown = stream_address(cfg)
+        if shown:
+            out["rtsp"] = shown.replace("PASSWORD", pw)
+        srt = srt_address(cfg)
+        if srt:
+            out["srt"] = srt.replace("PASSWORD", pw)
+        resp = jsonify(out)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.post("/api/setup-wifi")
     def api_setup_wifi():
@@ -272,6 +376,9 @@ def create_app(system) -> Flask:
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["reboot"][1], data)
+        if refused:
+            return refused
         event("Restart requested on the status page")
         system.reboot_soon()
         return jsonify({"ok": True})
@@ -301,6 +408,8 @@ def create_app(system) -> Flask:
 
     @app.post("/api/update/install")
     def api_update_install():
+        if system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
@@ -309,12 +418,17 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "An update is already being installed."}), 409
         if not state["can_install"]:
             return jsonify({"ok": False, "error": state["reason"] or "There is no update to install."}), 409
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["update"][1], data)
+        if refused:
+            return refused
         event("Update requested on the status page")
         system.start_update_install()
         return jsonify({"ok": True})
 
     @app.post("/api/update/go-back")
     def api_update_go_back():
+        if system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or data.get("confirm") is not True:
             return jsonify({"ok": False, "error": "Confirmation needed"}), 400
@@ -326,6 +440,9 @@ def create_app(system) -> Flask:
             return jsonify({"ok": False, "error": "That version is not offered. Press Check now and try again."}), 409
         if state["booted"] and state["accepted"] != state["booted"]:
             return jsonify({"ok": False, "error": ON_TRIAL}), 409
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["go_back"][1], data)
+        if refused:
+            return refused
         event(f"Going back to {version} requested on the status page")
         system.start_go_back(version)
         return jsonify({"ok": True})
@@ -347,6 +464,9 @@ def create_app(system) -> Flask:
             fps = int(value)
         else:
             return jsonify({"ok": False, "error": "Choose Automatic or 24 to 60"}), 400
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["camera_framerate"][1], data)
+        if refused:
+            return refused
         if not system.set_camera_framerate(fps):
             return jsonify({"ok": False, "error": "No camera is streaming"}), 409
         system.run_actions(["pipeline"], config())
@@ -393,6 +513,8 @@ def create_app(system) -> Flask:
         action = data.get("action") if isinstance(data, dict) else None
         if action not in ("start", "stop"):
             return jsonify({"ok": False, "error": "Unknown action"}), 400
+        if action == "start" and system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         cfg = config()
         if action == "start" and not cfg.twitch_stream_key:
             return jsonify({"ok": False, "error": "Add your Twitch stream key under System, Twitch first."}), 409
@@ -413,6 +535,8 @@ def create_app(system) -> Flask:
 
     @app.post("/api/sync/start")
     def api_sync_start():
+        if system.workspace_busy() is not None:
+            return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         if not system.start_sync(config()):
             return jsonify({"ok": False, "error": "A test is already running, or the stream is not on."}), 409
         return jsonify({"ok": True})
@@ -426,6 +550,9 @@ def create_app(system) -> Flask:
         s = system.sync_state()
         if s.get("state") != "done" or not isinstance(s.get("suggested_ms"), int):
             return jsonify({"ok": False, "error": "There is no measured result to use."}), 409
+        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["sync_apply"][1], request.get_json(silent=True))
+        if refused:
+            return refused
         if system.set_camera_audio_delay(s["suggested_ms"]):      # kept for the camera in use
             system.run_actions(["pipeline"], config())
             event(f"Lip-sync test: sound delay for this camera set to {s['suggested_ms']} ms "
@@ -497,7 +624,131 @@ def create_app(system) -> Flask:
     @app.get("/api/recordings")
     def api_recordings():
         disk = system.disk()
-        return jsonify({"files": system.recordings(), "disk": disk, "estimate": estimate(disk, config())})
+        files = [dict(f) for f in system.recordings()]
+        jobs = system.workspace_queue().load()
+        saved = saved_videos(jobs)
+        names = {s["name"] for s in saved}
+        used = {p: j["output"] for j in jobs if j.get("output") in names for p in j.get("pieces", [])}
+        for f in files:
+            f["saved_in"] = used.get(f["name"])
+        return jsonify({"files": files, "disk": disk, "estimate": estimate(disk, config()), "saved": saved})
+
+    # ---------- Workspace ----------
+
+    def saved_videos(jobs: list[dict]) -> list[dict]:
+        by_output = {j["output"]: j for j in jobs if j.get("output") and j.get("state") == "done"}
+        out = []
+        for p in sorted(system.saved_dir().glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True):
+            job = by_output.get(p.name)
+            s = (job or {}).get("settings") or {}
+            preset = ws.PRESETS.get(s.get("preset"), {}).get("label") or ("Custom" if s else "")
+            detail = "" if not s or ws.is_join(s) else f"{s['resolution']} {'HEVC' if s['codec'] == 'hevc' else 'H.264'}"
+            out.append({"name": p.name, "size": p.stat().st_size, "preset": preset, "detail": detail,
+                        "seconds": round(job["trim"][1] - job["trim"][0]) if job else None})
+        return out
+
+    def streams() -> list[dict]:
+        return group_streams([r for r in system.recordings() if "start_ts" in r])
+
+    @app.get("/api/workspace")
+    def api_workspace():
+        jobs = system.workspace_queue().load()
+        found = streams()
+        for s in found:
+            rate = s["size"] / s["seconds"] if s["seconds"] else 0
+            s["estimate"] = {k: ws.estimate_bytes({"preset": k, **v}, s["seconds"], rate) for k, v in ws.PRESETS.items()}
+        return jsonify({"streams": found, "presets": ws.PRESETS, "resolutions": list(ws.RESOLUTIONS),
+                        "mbps_range": ws.MBPS_RANGE, "queue": jobs, "saved": saved_videos(jobs),
+                        "busy": system.workspace_busy(), "speed": system.workspace_speed()})
+
+    @app.post("/api/workspace/jobs")
+    def api_workspace_add():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "error": "Nothing to add"}), 400
+        stream = next((s for s in streams() if s["id"] == data.get("stream_id")), None)
+        if stream is None:
+            return jsonify({"ok": False, "error": "That recording is gone or still being recorded."}), 400
+        try:
+            start, end = float(data.get("start_s")), float(data.get("end_s"))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "Set the trim start and end."}), 400
+        if start < 0 or end <= start or end > stream["seconds"] + 1:
+            return jsonify({"ok": False, "error": "The trim must start before it ends and stay inside the recording."}), 400
+        settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+        settings = {k: settings[k] for k in ("preset", "resolution", "codec", "mbps") if k in settings}
+        wrong = ws.validate_settings(settings)
+        if wrong:
+            return jsonify({"ok": False, "error": wrong}), 400
+        try:
+            job = ws.add_job(system.workspace_queue(), system.workspace_sources(), system.recordings_dir(), stream,
+                             (start, min(end, stream["seconds"])), settings, data.get("delete_originals") is True)
+        except FileNotFoundError:
+            return jsonify({"ok": False, "error": "Part of that recording is gone (deleted to keep space free)."}), 400
+        # Joining never stops the stream, so it starts at once, but only when no shrink job waits:
+        # those run only after the user confirmed the warning (Start queue).
+        waiting = [j for j in system.workspace_queue().load() if j["state"] == "waiting"]
+        if all(ws.is_join(j["settings"]) for j in waiting):
+            system.start_workspace()
+        return jsonify({"ok": True, "job": job})
+
+    @app.delete("/api/workspace/jobs/<job_id>")
+    def api_workspace_remove(job_id: str):
+        if ws.remove_job(system.workspace_queue(), system.workspace_sources(), job_id):
+            return jsonify({"ok": True})
+        return jsonify({"ok": False, "error": "That job is running or gone."}), 409
+
+    @app.post("/api/workspace/start")
+    def api_workspace_start():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        if update_state()["phase"] in UPDATE_BUSY_PHASES:
+            return jsonify({"ok": False, "error": "Not while an update is being installed."}), 409
+        if any(not ws.is_join(j["settings"]) for j in system.workspace_queue().load() if j["state"] == "waiting"):
+            refused = live_confirm_needed(DISRUPTIVE_BUTTONS["workspace_start"][1], data)
+            if refused:
+                return refused
+        event("Workspace queue started on the status page")
+        system.start_workspace()
+        return jsonify({"ok": True})
+
+    @app.post("/api/workspace/cancel")
+    def api_workspace_cancel():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        event("Workspace cancelled on the status page")
+        system.stop_workspace()
+        return jsonify({"ok": True})
+
+    @app.get("/saved/<name>")
+    def saved_file(name: str):
+        if not SAVED_NAME.match(name):
+            return Response("Not found", status=404)
+        path = system.saved_dir() / name
+        if not path.is_file():
+            return Response("Not found", status=404)
+        return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name)
+
+    @app.post("/api/saved/delete")
+    def api_saved_delete():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        names = data.get("names")
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) and SAVED_NAME.match(n) for n in names):
+            return jsonify({"ok": False, "error": "Choose saved videos by name"}), 400
+        deleted = 0
+        for name in names:
+            try:
+                (system.saved_dir() / name).unlink()
+                deleted += 1
+            except FileNotFoundError:
+                pass
+        if deleted:
+            event(f"Workspace: {deleted} saved video{'s' if deleted != 1 else ''} deleted on the status page")
+        return jsonify({"ok": True, "deleted": deleted})
 
     @app.post("/api/recordings/delete")
     def api_recordings_delete():

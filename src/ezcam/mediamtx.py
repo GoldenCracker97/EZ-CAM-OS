@@ -72,7 +72,9 @@ def _record_config(cfg: Config, data_ok: bool) -> str:
             "    recordFormat: fmp4\n"
             "    recordPartDuration: 1s\n"
             f"    recordSegmentDuration: {cfg.recording_file_minutes}m\n"
-            f"    recordDeleteAfter: {cfg.recording_keep_hours}h\n")
+            # 0s: the box deletes old recordings itself (recordings.cleanup), keeping the ones made
+            # while you were live longer and those waiting in the Workspace queue.
+            "    recordDeleteAfter: 0s\n")
 
 
 def stream_address(cfg: Config) -> str | None:
@@ -153,6 +155,17 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         + (f"    srtReadPassphrase: {json.dumps(cfg.stream_password)}\n"
            if cfg.stream_encryption and "srt" in protocols else "")
         + _record_config(cfg, data_ok)
+        # The status page's preview: the same picture with the sound in Opus, which browsers can
+        # play over WebRTC. Made by ezcam.preview only while someone watches the preview.
+        + "  preview:\n"
+        "    runOnDemand: /usr/bin/python3 -m ezcam.preview\n"
+        "    runOnDemandRestart: true\n"
+        "    runOnDemandStartTimeout: 15s\n"
+        "    runOnDemandCloseAfter: 15s\n"
+        "    useAbsoluteTimestamp: true\n"
+        # Never a way around the stream's encryption: SRT readers need the passphrase here too.
+        + (f"    srtReadPassphrase: {json.dumps(cfg.stream_password)}\n"
+           if cfg.stream_encryption and "srt" in protocols else "")
     )
 
 

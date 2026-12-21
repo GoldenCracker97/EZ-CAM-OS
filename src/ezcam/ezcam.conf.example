@@ -11,6 +11,8 @@ wifi_password =
 
 # Optional (defaults shown)
 # wifi_country = US
+# auto (WPA2, or WPA2/WPA3 mixed: most networks) or wpa3 (WPA3-only networks; any password length)
+# wifi_security = auto
 # auto, 2.4 or 5 (GHz): auto lets the box pick; 5 is faster, 2.4 reaches further
 # wifi_band = auto
 # hostname = ezcam
@@ -41,9 +43,9 @@ wifi_password =
 # recording = true
 # streaming = only while Streamlabs or OBS is connected (spares the drive); always
 # recording_mode = streaming
-# hours to keep (1 to 168), minutes per file (1 to 60), space cap in GB (0 = none)
+# hours to keep (1 to 168), minutes per file (1 to 240), space cap in GB (0 = none)
 # recording_keep_hours = 8
-# recording_file_minutes = 10
+# recording_file_minutes = 240
 # recording_max_gb = 0
 # a second camera in a corner (its name; empty = none), where (top-left, top-right, bottom-left,
 # bottom-right) and how wide (10 to 50 percent of the picture)
@@ -68,6 +70,22 @@ wifi_password =
 # SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets
 # srt_latency_ms = 300
 # stream_encryption = false
+# knowing when you're live: off, twitch (checked about once a minute, so up to a minute late) or
+# streamlabs (instant; Streamlabs Settings > Remote Control > Allow third party connections)
+# live_detection = off
+# twitch_channel =
+# twitch_client_id =
+# twitch_client_secret =
+# streamlabs_token =
+# Streamlabs' computer: empty = the computer watching the stream
+# streamlabs_address =
+# while you're live: record only then, LIVE badge, ask before disruptive changes, backup only if live
+# live_record_only = true
+# live_badge = true
+# live_confirm = true
+# live_backup_guard = true
+# days to keep recordings made while live (1 to 90)
+# live_keep_days = 7
 # look of the status page: default, christmas, purple-green or orange-black
 # theme = default
 # ssh_enabled = false

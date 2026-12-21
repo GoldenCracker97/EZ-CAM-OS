@@ -8,7 +8,7 @@ from .paths import FPS_LIMIT, HEVC_SLOW, RESTART_ASKED
 from .state import write_json_atomic
 from .config import Config
 
-NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "hostname", "setup_hotspot_password"}
+NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "wifi_security", "hostname", "setup_hotspot_password"}
 PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
                  "brb_enabled"}
@@ -18,6 +18,70 @@ SSH_KEYS = {"ssh_enabled", "ssh_password"}
 MIC_KEYS = {"mic_gain_db", "mic_muted"}       # sent to the running stream, no restart
 TWITCH_KEYS = {"twitch_mode", "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes"}
 ALL_ACTIONS = ["network", "pipeline", "ssh"]
+
+# ---------- what a change disrupts: the page's ⚠ icons and the "You're live" confirmation ----------
+# One list for both, derived from the keys above, so a new setting gets its icon by itself.
+
+PIPELINE_NOTE = ("Saving this restarts the stream. Streamlabs or OBS sees a few seconds without picture, then the "
+                 "stream comes back by itself. Best changed when you aren't live.")
+STREAM_NOTE = ("Saving this restarts the stream server. Streamlabs or OBS disconnects for a few seconds and "
+               "reconnects by itself.")
+ADDRESS_NOTE = " The stream address or password changes too, so update it in Streamlabs or OBS."
+NETWORK_NOTE = ("Saving this reconnects the box's WiFi. The box is off the network for about 20 seconds, so the "
+                "stream drops and comes back.")
+HOSTNAME_NOTE = ("Saving this renames the box on your network. The box's name is part of the stream address, so "
+                 "update the address in Streamlabs or OBS.")
+RESTART_NOTE = "The box restarts. The stream is off for about 30 seconds, then comes back by itself."
+WORKSPACE_NOTE = ("The stream stops until the queue finishes. Streamlabs or OBS loses the picture and the backup "
+                  "recording pauses.")
+EFFECTS = {"pipeline": "restart the stream (a few seconds without picture)",
+           "stream": "restart the stream server (Streamlabs or OBS reconnects)",
+           "network": "reconnect the box's WiFi (about 20 seconds off the network)",
+           "hostname": "change the stream address",
+           "restart": "restart the box (about 30 seconds without a stream)",
+           "workspace": "stop the stream until the queue finishes"}
+# Changing only the box's name or the hotspot password leaves a working WiFi link alone (apply_network).
+QUIET_NETWORK_KEYS = {"setup_hotspot_password"}
+DISRUPTIVE_BUTTONS = {
+    "reboot": (RESTART_NOTE, EFFECTS["restart"]),
+    "update": (RESTART_NOTE, EFFECTS["restart"]),
+    "go_back": (RESTART_NOTE, EFFECTS["restart"]),
+    "workspace_start": (WORKSPACE_NOTE, EFFECTS["workspace"]),
+    "sync_apply": (PIPELINE_NOTE, EFFECTS["pipeline"]),
+    "camera_framerate": (PIPELINE_NOTE, EFFECTS["pipeline"]),
+}
+
+
+def _kind(key: str) -> str | None:
+    if key == "hostname":
+        return "hostname"
+    if key in NETWORK_KEYS and key not in QUIET_NETWORK_KEYS:
+        return "network"
+    if key in STREAM_KEYS:
+        return "stream"
+    if key in PIPELINE_KEYS:
+        return "pipeline"
+    return None
+
+
+def disruption(key: str) -> str | None:
+    """The ⚠ bubble's text for a setting, or None when saving it doesn't disrupt the stream."""
+    kind = _kind(key)
+    if kind == "hostname":
+        return HOSTNAME_NOTE
+    if kind == "network":
+        return NETWORK_NOTE
+    if kind == "stream":
+        return STREAM_NOTE + (ADDRESS_NOTE if key in ("stream_password", "stream_encryption", "protocol") else "")
+    if kind == "pipeline":
+        return PIPELINE_NOTE
+    return None
+
+
+def disruption_effect(key: str) -> str | None:
+    """What saving this setting does, for "You're live. This will … Continue?"."""
+    kind = _kind(key)
+    return EFFECTS.get(kind) if kind else None
 
 
 def actions_for(changed: set[str]) -> list[str]:

@@ -20,7 +20,9 @@ from ezcam.web import create_app  # noqa: E402
 
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
 f = FakeSystem(Path(tempfile.mkdtemp()))
-save_atomic(f.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", twitch_mode="manual")))
+save_atomic(f.saved, to_text(Config(wifi_ssid="Home", wifi_password="hunter22", twitch_mode="manual", live_detection="twitch",
+                                     twitch_channel="sample_channel", twitch_client_id="sampleid", twitch_client_secret="samplesecret")))
+f.live = {"on": True, "since": time.time() - 4325, "source": "twitch", "problem": None}
 t0 = time.monotonic()
 f.pipeline_state = lambda: {
     "status": "starting", "camera": {"id": "x", "name": "Cam Link 4K", "kind": "camlink", "width": 1920,
@@ -31,15 +33,15 @@ f.path_info = lambda: {"ready": True, "readers": [{"type": "rtspSession", "id": 
                        "bytesReceived": int((time.monotonic() - t0) * 12_000_000 / 8)}
 f.outside_readers = lambda: [{"kind": "rtsp", "address": "192.168.1.20"}]
 f.uptime_s = lambda: 3 * 3600 + 12 * 60
-f.version = lambda: "v0.2.0"
-f.update = {"installed": "v0.2.0", "latest": "v0.2.0", "available": False, "can_install": False, "reason": "",
-            "phase": "idle", "checked_at": 9e9, "booted": "v0.2.0", "accepted": "v0.2.0", "previous": "v0.1.9",
+f.version = lambda: "v0.2.5"
+f.update = {"installed": "v0.2.5", "latest": "v0.2.5", "available": False, "can_install": False, "reason": "",
+            "phase": "idle", "checked_at": 9e9, "booted": "v0.2.5", "accepted": "v0.2.5", "previous": "v0.2.4",
             "older": ["v0.1.9", "v0.1.7"]}
 f.health_state = lambda: {
     "at": time.time(), "cpu_percent": 38.4, "temp_c": 47.2, "mem_used_mb": 1320, "mem_total_mb": 7798, "wifi_dbm": -41,
     "stream": {"camera_fps": 60.0, "encode_fps": 60.0, "repeated": 0, "dropped": 0, "seconds": 5, "stutter": False,
                "expected_fps": 60.0}}
-f.timeline = lambda lines: ("2026-12-20 09:14:30    Box started: version v0.2.0\n"
+f.timeline = lambda lines: ("2026-12-20 09:14:30    Box started: version v0.2.5\n"
                             "2026-12-20 09:14:36    Stream starting: Cam Link 4K, 1920x1080 at 60 fps (YUYV)\n")
 f.audio_state = lambda: {"at": time.time(), "peak_db": round(-14 + random.random() * 6, 1),
                          "rms_db": round(-24 + random.random() * 6, 1)}
@@ -47,4 +49,23 @@ BRIO = (ROOT / "tests" / "test_camctl.py").read_text().split('BRIO = """')[1].sp
 controls = camctl.list_controls("/dev/video0", run=lambda a, **k: SimpleNamespace(returncode=0, stdout=BRIO, stderr=""))
 f.camera_controls = lambda: ("Logitech BRIO", controls)
 f.set_camera_control = lambda n, v: True
+# Workspace samples: a finished 4-hour stream, the piece being recorded now, and one saved video.
+rec = f.recordings_dir()
+s0 = time.mktime((2026, 12, 21, 16, 33, 0, 0, 0, -1))
+pieces = [("2026-12-21_16-33-00-000000.mp4", s0, s0 + 4 * 3600, 33_000_000_000),
+          ("2026-12-21_21-00-00-000000.mp4", s0 + 4 * 3600 + 1620, time.time(), 2_000_000_000)]
+for name, *_ in pieces:
+    (rec / name).write_bytes(b"x")
+f.recs = [{"name": n, "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(a)), "size": z, "start_ts": a,
+           "end": e, "current": i == 1, "live": True} for i, (n, a, e, z) in enumerate(pieces)][::-1] + [
+    {"name": "2026-12-20_10-00-00-000000.mp4", "start": "2026-12-20 10:00:00", "size": 4_500_000_000,
+     "start_ts": 1_797_759_600.0, "end": 1_797_760_190.0, "current": False}]
+from ezcam.workspace import Queue  # noqa: E402
+(f.saved_dir() / "2026-12-20_1000-1009_archive.mp4").write_bytes(b"v" * 1000)
+Queue(f.tmp / "workspace" / "queue.json").save([{
+    "id": "sample", "stream_id": "2026-12-20_10-00-00-000000", "stream_start_ts": 1_797_759_600.0,
+    "pieces": ["2026-12-20_10-00-00-000000.mp4"], "trim": [0, 590], "state": "done", "percent": 100,
+    "settings": {"preset": "archive", "resolution": "720p30", "codec": "hevc", "mbps": 2.5},
+    "delete_originals": False, "output": "2026-12-20_1000-1009_archive.mp4", "size": 190_000_000,
+    "estimate_bytes": 196_000_000, "error": None, "left_s": 0}])
 create_app(f).run(port=port)

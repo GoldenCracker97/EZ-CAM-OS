@@ -19,7 +19,8 @@ from ..camctl import (camera_key, list_controls, reset_controls, save_audio_dela
                       saved_audio_delay, saved_framerate, set_control)
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
-from ..paths import AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE, PIPELINE_STATE, SAVED_CONFIG
+from ..paths import (AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE,
+                     PIPELINE_STATE, SAVED_CONFIG, SAVED_DIR, WORKSPACE_DIR)
 from ..state import read_json, write_json_atomic
 from ..status import fetch_path_info, outside_readers
 from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
@@ -201,8 +202,38 @@ class System:
     def recordings_dir(self) -> Path:
         return RECORDINGS_DIR
 
+    # ---- Workspace ----
+    def workspace_queue(self):
+        from ..workspace import Queue
+        return Queue(WORKSPACE_DIR / "queue.json")
+
+    def workspace_sources(self) -> Path:
+        return WORKSPACE_DIR / "sources"
+
+    def saved_dir(self) -> Path:
+        SAVED_DIR.mkdir(parents=True, exist_ok=True)
+        return SAVED_DIR
+
+    def live_state(self) -> dict:
+        from ..live import LIVE_STATE
+        return read_json(LIVE_STATE, {})
+
+    def workspace_busy(self):
+        from ..workspace import busy
+        return busy()
+
+    def workspace_speed(self) -> dict:
+        return read_json(WORKSPACE_DIR / "speed.json", {})
+
+    def start_workspace(self) -> None:
+        subprocess.run(["systemctl", "--no-block", "start", "ezcam-workspace.service"])
+
+    def stop_workspace(self) -> None:
+        subprocess.run(["systemctl", "--no-block", "stop", "ezcam-workspace.service"])
+
     def recordings(self) -> list[dict]:
-        return list_recordings(RECORDINGS_DIR)
+        from ..live import LIVE_PERIODS, load_periods
+        return list_recordings(RECORDINGS_DIR, periods=load_periods(LIVE_PERIODS))
 
     def disk(self) -> dict:
         return disk_usage(RECORDINGS_DIR)

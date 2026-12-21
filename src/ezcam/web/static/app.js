@@ -1,11 +1,32 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+
+// While you're live the box refuses a disruptive change until the page has asked: it answers 409
+// with what the change would do; ask, and send it again with confirm_live.
+const rawFetch = window.fetch.bind(window);
+window.fetch = async (url, opts = {}) => {
+  const res = await rawFetch(url, opts);
+  if (res.status !== 409 || !opts || opts.method !== "POST") return res;
+  let j;
+  try { j = await res.clone().json(); } catch (e) { return res; }
+  if (!j || !j.confirm) return res;
+  if (!confirm(`You're live. This will ${j.confirm}. Continue?`)) {
+    return new Response(JSON.stringify({ok: false, error: "Not changed: you're live."}),
+                        {status: 409, headers: {"Content-Type": "application/json"}});
+  }
+  let body = {};
+  try { body = opts.body ? JSON.parse(opts.body) : {}; } catch (e) { return res; }
+  body.confirm_live = true;
+  const headers = Object.assign({}, opts.headers || {}, {"Content-Type": "application/json"});
+  return rawFetch(url, Object.assign({}, opts, {headers, body: JSON.stringify(body)}));
+};
 let settingsLoaded = false;
 let loadedSettings = null;
 let lastDevices = null;      // the device names from the last status, to notice plugging   // what the box had saved when the form was filled in
 
 // ---------- tabs ----------
-const TABS = ["live", "camera", "recordings", "system"];
+// The tabs this page has (the phone page has no Workspace tab).
+const TABS = [...document.querySelectorAll('[role=tab][id^="tab-"]')].map((b) => b.id.slice(4));
 
 // The hash is "#<tab>" or "#<tab>/<card>" (a card opened on the phone page, or jumped to on the desktop).
 function showTab(name, remember = true) {
@@ -17,6 +38,7 @@ function showTab(name, remember = true) {
     $("panel-" + t).hidden = t !== t0;
   }
   document.body.dataset.tab = t0;
+  setTimeout(() => { if (window.placeAllBubbles) placeAllBubbles(); }, 50);
   if (t0 === "camera") loadCameraControls();
   if (window.EZ_VIEW_CARD) window.EZ_VIEW_CARD(t0, card);       // the phone page opens the card full-screen
   else if (card && $("card-" + card) && !$("card-" + card).hidden) {
@@ -59,6 +81,9 @@ async function refresh() {
       loadMics().catch(() => {});
     }
     lastDevices = devices;
+    window.lastStatus = s;
+    showBusy(s.workspace);
+    showLive(s);
     const live = $("live");
     live.textContent = s.camera_label;
     live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
@@ -199,9 +224,17 @@ async function post(values, out = $("devices_result")) {
   return data;
 }
 
+// Copy gives the full address with the real stream password inside (converted, so its symbols
+// can't confuse the address); the page itself only ever shows the word PASSWORD.
+async function realAddress(kind) {
+  try {
+    const r = await (await fetch("/api/stream-address", {cache: "no-store"})).json();
+    return r[kind] || null;
+  } catch (e) { return null; }
+}
 function copyButton(button, source) {
   $(button).addEventListener("click", async () => {
-    const text = $(source).textContent;
+    const text = (await realAddress(source === "srt_url" ? "srt" : "rtsp")) || $(source).textContent;
     try { await navigator.clipboard.writeText(text); } catch (e) {
       const r = document.createRange(); r.selectNode($(source));
       getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
@@ -247,14 +280,36 @@ async function loadRecordings() {
     $("storage_available").replaceChildren(Object.assign(document.createElement("b"), {textContent: avail}), keep);
     $("storage_available").classList.toggle("warn", d.total > 0 && !e.fits);
     $("recording_estimate").textContent = avail + keep;
+    const saved = r.saved || [];
+    const savedBytes = saved.reduce((n, v) => n + v.size, 0);
+    if (d.total && !e.fits && savedBytes) {
+      $("storage_available").append(` Saved videos leave room for less than ${Math.round(e.keep_needs_bytes / e.bytes_per_hour)} h of backup recording.`);
+    }
     $("storage_text").textContent = d.total
-      ? `Recordings ${gb(d.recordings)}, other ${gb(d.used - d.recordings)}, free ${gb(d.free)} of ${gb(d.total)}`
+      ? `Recordings ${gb(d.recordings)}, ` + (savedBytes ? `saved videos ${gb(savedBytes)}, ` : "") +
+        `other ${gb(Math.max(0, d.used - d.recordings - savedBytes))}, free ${gb(d.free)} of ${gb(d.total)}`
       : "The data partition is not available, so nothing is recorded.";
+    const savedRows = saved.map((v) => {
+      const tr = document.createElement("tr");
+      const first = tr.appendChild(document.createElement("td"));
+      first.append(Object.assign(document.createElement("span"), {className: "badge saved",
+        textContent: ["Saved", v.preset, v.detail].filter(Boolean).join(" · ")}), " " + v.name);
+      tr.appendChild(Object.assign(document.createElement("td"), {textContent: gb(v.size)}));
+      const cell = tr.appendChild(document.createElement("td"));
+      cell.className = "actions";
+      cell.appendChild(Object.assign(document.createElement("a"), {href: "/saved/" + v.name, textContent: "Download"}));
+      const del = Object.assign(document.createElement("button"), {type: "button", className: "quiet small", textContent: "Delete"});
+      del.addEventListener("click", () => deleteSaved(v.name));
+      cell.appendChild(del);
+      return tr;
+    });
     const rows = r.files.map((f) => {
       const tr = document.createElement("tr");
       const link = Object.assign(document.createElement("a"), {href: "/recordings/" + f.name, textContent: "Download"});
-      [f.start + (f.current ? " (recording now)" : ""), gb(f.size)].forEach((t) =>
-        tr.appendChild(Object.assign(document.createElement("td"), {textContent: t})));
+      const when = tr.appendChild(Object.assign(document.createElement("td"), {textContent: f.start + (f.current ? " (recording now)" : "")}));
+      if (f.live) when.append(" ", Object.assign(document.createElement("span"), {className: "badge live", textContent: "Live"}));
+      if (f.saved_in) when.append(" ", Object.assign(document.createElement("span"), {className: "badge", textContent: "in " + f.saved_in}));
+      tr.appendChild(Object.assign(document.createElement("td"), {textContent: gb(f.size)}));
       const cell = tr.appendChild(document.createElement("td"));
       cell.className = "actions";
       cell.appendChild(link);
@@ -265,12 +320,12 @@ async function loadRecordings() {
       }
       return tr;
     });
-    if (!rows.length) {
+    if (!rows.length && !savedRows.length) {
       const tr = document.createElement("tr");
       tr.appendChild(Object.assign(document.createElement("td"), {colSpan: 3, textContent: "No recordings yet."}));
       rows.push(tr);
     }
-    $("recordings").tBodies[0].replaceChildren(...rows);
+    $("recordings").tBodies[0].replaceChildren(...savedRows, ...rows);
   } catch (e) {
     $("storage_text").textContent = "Could not be loaded.";
   }
@@ -310,6 +365,7 @@ function fillForms(settings, only = null) {
       else el.value = String(v ?? "");
     }
     form.classList.toggle("off", form.twitch_mode ? form.twitch_mode.value === "off" : false);
+    liveFormVisibility(form);
   }
 }
 
@@ -707,6 +763,7 @@ if (document.body.dataset.view === "phone") {
   }
 
   function openCard(name) {
+    setTimeout(() => { if (window.placeAllBubbles) placeAllBubbles(); }, 50);   // the card is on screen by then
     const card = $("card-" + name);
     if (!card) return closeCard();
     if (open && open !== card) closeCard();
@@ -777,4 +834,318 @@ if (document.body.dataset.view === "phone") {
     $("ph_go").textContent = twitchLive ? "Stop Twitch" : "Go live";
   };
   showTab(location.hash.slice(1), false);
+}
+
+
+// ---------- Workspace: shrink and join recordings (desktop page) ----------
+
+function fmtDur(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, "0")} m` : `${m} min`;
+}
+function hms(s) {
+  s = Math.max(0, Math.round(s));
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, "0")).join(":");
+}
+function parseHms(text) {
+  const parts = String(text).trim().split(":").map(Number);
+  if (!parts.length || parts.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+function showBusy(b) {
+  const box = $("busy");
+  if (!box) return;
+  box.hidden = !b;
+  if (!b) return;
+  const left = b.left_s != null ? `, about ${fmtDur(b.left_s)} left` : "";
+  $("busy_text").textContent = `Stream off: shrinking videos (job ${b.n || 1} of ${b.total || 1}, ${Math.round(b.percent || 0)}%${left})`;
+}
+$("busy_cancel").addEventListener("click", async () => {
+  if (!confirm("Cancel shrinking? The partly made file is deleted and the stream comes back right away.")) return;
+  await fetch("/api/workspace/cancel", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({confirm: true})}).catch(() => {});
+});
+
+async function deleteSaved(name) {
+  if (!confirm(`Delete ${name}? Saved videos can't be brought back.`)) return;
+  await fetch("/api/saved/delete", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({names: [name], confirm: true})}).catch(() => {});
+  loadRecordings();
+  if (window.loadWorkspace) window.loadWorkspace();
+}
+
+if ($("card-workspace")) {
+  let ws = null;                          // the last /api/workspace answer
+  const STATES = {waiting: "Waiting", running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled",
+                  interrupted: "Interrupted (the box restarted)"};
+  const stream = () => (ws ? ws.streams.find((s) => s.id === $("ws_stream").value) : null);
+  const preset = () => $("ws_preset").value;
+  const isJoin = () => preset() === "join";
+  const trim = () => [parseHms($("ws_start").value), parseHms($("ws_end").value)];
+
+  function settings() {
+    if (isJoin()) return {preset: "join"};
+    return {preset: preset(), resolution: $("ws_resolution").value, codec: $("ws_codec").value,
+            mbps: Number($("ws_quality").value)};
+  }
+  function setRange() {
+    const [low, high] = ws.mbps_range[$("ws_resolution").value];
+    const q = $("ws_quality");
+    q.min = low; q.max = high; q.step = low < 1 ? 0.1 : 0.5;
+    if (Number(q.value) > high || Number(q.value) < low) q.value = Math.min(high, Math.max(low, Number(q.value)));
+  }
+  function update() {
+    const s = stream(), [a, b] = trim();
+    const join = isJoin();
+    $("ws_resolution_row").hidden = $("ws_codec_row").hidden = $("ws_quality_row").hidden = join;
+    $("ws_join_note").hidden = !join;
+    const len = Number.isFinite(a) && Number.isFinite(b) && b > a ? b - a : 0;
+    $("ws_length").textContent = s ? `Length ${fmtDur(len)} of ${fmtDur(s.seconds)}` : "";
+    const bytes = join ? (s ? s.size / s.seconds * len : 0) : (Number($("ws_quality").value) + 0.16) * 1e6 / 8 * len;
+    $("ws_quality_text").textContent = `${Number($("ws_quality").value)} Mbps ≈ ${gb(bytes)}`;
+  }
+  function applyPreset() {
+    const p = ws.presets[preset()];
+    if (p && p.resolution) {
+      $("ws_resolution").value = p.resolution;
+      $("ws_codec").value = p.codec;
+      setRange();
+      $("ws_quality").value = p.mbps;
+    }
+    update();
+  }
+  function toCustom() { if (!isJoin() && preset() !== "custom") $("ws_preset").value = "custom"; }
+
+  function queueRows() {
+    const rows = ws.queue.map((j) => {
+      const tr = document.createElement("tr");
+      const label = (ws.presets[j.settings.preset] || {label: "Custom"}).label;
+      const when = new Date(j.stream_start_ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+      let state = STATES[j.state] || j.state;
+      if (j.state === "running") state += ` ${Math.round(j.percent || 0)}%` + (j.left_s != null ? `, about ${fmtDur(j.left_s)} left` : "");
+      if (j.state === "failed" && j.error) state += `: ${j.error}`;
+      [`${when} stream · ${label}`, `≈ ${gb(j.estimate_bytes)}`, state].forEach((t) =>
+        tr.appendChild(Object.assign(document.createElement("td"), {textContent: t})));
+      const cell = tr.appendChild(document.createElement("td"));
+      if (j.state !== "running") {
+        const x = Object.assign(document.createElement("button"), {type: "button", className: "quiet small", textContent: "Remove"});
+        x.addEventListener("click", async () => {
+          await fetch("/api/workspace/jobs/" + encodeURIComponent(j.id), {method: "DELETE"}).catch(() => {});
+          loadWorkspace();
+        });
+        cell.appendChild(x);
+      }
+      return tr;
+    });
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      tr.appendChild(Object.assign(document.createElement("td"), {textContent: "Nothing queued."}));
+      rows.push(tr);
+    }
+    $("ws_queue").tBodies[0].replaceChildren(...rows);
+    const waiting = ws.queue.filter((j) => j.state === "waiting");
+    const seconds = waiting.reduce((n, j) => n + (j.trim[1] - j.trim[0]) /
+      ((j.settings.preset === "join" ? ws.speed.join : ws.speed.shrink) || (j.settings.preset === "join" ? 20 : 1.5)), 0);
+    const shrinking = waiting.some((j) => j.settings.preset !== "join");
+    $("ws_run").disabled = !waiting.length || !!ws.busy;
+    $("ws_run").dataset.time = fmtDur(seconds);
+    $("ws_run_text").textContent = !waiting.length ? "" :
+      `≈ ${fmtDur(seconds)}` + (shrinking ? ", the stream stops" : ", the stream keeps running");
+  }
+  function savedRows() {
+    const rows = ws.saved.map((v) => {
+      const tr = document.createElement("tr");
+      const first = tr.appendChild(document.createElement("td"));
+      first.append(Object.assign(document.createElement("span"), {className: "badge saved",
+        textContent: ["Saved", v.preset, v.detail].filter(Boolean).join(" · ")}), " " + v.name);
+      tr.appendChild(Object.assign(document.createElement("td"), {textContent: gb(v.size)}));
+      const cell = tr.appendChild(document.createElement("td"));
+      cell.className = "actions";
+      cell.appendChild(Object.assign(document.createElement("a"), {href: "/saved/" + v.name, textContent: "Download"}));
+      const del = Object.assign(document.createElement("button"), {type: "button", className: "quiet small", textContent: "Delete"});
+      del.addEventListener("click", () => deleteSaved(v.name));
+      cell.appendChild(del);
+      return tr;
+    });
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      tr.appendChild(Object.assign(document.createElement("td"), {colSpan: 3, textContent: "No saved videos yet."}));
+      rows.push(tr);
+    }
+    $("ws_saved").tBodies[0].replaceChildren(...rows);
+  }
+
+  async function loadWorkspace() {
+    let r;
+    try { r = await (await fetch("/api/workspace")).json(); } catch (e) { return; }
+    const first = ws === null;
+    ws = r;
+    if (first) {
+      $("ws_preset").replaceChildren(...Object.entries(ws.presets).map(([k, p]) =>
+        Object.assign(document.createElement("option"), {value: k, textContent: p.label})),
+        Object.assign(document.createElement("option"), {value: "custom", textContent: "Custom"}));
+      $("ws_resolution").replaceChildren(...ws.resolutions.map((k) => Object.assign(document.createElement("option"),
+        {value: k, textContent: {"1080p60": "1080p 60 fps (as recorded)", "1080p30": "1080p 30 fps",
+                                 "720p30": "720p 30 fps", "480p30": "480p 30 fps"}[k] || k})));
+    }
+    const picked = $("ws_stream").value;
+    $("ws_stream").replaceChildren(...ws.streams.map((s) => Object.assign(document.createElement("option"), {value: s.id,
+      textContent: `${new Date(s.start_ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"})}` +
+                   ` (${fmtDur(s.seconds)}, ${gb(s.size)})` + (s.live ? " · Live" : "")})));
+    if (!ws.streams.length) $("ws_stream").replaceChildren(Object.assign(document.createElement("option"), {value: "", textContent: "No finished recordings yet"}));
+    if (picked && ws.streams.some((s) => s.id === picked)) $("ws_stream").value = picked;
+    if (first || picked !== $("ws_stream").value) {
+      const s = stream();
+      $("ws_start").value = hms(0);
+      $("ws_end").value = hms(s ? s.seconds : 0);
+      applyPreset();
+    }
+    queueRows();
+    savedRows();
+  }
+  window.loadWorkspace = loadWorkspace;
+
+  $("ws_stream").addEventListener("change", () => { const s = stream(); $("ws_start").value = hms(0); $("ws_end").value = hms(s ? s.seconds : 0); update(); });
+  $("ws_preset").addEventListener("change", applyPreset);
+  $("ws_resolution").addEventListener("change", () => { setRange(); toCustom(); update(); });
+  $("ws_codec").addEventListener("change", () => { toCustom(); update(); });
+  $("ws_quality").addEventListener("input", () => { toCustom(); update(); });
+  $("ws_start").addEventListener("input", update);
+  $("ws_end").addEventListener("input", update);
+  $("ws_add").addEventListener("click", async () => {
+    const s = stream(), [a, b] = trim();
+    if (!s) { $("ws_result").textContent = "There is no finished recording to use yet."; return; }
+    if (!Number.isFinite(a) || !Number.isFinite(b)) { $("ws_result").textContent = "Write the times as hh:mm:ss."; return; }
+    try {
+      const r = await (await fetch("/api/workspace/jobs", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({stream_id: s.id, start_s: a, end_s: b, settings: settings(), delete_originals: $("ws_delete").checked})})).json();
+      $("ws_result").textContent = r.ok ? (isJoin() ? "Added; joining starts right away." : "Added to the queue.") : r.error;
+    } catch (e) { $("ws_result").textContent = "Could not reach the box."; }
+    loadWorkspace();
+  });
+  $("ws_run").addEventListener("click", async () => {
+    let question = `The stream stops while videos are shrunk, about ${$("ws_run").dataset.time}. Streamlabs or OBS will lose the ` +
+      "picture and the backup recording pauses. The stream comes back by itself when the queue ends.";
+    if (window.lastStatus && window.lastStatus.streamlabs_connected) question = "Streamlabs or OBS is watching the stream right now.\n\n" + question;
+    if (!ws.queue.some((j) => j.state === "waiting" && j.settings.preset !== "join")) question = "Start the queue? Joining doesn't stop the stream.";
+    if (!confirm(question)) return;
+    try {
+      const r = await (await fetch("/api/workspace/start", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({confirm: true})})).json();
+      $("ws_run_text").textContent = r.ok ? "Started." : r.error;
+    } catch (e) { $("ws_run_text").textContent = "Could not reach the box."; }
+    setTimeout(loadWorkspace, 1500);
+  });
+  loadWorkspace();
+  setInterval(() => { if (document.body.dataset.tab === "workspace" || (ws && ws.busy)) loadWorkspace(); }, 5000);
+}
+
+
+// ---------- When live: the card, the status line and the LIVE badge ----------
+
+function liveFormVisibility(form) {
+  if (!form || !form.live_detection) return;
+  const src = form.live_detection.value;
+  for (const el of form.querySelectorAll(".when-twitch")) el.hidden = src !== "twitch";
+  for (const el of form.querySelectorAll(".when-streamlabs")) el.hidden = src !== "streamlabs";
+  for (const el of form.querySelectorAll(".when-on")) el.hidden = src === "off";
+}
+const LIVE_FORM = document.querySelector('form[data-card="live"]');
+if (LIVE_FORM) {
+  LIVE_FORM.live_detection.addEventListener("change", () => liveFormVisibility(LIVE_FORM));
+  liveFormVisibility(LIVE_FORM);
+}
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  return `${Math.floor(sec / 3600)}:${String(Math.floor((sec % 3600) / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+function updateBadge() {
+  const b = $("live_badge");
+  if (b && !b.hidden && b.dataset.since) b.textContent = "LIVE " + fmtClock(Date.now() / 1000 - Number(b.dataset.since));
+}
+function showLive(s) {
+  const l = s.live || {}, st = s.settings || {};
+  const badge = $("live_badge");
+  if (badge) {
+    const show = Boolean(l.on) && st.live_badge !== false && l.live_for_s != null;
+    badge.hidden = !show;
+    if (show) badge.dataset.since = String(Date.now() / 1000 - l.live_for_s); else delete badge.dataset.since;
+    updateBadge();
+  }
+  const line = $("live_status");
+  if (line) {
+    line.textContent = !l.source || l.source === "off" ? "" :
+      l.problem ? `${l.problem}. Until that's fixed the box acts as if this were off.` :
+      l.on ? `Live for ${fmtDur(l.live_for_s || 0)} ✓` : "Not live";
+    line.classList.toggle("warn", Boolean(l.problem));
+  }
+  const pc = $("live_streamlabs_computer");
+  if (pc) {
+    pc.textContent = l.streamlabs_computer
+      ? `Streamlabs computer: ${l.streamlabs_computer}` + (st.streamlabs_address ? "" : " (found automatically)")
+      : "Streamlabs computer: found automatically once Streamlabs watches the stream";
+  }
+}
+setInterval(updateBadge, 1000);
+
+
+// ---------- ⚠ bubbles: hover or focus on a computer, tap on a phone; kept on screen ----------
+function placeBubble(w) {
+  const b = w.querySelector(".bubble");
+  if (!b || !w.getClientRects().length) return;      // not on screen right now
+  const shown = getComputedStyle(b).display !== "none";
+  if (!shown) Object.assign(b.style, {display: "block", visibility: "hidden"});   // measure it unseen
+  w.classList.remove("left", "below");
+  b.style.maxWidth = "";
+  const icon = w.getBoundingClientRect(), width = b.getBoundingClientRect().width;
+  const roomRight = window.innerWidth - (icon.left - 10) - 6, roomLeft = icon.right + 10 - 6;
+  if (width > roomRight) {
+    if (width <= roomLeft || roomLeft > roomRight) w.classList.add("left");
+    const room = w.classList.contains("left") ? roomLeft : roomRight;
+    if (width > room) b.style.maxWidth = Math.max(140, room) + "px";     // narrower, taller: stays on screen
+  }
+  if (b.getBoundingClientRect().top < 6) w.classList.add("below");
+  if (!shown) Object.assign(b.style, {display: "", visibility: ""});
+}
+// Placed ahead of time too: a card can open right under a resting finger or pointer, with no
+// hover event to place the bubble first.
+window.placeAllBubbles = placeAllBubbles;
+function placeAllBubbles() { for (const w of document.querySelectorAll(".warn")) placeBubble(w); }
+window.addEventListener("resize", placeAllBubbles);
+window.addEventListener("hashchange", () => setTimeout(placeAllBubbles, 50));
+setTimeout(placeAllBubbles, 300);
+function closeBubbles(except) {
+  for (const w of document.querySelectorAll(".warn.open")) if (w !== except) w.classList.remove("open");
+}
+for (const w of document.querySelectorAll(".warn")) {
+  w.addEventListener("mouseenter", () => placeBubble(w));
+  w.addEventListener("focus", () => placeBubble(w));
+  w.addEventListener("click", (e) => {
+    e.preventDefault();                   // inside a label: don't touch the field
+    e.stopPropagation();
+    const open = !w.classList.contains("open");
+    closeBubbles(w);
+    w.classList.toggle("open", open);
+    if (open) placeBubble(w);
+  });
+}
+document.addEventListener("click", () => closeBubbles(null));
+
+
+// ---------- Make one for me: a strong stream password ----------
+if ($("make_stream_password")) {
+  $("make_stream_password").addEventListener("click", async () => {
+    const out = $("make_stream_password_result");
+    if (!confirm("Make a new stream password? Streamlabs or OBS will need the new address: press Copy on the " +
+                 "Live tab and paste it in.")) return;
+    try {
+      const r = await (await fetch("/api/stream-password/generate", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({confirm: true})})).json();
+      out.textContent = r.ok ? "Done. Now press Copy on the Live tab and paste the address into Streamlabs or OBS."
+                             : (r.error || "Not changed.");
+    } catch (e) { out.textContent = "Could not reach the box."; }
+  });
 }

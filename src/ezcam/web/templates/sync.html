@@ -79,7 +79,14 @@
     });
 
     $("apply").addEventListener("click", async () => {
-      const d = await (await fetch("/api/sync/apply", {method: "POST"})).json();
+      const post = (body) => fetch("/api/sync/apply", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                       body: JSON.stringify(body)});
+      let r = await post({});
+      let d = await r.json();
+      if (r.status === 409 && d.confirm) {          // you're live: the box asks first
+        if (!confirm(`You're live. This will ${d.confirm}. Continue?`)) { $("result").textContent = "Not changed."; return; }
+        d = await (await post({confirm_live: true})).json();
+      }
       $("result").textContent = d.ok ? "Sound delay saved for this camera. Run the test again to check." : (d.error || "Not saved.");
       $("apply").hidden = true;
     });

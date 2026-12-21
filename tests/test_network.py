@@ -252,3 +252,21 @@ def test_wifi_band_choice():
     assert "band=a\n" in render_wifi_keyfile(Config(wifi_ssid="Home", wifi_band="5"))
     assert "band=bg\n" in render_wifi_keyfile(Config(wifi_ssid="Home", wifi_band="2.4"))
     assert "band=" not in render_wifi_keyfile(Config(wifi_ssid="Home"))
+
+
+# ---------- WPA3 (v0.2.5) ----------
+
+def test_wpa3_uses_sae_and_allows_any_password_length():
+    from ezcam.config import Config, parse
+    from ezcam.network import render_wifi_keyfile
+    assert "key-mgmt=wpa-psk" in render_wifi_keyfile(Config(wifi_ssid="Home", wifi_password="longenough"))
+    k = render_wifi_keyfile(Config(wifi_ssid="Home", wifi_password="hi", wifi_security="wpa3"))
+    assert "key-mgmt=sae\n" in k and "psk=hi\n" in k
+    assert parse("wifi_ssid = Home\nwifi_security = WPA3\nwifi_password = hi\n").warnings == []    # no 8-63 rule for WPA3
+    assert any("8-63" in w for w in parse("wifi_ssid = Home\nwifi_password = hi\n").warnings)   # WPA2 still warns
+    assert parse("wifi_security = wep\n").config.wifi_security == "auto"
+
+
+def test_wifi_security_reconnects_the_wifi():
+    from ezcam.apply import NETWORK_KEYS, disruption
+    assert "wifi_security" in NETWORK_KEYS and disruption("wifi_security").startswith("Saving this reconnects")

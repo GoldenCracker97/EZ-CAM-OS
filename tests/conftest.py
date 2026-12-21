@@ -23,3 +23,20 @@ def no_real_run_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "RESTART_ASKED", tmp_path / "restart-asked.json")
     from ezcam import apply
     monkeypatch.setattr(apply, "RESTART_ASKED", tmp_path / "restart-asked.json")
+
+
+@pytest.fixture(autouse=True)
+def no_real_workspace_mark(monkeypatch, tmp_path):
+    """The Workspace's busy mark must never be read from or written to the real /run."""
+    from ezcam import workspace
+
+    monkeypatch.setattr(workspace, "WORKSPACE_BUSY", tmp_path / "workspace-busy.json")
+
+
+@pytest.fixture(autouse=True)
+def no_real_live_files(monkeypatch, tmp_path):
+    """Live status and live periods stay in the test's own folder."""
+    from ezcam import live
+
+    monkeypatch.setattr(live, "LIVE_STATE", tmp_path / "live.json")
+    monkeypatch.setattr(live, "LIVE_PERIODS", tmp_path / "live-periods.json")

@@ -1,0 +1,33 @@
+[← EZ-RTSP-OS](../README.md) · [Hardware](hardware.md) · [Install and update](install.md) · [Everyday use](guide.md) · [Security](security.md) · [Troubleshooting](troubleshooting.md) · [Camera tips](camera-tips.md) · [Settings reference](settings.md) · [For developers](developers.md)
+
+# For developers
+
+- `src/ezcam/`: the Python control software: settings, camera and mic detection, the FFmpeg command, WiFi and hotspot, the watchdog, timeline and kept logs, the status page, self-update and the installer.
+- `os/system/`: the system image ([mkosi](https://github.com/systemd/mkosi), Debian 13). The root is read-only with a throw-away layer on top; settings and logs live on a small data partition; [MediaMTX](https://github.com/bluenviron/mediamtx) serves RTSP and the WebRTC preview.
+- `os/installer/`: the installer ISO ([live-build](https://live-team.pages.debian.net/live-manual/)).
+- `tests/`: unit tests, and `tests/vm/smoke.sh`, the end-to-end test in a virtual machine.
+- Design notes: [docs/superpowers/specs/](superpowers/specs/).
+
+Run the unit tests:
+
+```bash
+pip install pytest flask && python -m pytest
+```
+
+Build the installer ISO (needs Docker; output goes to `out/`):
+
+```bash
+scripts/build.sh
+```
+
+Test it in a virtual machine (needs QEMU, OVMF and FFmpeg; KVM makes it much faster). It installs, checks the box, streams from the kernel's virtual test camera for 15 minutes, updates, self-updates and rolls back. `SOAK_S` shortens the streaming run:
+
+```bash
+SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
+```
+
+**CI** runs the unit tests on every pull request, push to `main` and release tag, then builds the image and runs the VM test. A newer push cancels an older pull request run, and pull requests that change only documentation skip the image build.
+
+**Monthly refresh:** `.github/workflows/refresh.yml` runs on the 3rd of each month, or by hand from the Actions tab, where **dry run** only builds and tests, and **force** publishes even if the latest release is recent. It creates the next patch release on `main` and calls the CI workflow to build, test and attach it. If that build fails, it deletes the release again.
+
+**Releases:** publish a GitHub release with a new `vX.Y.Z` tag on `main`. CI then attaches the installer ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`), about 20 minutes later.

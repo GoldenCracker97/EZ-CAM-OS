@@ -201,3 +201,26 @@ def test_stream_server_keeps_the_senders_timing_for_lip_sync():
     # was captured relative to the picture; with the sender's own timing, the true -120 ms came through.
     t = mediamtx.render_config(Config(), "k", "c")
     assert "\n    source: publisher\n    useAbsoluteTimestamp: true\n" in t
+
+
+# ---------- the status page's preview, with sound ----------
+
+def test_preview_path_is_made_on_demand_by_the_box():
+    t = render_config(Config(), "/k", "/c")
+    preview = t[t.index("  preview:\n"):]
+    assert "    runOnDemand: /usr/bin/python3 -m ezcam.preview\n" in preview
+    assert "    runOnDemandCloseAfter: 15s\n" in preview
+    assert "record" not in preview                   # recordings stay the stream's own
+
+
+def test_preview_never_offers_srt_without_the_passphrase():
+    t = render_config(Config(stream_password="Smoke-Test_1.pw", stream_encryption=True), "/k", "/c")
+    assert t.count('    srtReadPassphrase: "Smoke-Test_1.pw"\n') == 2   # camera and preview
+    t = render_config(Config(stream_password="Smoke-Test_1.pw", stream_encryption=True, protocol="rtsp"), "/k", "/c")
+    assert "srtReadPassphrase" not in t and "srt: false" in t
+
+
+def test_camera_path_is_unchanged_by_the_preview():
+    t = render_config(Config(), "/k", "/c")
+    camera = t[t.index("  camera:\n"):t.index("  preview:\n")]
+    assert "runOnDemand" not in camera and "    source: publisher\n" in camera

@@ -19,11 +19,16 @@ FREE_SHARE = 0.10            # always leave a tenth of the data partition free
 CURRENT_S = 15               # a file written to this recently is the one being recorded
 
 
-def want_recording(cfg: Config, viewer: bool, data_ok: bool) -> bool:
-    """Record now? Only onto the data partition; by default only while Streamlabs or OBS watches."""
+def want_recording(cfg: Config, viewer: bool, data_ok: bool, live: bool | None = None) -> bool:
+    """Record now? Only onto the data partition; by default only while Streamlabs or OBS watches,
+    or, when the box knows whether you're live (live detection), only while you're live."""
     if not cfg.recording or not data_ok:
         return False
-    return cfg.recording_mode == "always" or viewer
+    if cfg.recording_mode == "always":
+        return True
+    if live is not None and cfg.live_detection != "off" and cfg.live_record_only:
+        return live
+    return viewer
 
 
 def _files(folder: Path) -> list[Path]:
@@ -33,31 +38,71 @@ def _files(folder: Path) -> list[Path]:
         return []
 
 
-def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None) -> list[dict]:
-    """Newest first: name, start time, size, and whether it is still being written."""
+def _start_ts(name: str) -> float:
+    y, mo, d, h, mi, s = _NAME.match(name).groups()[:6]
+    return time.mktime((int(y), int(mo), int(d), int(h), int(mi), int(s), 0, 0, -1))
+
+
+def _overlaps(start: float, end: float, periods) -> bool:
+    return any(start <= (e if e is not None else float("inf")) and end >= s for s, e in periods)
+
+
+def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None, periods=()) -> list[dict]:
+    """Newest first: name, start time, size, whether it is still being written, and whether it
+    overlaps a time you were live (live detection's periods)."""
     now = time.time() if now is None else now
     out = []
     files = _files(folder)
     for i, p in enumerate(files):
         st = p.stat()
         y, mo, d, h, mi, s = _NAME.match(p.name).groups()[:6]
+        start_ts = _start_ts(p.name)
         out.append({"name": p.name, "start": f"{y}-{mo}-{d} {h}:{mi}:{s}", "size": st.st_size,
+                    "start_ts": start_ts, "end": st.st_mtime, "live": _overlaps(start_ts, st.st_mtime, periods),
                     "current": i == len(files) - 1 and now - st.st_mtime < CURRENT_S})
     return list(reversed(out))
 
 
+def group_streams(items: list[dict], gap_s: float = 30) -> list[dict]:
+    """Runs of back-to-back pieces (from list_recordings), newest first. A piece that starts more
+    than gap_s after the previous one's last write begins a new stream. The stream still being
+    recorded is left out: it isn't finished."""
+    runs: list[list[dict]] = []
+    for item in sorted(items, key=lambda i: i["start_ts"]):
+        if runs and item["start_ts"] - runs[-1][-1]["end"] <= gap_s:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    out = []
+    for run in runs:
+        if any(i.get("current") for i in run):
+            continue
+        first, last = run[0], run[-1]
+        out.append({"id": first["name"].rsplit(".", 1)[0], "start": first["start"], "start_ts": first["start_ts"],
+                    "end_ts": last["end"], "seconds": round(last["end"] - first["start_ts"]),
+                    "size": sum(i["size"] for i in run), "pieces": [i["name"] for i in run],
+                    "live": any(i.get("live") for i in run)})
+    return list(reversed(out))
+
+
 def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usage, keep_hours: int = 0,
-            now: float | None = None) -> int:
-    """Delete recordings older than keep_hours, then the oldest until they fit `max_gb` (0: no
-    cap) and a tenth of the partition is free. Never the newest file, which may still be written.
-    Returns how many."""
+            now: float | None = None, live_periods=(), live_keep_days: int = 0, deleted_live: list | None = None) -> int:
+    """Delete recordings older than keep_hours (those made while you were live: older than
+    live_keep_days), then the oldest until they fit `max_gb` (0: no cap) and a tenth of the
+    partition is free; space wins over live. Never the newest file, which may still be written.
+    Returns how many; names of live recordings deleted for space go into `deleted_live`."""
     now = time.time() if now is None else now
     files = _files(folder)[:-1]
     removed = 0
+
+    def is_live(p: Path) -> bool:
+        return bool(live_periods) and _overlaps(_start_ts(p.name), p.stat().st_mtime, live_periods)
+
     if keep_hours:
         for p in list(files):
             try:
-                if now - p.stat().st_mtime > keep_hours * 3600:
+                limit = live_keep_days * 86400 if live_keep_days and is_live(p) else keep_hours * 3600
+                if now - p.stat().st_mtime > limit:
                     p.unlink(missing_ok=True)
                     files.remove(p)
                     removed += 1
@@ -69,6 +114,8 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
         if not over_cap and free >= FREE_SHARE * total:
             break
         try:
+            if deleted_live is not None and is_live(p):
+                deleted_live.append(p.name)
             p.unlink(missing_ok=True)
             removed += 1
         except OSError:
@@ -105,7 +152,8 @@ def estimate(disk: dict, cfg: Config) -> dict:
     if cfg.recording_max_gb:
         available = min(available, cfg.recording_max_gb * 1_000_000_000)
     per_hour = int((cfg.video_bitrate_mbps + AUDIO_MBPS) * 1_000_000 / 8 * 3600)
-    keep = cfg.recording_keep_hours * per_hour
+    # Whole pieces are deleted, so up to one more piece than the keep time stays on the box.
+    keep = cfg.recording_keep_hours * per_hour + per_hour * cfg.recording_file_minutes // 60
     return {"available_bytes": available, "bytes_per_hour": per_hour,
             "hours": round(available / per_hour, 1) if per_hour else 0.0,
             "keep_needs_bytes": keep, "fits": bool(available) and keep <= available}

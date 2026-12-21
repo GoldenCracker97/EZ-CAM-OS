@@ -22,6 +22,7 @@ from .graph import DEFAULT_BRB, Extras, png_size
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
 from .mediamtx import publish_url
+from .workspace import busy as workspace_busy
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
 from .paths import (BRB_STATE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
                     PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
@@ -320,6 +321,15 @@ def main() -> int:
     last_status = None
     deliberate = restart_was_asked()             # this start follows a restart on purpose, not a failure
     while True:
+        if workspace_busy() is not None:
+            # The Workspace is shrinking videos on the graphics chip: wait without touching the
+            # camera or the chip. The job service brings the stream back when it is done.
+            write_json_atomic(PIPELINE_STATE, {"status": "workspace", "camera": None, "updated_at": time.time()})
+            if last_status != "workspace":
+                event("Stream waiting: the workspace is shrinking videos")
+                last_status = "workspace"
+            time.sleep(WAIT_S)
+            continue
         cfg = load_saved(SAVED_CONFIG).config
         enc = guard_hw_decode(_encoder(), deliberate=deliberate)
         wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)

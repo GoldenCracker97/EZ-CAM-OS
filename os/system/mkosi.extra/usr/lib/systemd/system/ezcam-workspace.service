@@ -1,0 +1,13 @@
+[Unit]
+Description=EZCam: Workspace queue (shrink and join recordings)
+After=ezcam-config.service
+
+[Service]
+Type=exec
+# Started by the status page's Start queue (or right away for join-only jobs). Cancel stops it.
+ExecStart=/usr/bin/python3 -m ezcam.workspace
+# However it ends (done, failed, cancelled, killed), the stream comes back.
+ExecStopPost=/usr/bin/python3 -m ezcam.workspace --restore
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Nice=5

@@ -398,3 +398,18 @@ def test_the_unused_tpm_lock_services_are_masked():
                  "systemd-pcrlock-secureboot-authority.service", "systemd-pcrlock-secureboot-policy.service",
                  "systemd-pcrphase.service", "systemd-pcrphase-sysinit.service", "systemd-tpm2-setup.service"):
         assert unit in t, unit
+
+
+def test_workspace_unit_brings_the_stream_back():
+    unit = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-workspace.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.workspace\n" in unit
+    assert "ExecStopPost=/usr/bin/python3 -m ezcam.workspace --restore\n" in unit
+    assert "KillSignal=SIGTERM" in unit and "Restart=" not in unit
+    boot = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-workspace-recover.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.workspace --restore\n" in boot and "WantedBy=multi-user.target" in boot
+
+
+def test_workspace_recovery_runs_at_boot():
+    preset = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
+    assert "enable ezcam-workspace-recover.service\n" in preset
+    assert "ezcam-workspace.service" not in preset          # the queue only runs when the user starts it

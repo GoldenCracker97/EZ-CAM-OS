@@ -109,3 +109,36 @@ def test_stop_button_cancels_a_backup():
     assert c.decide(410, cfg, viewer=False, streaming=True) is True
     c.stop_backup()
     assert c.decide(420, cfg, viewer=False, streaming=True) is False
+
+
+# ---------- the backup only takes over if you were live (v0.2.5) ----------
+
+def _backup_cfg(**over):
+    from dataclasses import replace
+    return replace(Config(twitch_mode="backup", twitch_stream_key="k", live_detection="streamlabs",
+                          streamlabs_token="t"), **over)
+
+
+def test_backup_needs_live_when_streamlabs_left():
+    c = TwitchControl()
+    cfg = _backup_cfg()
+    c.decide(0, cfg, True, True, live=True)
+    c.decide(400, cfg, True, True, live=False)              # the stream ended, Streamlabs still open
+    assert c.decide(410, cfg, False, True, live=False) is False   # then closed it: no backup
+    c2 = TwitchControl()
+    c2.decide(0, cfg, True, True, live=True)
+    c2.decide(400, cfg, True, True, live=True)
+    assert c2.decide(410, cfg, False, True, live=True) is True    # dropped out mid-stream: backup
+
+
+def test_backup_unchanged_with_detection_off():
+    c = TwitchControl()
+    cfg = _backup_cfg(live_detection="off")
+    c.decide(0, cfg, True, True, live=None)
+    c.decide(400, cfg, True, True, live=None)
+    assert c.decide(410, cfg, False, True, live=None) is True
+    c2 = TwitchControl()
+    guard_off = _backup_cfg(live_backup_guard=False)
+    c2.decide(0, guard_off, True, True, live=False)
+    c2.decide(400, guard_off, True, True, live=False)
+    assert c2.decide(410, guard_off, False, True, live=False) is True     # the switch is off: today's rule

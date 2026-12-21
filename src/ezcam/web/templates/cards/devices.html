@@ -1,6 +1,6 @@
 <section class="card" id="card-devices" data-tab="camera" data-title="Camera and mic">
   <h2>Camera and microphone</h2>
-  <label>Use this camera <select id="camera_select"></select></label>
-  <label>Use this microphone <select id="mic_select"></select></label>
+  <label>Use this camera {{ warn("camera") }} <select id="camera_select"></select></label>
+  <label>Use this microphone {{ warn("mic") }} <select id="mic_select"></select></label>
   <p class="hint" id="devices_result">A change applies straight away; the stream restarts in a few seconds.</p>
 </section>
