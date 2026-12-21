@@ -16,7 +16,7 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     const p = await b.newPage({viewport: {width: 1280, height: 900}});
     await p.goto(URL + '#system/live'); await p.waitForTimeout(2500);
     const badge = await p.textContent('#live_badge');
-    check('the LIVE badge counts from when she went live', /^LIVE 1:12:0\d$/.test(badge) && await p.isVisible('#live_badge'), badge);
+    check('the LIVE badge counts from going live', /^LIVE 1:12:0\d$/.test(badge) && await p.isVisible('#live_badge'), badge);
     check('Twitch fields show, Streamlabs fields hide', await p.isVisible('[name=twitch_channel]') && await p.isHidden('[name=streamlabs_token]'));
     check('the Twitch delay notes show', (await p.isVisible("text=Twitch is checked about once a minute")) &&
       (await p.isVisible("text=The first minute of a stream may not be recorded")));

@@ -21,7 +21,7 @@ CURRENT_S = 15               # a file written to this recently is the one being 
 
 def want_recording(cfg: Config, viewer: bool, data_ok: bool, live: bool | None = None) -> bool:
     """Record now? Only onto the data partition; by default only while Streamlabs or OBS watches,
-    or, when the box knows whether she is live (live detection), only while she is live."""
+    or, when the box knows whether you're live (live detection), only while you're live."""
     if not cfg.recording or not data_ok:
         return False
     if cfg.recording_mode == "always":
@@ -49,7 +49,7 @@ def _overlaps(start: float, end: float, periods) -> bool:
 
 def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None, periods=()) -> list[dict]:
     """Newest first: name, start time, size, whether it is still being written, and whether it
-    overlaps a time she was live (live detection's periods)."""
+    overlaps a time you were live (live detection's periods)."""
     now = time.time() if now is None else now
     out = []
     files = _files(folder)
@@ -87,7 +87,7 @@ def group_streams(items: list[dict], gap_s: float = 30) -> list[dict]:
 
 def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usage, keep_hours: int = 0,
             now: float | None = None, live_periods=(), live_keep_days: int = 0, deleted_live: list | None = None) -> int:
-    """Delete recordings older than keep_hours (those made while she was live: older than
+    """Delete recordings older than keep_hours (those made while you were live: older than
     live_keep_days), then the oldest until they fit `max_gb` (0: no cap) and a tenth of the
     partition is free; space wins over live. Never the newest file, which may still be written.
     Returns how many; names of live recordings deleted for space go into `deleted_live`."""

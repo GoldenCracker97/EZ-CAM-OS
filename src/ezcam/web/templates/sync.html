@@ -83,8 +83,8 @@
                                                        body: JSON.stringify(body)});
       let r = await post({});
       let d = await r.json();
-      if (r.status === 409 && d.confirm) {          // she's live: the box asks first
-        if (!confirm(`She's live. This will ${d.confirm}. Continue?`)) { $("result").textContent = "Not changed."; return; }
+      if (r.status === 409 && d.confirm) {          // you're live: the box asks first
+        if (!confirm(`You're live. This will ${d.confirm}. Continue?`)) { $("result").textContent = "Not changed."; return; }
         d = await (await post({confirm_live: true})).json();
       }
       $("result").textContent = d.ok ? "Sound delay saved for this camera. Run the test again to check." : (d.error || "Not saved.");

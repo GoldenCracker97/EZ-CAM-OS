@@ -1,4 +1,4 @@
-"""Knowing when she is live: from Twitch's API or from Streamlabs Desktop's remote control.
+"""Knowing when you're live: from Twitch's API or from Streamlabs Desktop's remote control.
 
 Both checkers answer (live, problem): live is True or False, or None when the box can't tell;
 problem is a plain sentence for the page, or None. While the box can't tell, everything behaves
@@ -25,7 +25,7 @@ TWITCH_STREAMS_URL = "https://api.twitch.tv/helix/streams?user_login="
 TWITCH_KEYS = "Twitch didn't accept the client ID or secret"
 TWITCH_UNREACHABLE = "Can't reach Twitch"
 STREAMLABS_PORT = 59650
-LIVE_STATUSES = ("live", "reconnecting")   # a WiFi blip on her side doesn't end a live period
+LIVE_STATUSES = ("live", "reconnecting")   # a WiFi blip on the streaming PC doesn't end a live period
 DROP_GRACE_S = 300                         # Streamlabs gone quiet: still live for 5 minutes
 
 
@@ -212,7 +212,7 @@ def _dur(seconds: float) -> str:
 
 class LiveTracker:
     """Keeps /run/ezcam/live.json for the page and /data/live-periods.json for recordings, and
-    says on the timeline when she goes live, stops, or detection has a problem (once each)."""
+    says on the timeline when you go live, stops, or detection has a problem (once each)."""
 
     def __init__(self, state_path=None, periods_path=None):
         self.state_path = state_path or LIVE_STATE
@@ -223,7 +223,7 @@ class LiveTracker:
         self.seen_written = None              # when open_seen last reached the drive
         data = read_json(self.periods_path, {})
         periods = [list(p) for p in (data.get("periods") or [])]
-        if periods and periods[-1][1] is None:          # the box restarted while she was live
+        if periods and periods[-1][1] is None:          # the box restarted while you were live
             periods[-1][1] = data.get("open_seen", periods[-1][0])
             self._save_periods(periods, None)
 

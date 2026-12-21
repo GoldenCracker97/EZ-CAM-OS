@@ -70,7 +70,7 @@ wifi_password =
 # SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets
 # srt_latency_ms = 300
 # stream_encryption = false
-# knowing when she's live: off, twitch (checked about once a minute, so up to a minute late) or
+# knowing when you're live: off, twitch (checked about once a minute, so up to a minute late) or
 # streamlabs (instant; Streamlabs Settings > Remote Control > Allow third party connections)
 # live_detection = off
 # twitch_channel =
@@ -79,7 +79,7 @@ wifi_password =
 # streamlabs_token =
 # Streamlabs' computer: empty = the computer watching the stream
 # streamlabs_address =
-# while she's live: record only then, LIVE badge, ask before disruptive changes, backup only if live
+# while you're live: record only then, LIVE badge, ask before disruptive changes, backup only if live
 # live_record_only = true
 # live_badge = true
 # live_confirm = true

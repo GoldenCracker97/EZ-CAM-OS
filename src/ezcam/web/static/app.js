@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 
-// While she's live the box refuses a disruptive change until the page has asked: it answers 409
+// While you're live the box refuses a disruptive change until the page has asked: it answers 409
 // with what the change would do; ask, and send it again with confirm_live.
 const rawFetch = window.fetch.bind(window);
 window.fetch = async (url, opts = {}) => {
@@ -10,8 +10,8 @@ window.fetch = async (url, opts = {}) => {
   let j;
   try { j = await res.clone().json(); } catch (e) { return res; }
   if (!j || !j.confirm) return res;
-  if (!confirm(`She's live. This will ${j.confirm}. Continue?`)) {
-    return new Response(JSON.stringify({ok: false, error: "Not changed: she's live."}),
+  if (!confirm(`You're live. This will ${j.confirm}. Continue?`)) {
+    return new Response(JSON.stringify({ok: false, error: "Not changed: you're live."}),
                         {status: 409, headers: {"Content-Type": "application/json"}});
   }
   let body = {};

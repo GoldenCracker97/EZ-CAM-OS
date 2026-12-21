@@ -274,11 +274,11 @@ def create_app(system) -> Flask:
         return cfg.live_detection != "off" and cfg.live_confirm and bool((system.live_state() or {}).get("on"))
 
     def live_confirm_needed(effect: str | None, data) -> tuple | None:
-        """While she's live, a request that disrupts the stream needs "confirm_live": true, which
+        """While you're live, a request that disrupts the stream needs "confirm_live": true, which
         the page adds after asking. A stale page can't skip the question."""
         if not effect or not live_on() or (isinstance(data, dict) and data.get("confirm_live") is True):
             return None
-        return jsonify({"ok": False, "error": "She's live: confirm first", "confirm": effect}), 409
+        return jsonify({"ok": False, "error": "Live now: confirm first", "confirm": effect}), 409
 
     def settings_effect(data: dict) -> str | None:
         current = config()

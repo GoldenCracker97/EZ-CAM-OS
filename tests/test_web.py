@@ -1584,7 +1584,7 @@ def _live(fake, **over):
 def test_disruptive_save_refused_while_live_without_confirm(client, fake):
     _live(fake)
     r = client.post("/api/settings", json={"video_bitrate_mbps": "20"})
-    assert r.status_code == 409 and r.json["error"] == "She's live: confirm first"
+    assert r.status_code == 409 and r.json["error"] == "Live now: confirm first"
     assert r.json["confirm"] == "restart the stream (a few seconds without picture)"
     assert load_saved(fake.saved).config.video_bitrate_mbps == 12 and fake.actions == []
     _ws(fake)

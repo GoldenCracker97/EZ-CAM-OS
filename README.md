@@ -26,7 +26,7 @@ No screen or keyboard on the box after the one-time install. Settings come from 
 - [Quick start](#quick-start)
 - [Hardware](#hardware)
 - [Install](#install): [flash](#1-flash-the-installer) · [install](#2-install-one-time-with-a-screen) · [settings](#3-make-your-settings-stick) · [plug in](#4-plug-in-and-go) · [Streamlabs and OBS](#5-add-it-to-streamlabs-or-obs)
-- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [camera picture](#camera-picture-and-lighting-presets) · [recordings](#backup-recordings) · [workspace](#workspace-shrink-and-join-recordings) · [picture extras](#picture-extras) · [straight to Twitch](#straight-to-twitch) · [when she's live](#when-shes-live) · [the status page](#the-status-page)
+- [Everyday use](#everyday-use): [changing settings](#changing-settings) · [camera](#choosing-the-camera) · [microphone](#choosing-the-microphone) · [sound in sync](#sound-and-picture-in-sync) · [camera picture](#camera-picture-and-lighting-presets) · [recordings](#backup-recordings) · [workspace](#workspace-shrink-and-join-recordings) · [picture extras](#picture-extras) · [straight to Twitch](#straight-to-twitch) · [when you're live](#when-youre-live) · [the status page](#the-status-page)
 - [Built for stable streaming](#built-for-stable-streaming)
 - [Security](#security)
 - [If the box can't join your WiFi](#if-the-box-cant-join-your-wifi)
@@ -86,22 +86,22 @@ The full steps, with the BIOS settings to change, are under [Install](#install).
 
 > ⚠️ **Installing erases the PC's internal drive completely**, including Windows.
 
-**What has been used with it:**
+**Tested hardware.** Any PC that meets the list above should work. The table shows what it has been tested on so far, as examples rather than requirements:
 
 | Part | Status |
 |---|---|
-| Beelink BOXNUC7CJYH1 (Intel NUC7CJYH: Celeron J4005, UHD 600, WiFi 9462, SD slot) | ✅ Tested on real hardware: the reference box |
+| Beelink BOXNUC7CJYH1 (Intel NUC7CJYH: Celeron J4005, UHD 600, WiFi 9462, SD slot) | ✅ Tested on real hardware: the main test box |
 | Other Intel mini PCs with built-in graphics (about 2015 or newer) | Should work |
 | AMD mini PCs (Ryzen with Radeon graphics) | Should work; not yet tested |
 | PCs with only an NVIDIA graphics card, or no graphics chip | ⚠️ Emergency mode only (processor encoding, 30 fps at most) |
 | PCs that only boot in legacy BIOS mode | ❌ Not supported: the system needs UEFI |
-| Elgato Cam Link 4K | Supported: the reference capture device |
+| Elgato Cam Link 4K | ✅ Tested: the main test capture device |
 | Cheap USB HDMI capture sticks (MacroSilicon MS2109 / MS2130) | Should work; chosen like the Cam Link |
 | Logitech C920 webcam | ✅ Tested |
 | Logitech BRIO webcam | ✅ Tested. 1080p at 30 fps is light on the processor; 60 fps uses the graphics chip's JPEG decoding. Its built-in mic was not offered to the box in testing |
 | Audio-Technica AT2020USB+ microphone | ✅ Tested |
 | Other USB microphones that work without drivers on a PC or Mac | Should work |
-| Canon EOS Rebel T7 | The camera this was made for; see [Camera tips](#camera-tips) |
+| Canon EOS Rebel T7 (through the Cam Link 4K) | ✅ Tested; see [Camera tips](#camera-tips) |
 
 If you try other hardware, the **Download logs** file on the status page lists every connected device and the driver it got: please attach it to an issue.
 
@@ -290,7 +290,7 @@ The box can stream to your Twitch channel itself, without Streamlabs or OBS (no 
 
 It sends 6 Mbps by default (Twitch's usual limit), re-encoded on the graphics chip.
 
-### When she's live
+### When you're live
 
 The box can find out when you are actually live, not just when Streamlabs or OBS is open. **System → When live → Find out from**:
 
@@ -301,7 +301,7 @@ While you're live (each can be switched off):
 
 - **Record only while live** instead of whenever Streamlabs is open. With Twitch the first minute may not be recorded.
 - **A LIVE badge with a timer** on every page.
-- **Ask before anything marked ⚠**: "She's live. This will restart the stream. Continue?" The box itself refuses those changes until the page has asked.
+- **Ask before anything marked ⚠**: "You're live. This will restart the stream. Continue?" The box itself refuses those changes until the page has asked.
 - **Twitch backup only takes over if you were live**, so closing Streamlabs after a stream doesn't start it.
 - **Live recordings are kept for 7 days** (1–90) instead of the usual hours, with a **Live** badge. If the drive runs short, the oldest still go first.
 

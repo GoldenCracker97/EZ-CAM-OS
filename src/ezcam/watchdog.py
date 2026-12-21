@@ -547,7 +547,7 @@ class DeviceWatch:
 
 
 class LiveWatch:
-    """Knows whether she is live, from the source the settings name (Twitch or Streamlabs). The
+    """Knows whether you're live, from the source the settings name (Twitch or Streamlabs). The
     checker runs in its own thread; a settings change replaces it."""
 
     def __init__(self, tracker=None, make_twitch=TwitchThread, make_streamlabs=StreamlabsLive):

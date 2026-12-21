@@ -54,16 +54,16 @@ class Config:
     theme: str = "default"  # the look of the status page, one of THEMES
     ssh_enabled: bool = False
     ssh_password: str = ""
-    live_detection: str = "off"  # how the box learns she is live: off, twitch or streamlabs
+    live_detection: str = "off"  # how the box learns you're live: off, twitch or streamlabs
     twitch_channel: str = ""  # the Twitch channel to check (live_detection = twitch)
     twitch_client_id: str = ""  # from a free app at dev.twitch.tv
     twitch_client_secret: str = ""  # never shown on the page
     streamlabs_token: str = ""  # Streamlabs Settings > Remote Control; never shown on the page
     streamlabs_address: str = ""  # Streamlabs' computer; empty = the computer watching the stream
-    live_record_only: bool = True  # while detection works: record only while she is live
+    live_record_only: bool = True  # while detection works: record only while you're live
     live_badge: bool = True  # a LIVE badge with a timer on every page
-    live_confirm: bool = True  # ask "She's live. Are you sure?" before anything that disrupts the stream
-    live_backup_guard: bool = True  # the Twitch backup only takes over if she was live
+    live_confirm: bool = True  # ask "You're live. Are you sure?" before anything that disrupts the stream
+    live_backup_guard: bool = True  # the Twitch backup only takes over if you were live
     live_keep_days: int = 7  # recordings made while live are kept this many days
     update_url: str = ""  # for testing: another server speaking the GitHub releases API
     test_camera: bool = False  # for testing: load the kernel's virtual test camera
@@ -550,7 +550,7 @@ def to_text(cfg: Config) -> str:
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"
         f"{line('srt_latency_ms')}\n"
         f"{line('stream_encryption')}\n"
-        "# knowing when she's live: off, twitch (checked about once a minute, so up to a minute late) or\n"
+        "# knowing when you're live: off, twitch (checked about once a minute, so up to a minute late) or\n"
         "# streamlabs (instant; Streamlabs Settings > Remote Control > Allow third party connections)\n"
         f"{line('live_detection')}\n"
         f"{line('twitch_channel')}\n"
@@ -559,7 +559,7 @@ def to_text(cfg: Config) -> str:
         f"{line('streamlabs_token')}\n"
         "# Streamlabs' computer: empty = the computer watching the stream\n"
         f"{line('streamlabs_address')}\n"
-        "# while she's live: record only then, LIVE badge, ask before disruptive changes, backup only if live\n"
+        "# while you're live: record only then, LIVE badge, ask before disruptive changes, backup only if live\n"
         f"{line('live_record_only')}\n"
         f"{line('live_badge')}\n"
         f"{line('live_confirm')}\n"

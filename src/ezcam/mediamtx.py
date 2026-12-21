@@ -73,7 +73,7 @@ def _record_config(cfg: Config, data_ok: bool) -> str:
             "    recordPartDuration: 1s\n"
             f"    recordSegmentDuration: {cfg.recording_file_minutes}m\n"
             # 0s: the box deletes old recordings itself (recordings.cleanup), keeping the ones made
-            # while she was live longer and those waiting in the Workspace queue.
+            # while you were live longer and those waiting in the Workspace queue.
             "    recordDeleteAfter: 0s\n")
 
 

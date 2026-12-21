@@ -111,7 +111,7 @@ def test_stop_button_cancels_a_backup():
     assert c.decide(420, cfg, viewer=False, streaming=True) is False
 
 
-# ---------- the backup only takes over if she was live (v0.2.5) ----------
+# ---------- the backup only takes over if you were live (v0.2.5) ----------
 
 def _backup_cfg(**over):
     from dataclasses import replace
@@ -123,7 +123,7 @@ def test_backup_needs_live_when_streamlabs_left():
     c = TwitchControl()
     cfg = _backup_cfg()
     c.decide(0, cfg, True, True, live=True)
-    c.decide(400, cfg, True, True, live=False)              # she ended the stream, Streamlabs still open
+    c.decide(400, cfg, True, True, live=False)              # the stream ended, Streamlabs still open
     assert c.decide(410, cfg, False, True, live=False) is False   # then closed it: no backup
     c2 = TwitchControl()
     c2.decide(0, cfg, True, True, live=True)

@@ -19,11 +19,11 @@ MIC_KEYS = {"mic_gain_db", "mic_muted"}       # sent to the running stream, no r
 TWITCH_KEYS = {"twitch_mode", "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes"}
 ALL_ACTIONS = ["network", "pipeline", "ssh"]
 
-# ---------- what a change disrupts: the page's ⚠ icons and the "She's live" confirmation ----------
+# ---------- what a change disrupts: the page's ⚠ icons and the "You're live" confirmation ----------
 # One list for both, derived from the keys above, so a new setting gets its icon by itself.
 
 PIPELINE_NOTE = ("Saving this restarts the stream. Streamlabs or OBS sees a few seconds without picture, then the "
-                 "stream comes back by itself. Best changed when she isn't live.")
+                 "stream comes back by itself. Best changed when you aren't live.")
 STREAM_NOTE = ("Saving this restarts the stream server. Streamlabs or OBS disconnects for a few seconds and "
                "reconnects by itself.")
 ADDRESS_NOTE = " The stream address or password changes too, so update it in Streamlabs or OBS."
@@ -79,7 +79,7 @@ def disruption(key: str) -> str | None:
 
 
 def disruption_effect(key: str) -> str | None:
-    """What saving this setting does, for "She's live. This will … Continue?"."""
+    """What saving this setting does, for "You're live. This will … Continue?"."""
     kind = _kind(key)
     return EFFECTS.get(kind) if kind else None
 

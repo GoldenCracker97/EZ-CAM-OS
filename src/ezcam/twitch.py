@@ -59,7 +59,7 @@ class TwitchControl:
         self.last_viewer = None
         self.backup_until = None
         self.cancelled = False
-        self.live_with_viewer = None      # whether she was live while Streamlabs or OBS last watched
+        self.live_with_viewer = None      # whether you were live while Streamlabs or OBS last watched
 
     def stop_backup(self) -> None:
         self.cancelled = True
@@ -76,7 +76,7 @@ class TwitchControl:
             self.live_with_viewer = live
         elif self.connected_since is not None:
             # Closing Streamlabs after ending the stream is no crash: with live detection, the
-            # backup only takes over if she was live when it disappeared.
+            # backup only takes over if you were live when it disappeared.
             if self.last_viewer - self.connected_since >= self.armed_after_s and \
                     not (guard and not (live or self.live_with_viewer)):
                 self.backup_until = now + cfg.twitch_backup_minutes * 60

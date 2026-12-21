@@ -1,5 +1,5 @@
 // Browser check: the ⚠ next to a disruptive setting explains itself in a bubble on hover (desktop)
-// and on tap (phone); the bubble stays on screen and doesn't cover its field. While she's live, a
+// and on tap (phone); the bubble stays on screen and doesn't cover its field. While you're live, a
 // disruptive save asks first. Run from the repository root: node tests/ui/warn.js
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -30,14 +30,14 @@ const overlap = (a, b) => !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y 
     await p.mouse.move(5, 5); await p.waitForTimeout(200);
     check('moving away hides it', !(await bubble.isVisible()));
 
-    // While she's live (the sample is live on Twitch), a disruptive save asks first; Cancel sends nothing more.
+    // While you're live (the sample is live on Twitch), a disruptive save asks first; Cancel sends nothing more.
     const posts = [];
     await p.route('**/api/settings', async (r) => { posts.push(r.request().postDataJSON()); await r.continue(); });
     let asked = null;
     p.once('dialog', async (d) => { asked = d.message(); await d.dismiss(); });
     await p.fill('[name=video_bitrate_mbps]', '20');
     await p.click('#card-video button[type=submit]'); await p.waitForTimeout(800);
-    check('a disruptive save asks while live', asked === "She's live. This will restart the stream (a few seconds without picture). Continue?", String(asked));
+    check('a disruptive save asks while live', asked === "You're live. This will restart the stream (a few seconds without picture). Continue?", String(asked));
     check('Cancel sends no confirmed save', posts.length === 1 && !posts[0].confirm_live, JSON.stringify(posts));
     await p.close();
 
