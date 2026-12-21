@@ -1070,7 +1070,8 @@ def test_twitch_status_label(client, fake):
 def test_sync_page_for_the_phone(client):
     r = client.get("/sync", headers={"Host": "192.168.1.50"})
     page = r.get_data(as_text=True)
-    assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and "AudioContext" in page
+    assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and '/static/sync.js' in page
+    assert "AudioContext" in client.get("/static/sync.js", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
 
 
 def test_sync_measurement_start_status_and_apply_for_this_camera(client, fake):
@@ -1692,3 +1693,28 @@ def test_cookies_are_secure(client):
 def test_preview_is_always_https(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
     assert 'src="https://192.168.1.50:8889/preview"' in page
+
+
+# ---------- browser security headers (v0.2.6) ----------
+
+def test_security_headers_on_every_response(client):
+    for path in ("/", "/api/status", "/static/app.js"):
+        r = client.get(path, headers={"Host": "192.168.1.50"})
+        csp = r.headers.get("Content-Security-Policy", "")
+        assert "default-src 'self'" in csp and "img-src 'self' data:" in csp, path
+        assert "frame-src https://192.168.1.50:8889" in csp and "frame-ancestors 'none'" in csp, path
+        assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1].split(";")[0], path
+        assert r.headers["X-Frame-Options"] == "DENY" and r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["Referrer-Policy"] == "no-referrer"
+        assert r.headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=()"
+        assert "Strict-Transport-Security" not in r.headers
+
+
+def test_no_inline_scripts_in_templates():
+    import re as _re
+    from pathlib import Path as _P
+    root = _P(__file__).resolve().parent.parent / "src" / "ezcam" / "web" / "templates"
+    for t in root.rglob("*.html"):
+        text = t.read_text()
+        assert not _re.search(r"<script(?![^>]*\bsrc=)[^>]*>", text), t.name
+        assert not _re.search(r"\son[a-z]+=", text), t.name

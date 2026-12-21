@@ -103,6 +103,10 @@ def warn_icon(key: str, note: str | None) -> Markup:
 def create_app(system) -> Flask:
     app = Flask(__name__)
     app.jinja_env.globals["warn"] = lambda key: warn_icon(key, disruption(key))
+
+    @app.after_request
+    def add_security_headers(response):
+        return security_headers(response, bare_host())
     app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
     sample: dict = {"prev": None}
@@ -840,6 +844,20 @@ def create_app(system) -> Flask:
         app.add_url_rule(path, f"captive{path}", captive)
 
     return app
+
+
+def security_headers(response, host: str):
+    """Browser protections on every answer: only this page's own scripts run, no other site can
+    frame it, and the browser gets no camera, microphone or location access from it."""
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "media-src 'self' blob:; connect-src 'self'; "
+        f"frame-src https://{host}:8889; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
 
 
 def create_http_app(system, app):
