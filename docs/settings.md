@@ -18,6 +18,7 @@
 | `audio_delay_ms` | `0` | Holds the sound back by this many milliseconds (0–2000) when it comes before the picture in Streamlabs or OBS. Start around 100 and adjust. |
 | `setup_hotspot_password` | (the box's own) | Password of the `EZCam-Setup` hotspot (8+ characters). Empty: the box makes its own once it has settings, writes it on the stick and shows it under **System → Passwords**. |
 | `web_password` | (none) | Password for the status page. Any user name works. |
+| `remove_web_password` | — | `yes` turns the page password off (for a forgotten one). An instruction to the box, not a kept setting. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`): 8 to 64 characters, letters, numbers and `! $ ( ) * + . ; < = > [ ] ^ _ - , @ # &` (the stream server's own limit). |
 | `protocol` | `both` | What Streamlabs or OBS can use: `both`, `rtsp` or `srt`. The other one's port is then closed. If `srt` is chosen but SRT can't be encrypted (see `stream_password`), RTSP stays on. |
 | `mic_gain_db` / `mic_muted` | `0` / `false` | Microphone gain (-20 to 20 dB) and mute; both change live. |

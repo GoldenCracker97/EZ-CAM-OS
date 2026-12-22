@@ -39,7 +39,7 @@
    wifi_password = YourWiFiPassword
    ```
 
-   Everything else is optional: remove the `#` in front of a setting to change it. Your WiFi name and password are used exactly as written, including spaces and symbols.
+   That's all the box needs; everything else is set on the status page. Your WiFi name and password are used exactly as written, including spaces and symbols. (Any setting from the [settings reference](settings.md) can also be typed into the file.)
 
    Once the box has saved your settings, it replaces the file on the stick with a blank one, so your WiFi password doesn't stay on the stick. That's expected; the box keeps the settings. The top of the blank file tells the box's own setup WiFi password, in case the box ever can't join your WiFi: keep the stick, or write it down.
 

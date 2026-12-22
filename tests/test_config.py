@@ -385,10 +385,10 @@ def test_live_settings_defaults_and_validation():
     assert back == c
 
 
-def test_live_settings_in_the_blank_file_are_commented_out():
-    text = blank_text()
-    assert "# live_detection = off" in text and "# live_keep_days = 7" in text
-    assert parse(text).present == set()
+def test_settings_left_out_of_the_blank_file_still_work_when_typed_in():
+    r = parse("live_detection = twitch\nlive_keep_days = 30\n")         # the short file lists few settings
+    assert r.config.live_detection == "twitch" and r.config.live_keep_days == 30
+    assert {"live_detection", "live_keep_days"} <= r.present
 
 
 # ---------- friendlier stream password rules (v0.2.5) ----------
@@ -405,3 +405,33 @@ def test_stream_password_problems_are_said_plainly():
     assert "The character “:” can't be used in the stream password" in why("cat:dog:mouse")
     assert "The character “é” can't be used in the stream password" in why("caféteria1")
     assert "at least 8 characters" in why("short1")
+
+
+# ---------- a simpler blank settings file; removing the page password from a stick (v0.2.6) ----------
+
+def test_the_blank_file_is_short_and_plain():
+    text = blank_text()
+    lines = text.splitlines()
+    assert len(lines) <= 14
+    assert "wifi_ssid =" in lines and "wifi_password =" in lines
+    assert "# hostname = ezcam" in lines and "# remove_web_password = yes" in lines
+    assert "https://ezcam.local" in text
+    assert parse(text).present == set()
+
+
+def test_remove_web_password_clears_it():
+    r = parse("remove_web_password = yes\n")
+    assert r.config.web_password == "" and "web_password" in r.present
+    assert not any("Unknown setting" in w for w in r.warnings)
+    assert parse("remove_web_password = no\n").present == set()
+    r = parse("remove_web_password = maybe\n")
+    assert r.present == set() and any("remove_web_password" in w for w in r.warnings)
+
+
+def test_remove_web_password_on_a_stick(tmp_path):
+    from ezcam.configsource import apply_stick_text
+    p = tmp_path / "ezcam.conf"
+    save_atomic(p, to_text(Config(wifi_ssid="Home", web_password="forgotten-one")))
+    r = apply_stick_text("remove_web_password = yes\n", p)
+    assert load_saved(p).config.web_password == "" and "web_password" in r.changed
+    assert load_saved(p).config.wifi_ssid == "Home"

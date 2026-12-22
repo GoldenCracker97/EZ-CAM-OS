@@ -15,6 +15,16 @@ You can also just fix `ezcam.conf` on the stick and plug it in. A network cable 
 
 If your router is set to **WPA3 only**, the box needs to know: set **System → WiFi → Security** to **WPA3 only** (or `wifi_security = wpa3` in `ezcam.conf`). Mixed WPA2/WPA3 routers work with the default.
 
+## Forgot the page password
+
+Put a settings file on a USB stick or SD card with just this line, and plug it into the box:
+
+```
+remove_web_password = yes
+```
+
+About 30 seconds later the page opens without a password; set a new one under **System → Passwords**. (Or write `web_password = YourNewPassword` instead, to set a new one straight away.)
+
 ## Other problems
 
 Open **https://ezcam.local**:
