@@ -41,7 +41,7 @@
 
    Everything else is optional: remove the `#` in front of a setting to change it. Your WiFi name and password are used exactly as written, including spaces and symbols.
 
-   Once the box has saved your settings, it replaces the file on the stick with a blank one, so your WiFi password doesn't stay on the stick. That's expected; the box keeps the settings.
+   Once the box has saved your settings, it replaces the file on the stick with a blank one, so your WiFi password doesn't stay on the stick. That's expected; the box keeps the settings. The top of the blank file tells the box's own setup WiFi password, in case the box ever can't join your WiFi: keep the stick, or write it down.
 
 > Windows tip: if Notepad saves it as `ezcam.conf.txt`, that's fine; the box reads that too.
 
@@ -49,7 +49,7 @@
 
 1. Plug the camera (or capture device), the mic and your settings stick into the box.
 2. Turn the camera on and plug in the box's power.
-3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi: the status page shows a live preview and the exact stream address to use. The preview starts muted; press its speaker to hear the microphone.
+3. About a minute later the box is on your WiFi and streaming. Open **https://ezcam.local** on any computer or phone on the same WiFi (the browser warns once about the box's own certificate: choose to continue). The status page shows a live preview and the exact stream address to use. The preview starts muted; press its speaker to hear the microphone.
 
 The box remembers its settings, so you can take the settings stick out once it's running. It keeps them through restarts until you plug in a stick with a new `ezcam.conf`.
 

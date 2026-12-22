@@ -7,7 +7,7 @@
 About 90 seconds after starting without a network, the box creates its own WiFi network:
 
 - **Network:** `EZCam-Setup`
-- **Password:** `ezcamsetup` (changeable with `setup_hotspot_password`)
+- **Password:** the box's own, written at the top of the settings file it left on your USB stick or SD card (`# This box's setup WiFi password (EZCam-Setup): …`) and shown under **System → Passwords**. A brand-new box that has never had settings uses `ezcamsetup`. You can set your own with `setup_hotspot_password`.
 
 Join it with your phone. A setup page should open by itself; if not, go to **http://10.42.0.1**. Enter your WiFi details, and the box restarts and joins your WiFi. While the hotspot is on and nobody is connected to it, the box keeps retrying your WiFi every few minutes.
 
@@ -17,7 +17,7 @@ If your router is set to **WPA3 only**, the box needs to know: set **System → 
 
 ## Other problems
 
-Open **http://ezcam.local**:
+Open **https://ezcam.local**:
 
 | Status page says | What to do |
 |---|---|

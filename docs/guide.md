@@ -7,7 +7,7 @@
 Either:
 
 - **Edit the file:** change `ezcam.conf` on your stick on any computer, then plug the stick into the box. The box picks it up within seconds; no restart needed. Only the settings the file fills in change; empty lines and lines starting with `#` leave the box's setting as it is, so a stick with just your WiFi details won't undo what you set on the status page. Afterwards the box blanks the file on the stick (no passwords left on it). A password can't be removed from a stick; do that on the status page.
-- **Use the status page:** `http://ezcam.local`. Settings sit next to what they control, on four tabs: **Live**, **Camera** (camera and mic, video, picture, extras), **Recordings** (the files and how long they are kept) and **System** (WiFi, passwords, box name and theme, Twitch, updates, logs). Each card has its own **Save**, which saves only that card. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Phones get a page made for them: tabs at the bottom, cards that open full-screen, and nothing to scroll. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. Settings are kept on the box only: the page never writes them (or your passwords) to a stick.
+- **Use the status page:** `https://ezcam.local`. Settings sit next to what they control, on four tabs: **Live**, **Camera** (camera and mic, video, picture, extras), **Recordings** (the files and how long they are kept) and **System** (WiFi, passwords, box name and theme, Twitch, updates, logs). Each card has its own **Save**, which saves only that card. Everything in `ezcam.conf` can be changed there except remote login (SSH), which is only turned on in the file. Phones get a page made for them: tabs at the bottom, cards that open full-screen, and nothing to scroll. Passwords are never shown: leave a password box empty to keep it, or tick **Remove** to clear it. A value the box can't use is refused with a message instead of being saved. Settings are kept on the box only: the page never writes them (or your passwords) to a stick.
 
 ## Choosing the camera
 
@@ -37,7 +37,7 @@ If the chosen microphone is unplugged, the box switches back to the automatic ch
 
 A webcam needs a moment to capture and compress each picture, while a USB mic delivers sound almost at once, so the sound can come slightly **before** the picture. The box times every picture from the moment the camera took it, and since v0.1.9 the stream server passes the box's own timing on to Streamlabs and OBS unchanged. Before, it stamped packets on arrival, which could shift the sound by about a fifth of a second.
 
-**Let the box measure it:** open **http://ezcam.local/sync** on your phone, turn its sound up, hold the screen toward the camera close to the mic, and press **Start**. The phone flashes and beeps for about 30 seconds. The box watches its own stream for the flashes, listens for the beeps, and offers the matching **Sound delay**. It's good to a few tens of milliseconds. The box records its own stream for 30 seconds first and measures the recording afterwards, so a busy box can't miss flashes, and stray sounds or flashes are left out. **Use this delay** keeps the result for the camera in use: each camera remembers its own sound delay, and switching cameras applies it by itself. You can also set it by hand under **Camera → Video** (`audio_delay_ms`).
+**Let the box measure it:** open **https://ezcam.local/sync** on your phone, turn its sound up, hold the screen toward the camera close to the mic, and press **Start**. The phone flashes and beeps for about 30 seconds. The box watches its own stream for the flashes, listens for the beeps, and offers the matching **Sound delay**. It's good to a few tens of milliseconds. The box records its own stream for 30 seconds first and measures the recording afterwards, so a busy box can't miss flashes, and stray sounds or flashes are left out. **Use this delay** keeps the result for the camera in use: each camera remembers its own sound delay, and switching cameras applies it by itself. You can also set it by hand under **Camera → Video** (`audio_delay_ms`).
 
 The **Microphone** card on the **Live** tab shows the level as you speak (the bar turns red when it's too loud), with **Mute** and a **Gain** slider. Both change the stream at once, without a restart. If an unmuted microphone stays silent for a minute while streaming, the Status card and the timeline say so.
 
@@ -67,6 +67,18 @@ The box keeps the stream on its own drive, so nothing is lost if the network or 
 A tenth of the drive is always left free, oldest files first.
 
 **Recordings** shows a meter of the drive's space (recordings, other, free), the **space available for recordings** with about how many hours it holds at your current bitrate, and whether the hours you keep fit (right beside the recording settings). It lists the files with **Download** and **Delete** buttons, and **Delete all recordings** clears them (the file being recorded right now is kept); they play in VLC or any video player. A file's size follows the video bitrate: at 30 Mbps an hour is about 13.5 GB, at 20 Mbps about 9 GB, at 12 Mbps about 5.4 GB. Old recordings are deleted a whole file at a time, so the box holds up to the hours you keep plus one file. Saved videos made in the Workspace are listed at the top with a **Saved** badge, and a recording that went into one says so. The box never records without its data partition. The default (record only while streaming) also spares the SSD: recording around the clock writes about 130 GB a day at 12 Mbps.
+
+### Clips
+
+**Recordings → Clips** gives you any part of a recording without waiting: pick the recording, a start and an end (up to 2 hours), then **Watch** it in the page or **Download** an MP4. It is cut straight from the recording, so the stream keeps running and nothing is re-encoded.
+
+## Settings backup
+
+**System → Box → Download backup** saves one file with your settings, each camera's picture settings, and your logo and Be right back pictures. It holds **no passwords, keys or tokens**. **Restore** reads such a file, lists what would change, and applies it when you confirm; the box keeps its own passwords (on a new box, set them as usual). A file with settings the box can't use is refused before anything changes.
+
+## Finding the box on your network
+
+The box announces itself on your network as **EZCam (its name)**, with its status page and stream, so network browsers and apps that look for cameras can find it. Nothing secret is announced.
 
 ## Workspace: shrink and join recordings
 
@@ -132,9 +144,9 @@ The installed version is shown next to the name at the top of every tab.
 
 - **Live:** the preview (press its speaker for sound), the stream addresses with **Copy** buttons, the Microphone card (level, mute, gain), the Be right back and Twitch buttons when turned on, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**.
 - **Camera:** the camera and microphone choosers, video settings (codec, bitrate, frame rate, protocol, SRT delay, sound delay), the camera picture controls and lighting presets, and picture extras.
-- **Recordings:** the drive space meter, the recordings with **Download** and **Delete** (saved videos have a **Saved** badge, recordings made while live a **Live** badge), and the recording settings.
+- **Recordings:** the drive space meter, the recordings with **Download** and **Delete**, **Clips** (watch or download any part of a recording) (saved videos have a **Saved** badge, recordings made while live a **Live** badge), and the recording settings.
 - **Workspace** (computer page only): shrink and join recordings; see [Workspace](#workspace-shrink-and-join-recordings).
-- **System:** **Update**, **WiFi** (including WPA3), **Passwords** (with **Make one for me**), **Box** (name, page theme), **Twitch**, **When live**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter, stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes.
+- **System:** **Update**, **WiFi** (including WPA3), **Passwords** (with **Make one for me**), **Box** (name, page theme, **Download backup** and **Restore**), **Twitch**, **When live**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter, stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes.
 
 The phone page has the same tabs except Workspace, laid out to fit the screen without scrolling. While you're live a **LIVE** badge with a timer shows at the top of every page, and while the Workspace has the stream stopped a banner shows the progress with a **Cancel** button. A ⚠ marks every setting that interrupts the stream; hover over it or tap it for an explanation.
 

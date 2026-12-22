@@ -8,6 +8,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import os
 import re
 import secrets
 import time
@@ -97,6 +98,11 @@ def quiet_request_log() -> None:
 
 
 PLAYBACK = "http://127.0.0.1:9996"
+try:
+    import pwd as _pwd
+    PAGE_USER = _pwd.getpwuid(os.geteuid()).pw_name
+except (ImportError, KeyError):
+    PAGE_USER = str(os.geteuid())
 CLIP_MAX_S = 2 * 3600                       # a clip is at most two hours
 
 
@@ -263,6 +269,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
         hotspot_pw = system.hotspot_password(cfg)
+        out["page_user"] = PAGE_USER                  # ezcam-web on the box: the page runs unprivileged
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
                            "wifi_security": cfg.wifi_security,
                            "hostname": cfg.hostname,

@@ -16,7 +16,7 @@ setup_hotspot_password = MyHotspotPass
 | `stream_password` | Watching the stream needs the user name `ezcam` and this password: 8 or more characters, letters, numbers and most symbols (not spaces; the page says plainly if a character can't be used). **Make one for me** under **System → Passwords** creates a strong one, and **Copy** on the Live tab puts it into the address for you. |
 | `stream_encryption` | The stream is encrypted on your network, so captured traffic can't be watched. |
 | `web_password` | The status page asks for this password (any user name). |
-| `setup_hotspot_password` | Replaces the public default password of the `EZCam-Setup` hotspot. |
+| `setup_hotspot_password` | Your own password for the `EZCam-Setup` hotspot. Without one, the box makes its own (see below). |
 
 The stream address changes with these settings. The status page always shows the right one:
 
@@ -29,10 +29,26 @@ The stream address changes with these settings. The status page always shows the
 
 **Copy** on the status page gives the address with your password inside. Anyone who can open the status page can copy it, so set a page password if others use your network. Keep `rtsp_transport=tcp` in the FFmpeg Options.
 
-With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. With encryption, the browser warns once about the box's own certificate; that is expected, because the box makes its certificate itself.
+With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. The preview is HTTPS like the page, with the same certificate.
 
 The preview has its own sound: browsers can't play the stream's AAC sound, so while someone watches the preview the box makes a copy of the picture with the sound in Opus (about 1% of the processor). It stops about 15 seconds after the last preview closes, needs the same stream password, and never touches the stream that Streamlabs, OBS, SRT and recordings get.
 
 The **Passwords** card on the **System** tab lists which of these are still open, and a dot on the tab shows that something is.
 
-What this does not cover: the status page itself is not encrypted, and the box keeps its settings (with your WiFi password) as plain text on its own drive. The settings stick doesn't keep them: once the box has saved them, it replaces the file on the stick with a blank one.
+## Built-in protections
+
+These are on for every box, with nothing to set:
+
+| Protection | What it does |
+|---|---|
+| **HTTPS status page** | The page is encrypted (`https://ezcam.local`), so the page password and settings can't be read off your WiFi. Plain `http://` just sends you to the encrypted page. The browser warns once about the box's own certificate; that is expected. (While the setup hotspot runs, its setup page stays plain, because phones look for it that way.) |
+| **Firewall** | Only what the box serves right now can reach it: the status page, the stream ports your settings use, the preview, and SSH only when it is on. It follows your settings by itself. |
+| **Own setup WiFi password** | Once the box has its first settings, it makes its own `EZCam-Setup` password instead of the shared `ezcamsetup`. It is written at the top of the blank settings file the box leaves on your USB stick or SD card, and shown under **System → Passwords** (with **Make one for me** for a new one). A box with no settings yet uses `ezcamsetup`, so a new box can still be set up. |
+| **Wrong-password lockout** | After 5 wrong page passwords in 10 minutes, that device waits 5 minutes. Other devices aren't affected. |
+| **Least privilege** | The status page runs as its own limited user and asks a small helper for the few things that need full rights (restart, updates, applying settings), so a fault in the page can't take over the box. The other services are sandboxed too. |
+| **Browser protections** | Other websites can't embed the page or run scripts in it, and it never asks for your camera, microphone or location. |
+| **Password reminder** | Until a page password is set, a banner says so (**Not now** hides it for a day). |
+
+Backups (**System → Box → Download backup**) never contain a password, key or token. Restoring one keeps the box's own.
+
+What this does not cover: the box keeps its settings (with your WiFi password) on its own drive, readable only by the box itself. The settings stick doesn't keep them: once the box has saved them, it replaces the file on the stick with a blank one.
