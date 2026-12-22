@@ -37,6 +37,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 header { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; padding: .6rem 1.25rem 0; border-bottom: 1px solid var(--line); }
 h1 { font-size: 1.25rem; margin: 0 0 .5rem; letter-spacing: .02em; }
 header .pill { margin-bottom: .5rem; }
+#live { scroll-margin-top: 4rem; }           /* opening the page at "#live" (the tab) must not scroll to this pill */
 header .version { margin: 0 0 .5rem -.5rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
 h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--heading); margin: 0 0 .75rem; }
 main { padding: 1rem; min-width: 0; flex: 1; }
@@ -164,7 +165,7 @@ main.phone .off-page { display: none !important; }
 main.phone #card-preview { display: block; padding: 0; border: 0; background: transparent; }
 main.phone #card-preview h2, main.phone #card-preview .hint { display: none; }
 main.phone #card-preview p { margin: 0; }
-.phone-live { display: grid; gap: .45rem; }
+.phone-live { display: grid; gap: .35rem; }
 .ph-line { margin: 0; font-size: .9rem; }
 .ph-warn { background: transparent; color: var(--warn); border: 1px solid var(--warn); padding: .3rem .7rem; justify-self: start; }
 .phone-live .big { display: flex; gap: .5rem; }
@@ -230,6 +231,30 @@ form.settings.unsaved .save-result { color: var(--warn); }
 .pill-live { background: #c8102e; color: #fff; font-variant-numeric: tabular-nums; }
 .pill-live[hidden] { display: none; }
 .badge.live { background: #c8102e; color: #fff; border-color: transparent; opacity: 1; }
+
+/* ---------- the recording light and the kill switch ---------- */
+.light { display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: transparent;
+  border: 2px solid var(--muted); flex: none; }
+.light.on { background: #dc2626; border-color: #dc2626; animation: rec-pulse 1.6s ease-in-out infinite; }
+.light.problem { background: #d97706; border-color: #d97706; }
+@keyframes rec-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .light.on { animation: none; } }
+.pill-rec { display: inline-flex; align-items: center; gap: .35rem; background: var(--card); color: var(--ink);
+  border: 1px solid #dc2626; padding: calc(.2rem - 1px) .6rem; text-decoration: none; letter-spacing: .04em; }
+.pill-rec[hidden] { display: none; }
+.rec-line { display: flex; align-items: center; gap: .5rem; margin: .6rem 0 .4rem; font-size: .95rem; }
+.killbox { margin: 0 0 .5rem auto; white-space: nowrap; }
+button.kill { background: transparent; color: var(--warn); border: 2px solid var(--warn); font-weight: 600; }
+button.kill.start { background: var(--on); color: #fff; border-color: var(--on); }
+.killbox .kill { padding: .3rem .8rem; }
+.kill-error { margin: 0; padding: .6rem 1.25rem; background: var(--off); color: #fff; font-weight: 600; }
+.kill-error[hidden] { display: none; }
+body[data-view="phone"] .killbox { display: none; }
+body[data-view="phone"] #ph_kill { padding: .45rem .5rem; font-size: 1rem; }
+/* Beside the LIVE clock there is only room for the light itself. */
+body[data-view="phone"] header { gap: .4rem .7rem; }
+body[data-view="phone"] header:has(#live_badge:not([hidden])) .rec-text { display: none; }
+main.phone #card-preview .rec-line { margin: .3rem 0 -.35rem; }
 fieldset.when-on { border: 1px solid var(--line, #8884); border-radius: .5rem; padding: .5rem .75rem; margin: .5rem 0; }
 .when-twitch[hidden], .when-streamlabs[hidden], .when-on[hidden] { display: none; }
 

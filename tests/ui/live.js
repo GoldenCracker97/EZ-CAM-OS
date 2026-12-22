@@ -16,6 +16,19 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     const p = await b.newPage({viewport: {width: 1280, height: 900}});
     await p.goto(URL + '#system/live'); await p.waitForTimeout(2500);
     const badge = await p.textContent('#live_badge');
+    check('the recording light is on next to the version', await p.isVisible('#rec_badge')
+      && await p.$eval('#header_version', (e) => e.nextElementSibling.id) === 'rec_badge');
+    check('the Live tab says for how long', /^Recording for 1 h 12 m$/.test((await p.textContent('#rec_text')).trim()), await p.textContent('#rec_text'));
+    const real = await p.evaluate(async () => (await (await fetch('/api/status')).json()).recording_now);
+    const show = async (r) => { await p.evaluate((x) => showRecording(x), r);
+      return p.evaluate(() => [document.querySelector('#rec_badge').hidden, document.querySelector('#rec_light').className, document.querySelector('#rec_text').textContent].join('|')); };
+    const q = await b.newPage({viewport: {width: 1280, height: 700}});
+    await q.goto(URL + '#live'); await q.waitForTimeout(1200);
+    check('opening the page at #live shows its top', await q.evaluate(() => scrollY) === 0, String(await q.evaluate(() => scrollY)));
+    await q.close();
+    check('off and problem look different', await show({...real, on: false, text: 'Not recording. X'}) === 'true|light|Not recording. X'
+      && await show({...real, on: false, problem: true, text: 'Should be'}) === 'true|light problem|Should be');
+    check('no contact with the box: no light', await show(null) === 'true|light|–');
     check('the LIVE badge counts from going live', /^LIVE 1:12:(0[5-9]|[1-5]\d)$/.test(badge) && await p.isVisible('#live_badge'), badge);
     check('Twitch fields show, Streamlabs fields hide', await p.isVisible('[name=twitch_channel]') && await p.isHidden('[name=streamlabs_token]'));
     check('the Twitch delay notes show', (await p.isVisible("text=Twitch is checked about once a minute")) &&

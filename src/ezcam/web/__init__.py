@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import time
+from time import monotonic
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -29,7 +30,7 @@ from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
 from ..preview import PreviewError, webrtc_answer
-from ..recordings import estimate, group_streams
+from ..recordings import estimate, group_streams, recording_light, recording_since
 from .. import workspace as ws
 from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
@@ -142,6 +143,7 @@ class PasswordGuard:
 
 
 LOCKED_TEXT = "Too many wrong passwords. Try again in 5 minutes."
+STILL_ON = "The stream is still running. Unplug the camera or the box to stop it now."
 NOT_APPLIED = "Saved, but not in use yet: restart the box to apply it."
 HELPER_FAILED = "The box couldn't do that just now. Restart the box if this stays."
 
@@ -164,7 +166,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         return security_headers(response)
     app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
-    sample: dict = {"prev": None}
+    sample: dict = {"prev": None, "record_wanted": None, "recording": {}}
 
     def config():
         return load_saved(system.saved_config_path()).config
@@ -249,6 +251,22 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax", secure=True, httponly=True)
         return r
 
+    def on_known(cfg, live: dict) -> bool:
+        """Whether live detection can say if you're live (when it can't, the box acts as if it were off)."""
+        return cfg.live_detection != "off" and not live.get("problem") and "on" in live
+
+    def recording_now(cfg, streaming: bool, viewer: bool, live: bool | None) -> dict:
+        """The recording light. How long the box should have been recording is counted here, from
+        the first time the page saw it: starting takes the box up to half a minute."""
+        since = recording_since(system.recordings_dir(), cache=sample["recording"])
+        light = recording_light(cfg, since, streaming, viewer, live, 0)
+        if light["on"] or light["text"][:8] != "Starting":
+            sample["record_wanted"] = None
+            return light
+        if sample["record_wanted"] is None:
+            sample["record_wanted"] = monotonic()
+        return recording_light(cfg, since, streaming, viewer, live, monotonic() - sample["record_wanted"])
+
     @app.get("/api/status")
     def api_status():
         info = system.path_info()
@@ -270,6 +288,14 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                        "live_for_s": round(time.time() - live["since"]) if on and live.get("since") else None,
                        "source": cfg.live_detection, "problem": live.get("problem") if cfg.live_detection != "off" else None,
                        "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
+        out["stream_off"] = system.stream_off()
+        if out["stream_off"] and out["camera_status"] != "streaming":     # before the stream service says so itself
+            out.update(camera_status="off", camera_label="Stream stopped")
+        out["recording_now"] = light = recording_now(cfg, out["camera_status"] == "streaming", bool(outside),
+                                                     bool(live.get("on")) if on_known(cfg, live) else None)
+        if light["problem"]:
+            out["warnings"].append("The stream isn't being recorded, although it should be. Check the space on the "
+                                   "Recordings tab.")
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
         hotspot_pw = system.hotspot_password(cfg)
@@ -641,6 +667,41 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         system.run_actions(["pipeline"], config())
         event(f"Lighting preset: {PRESET_NAMES[preset]}")
         return jsonify({"ok": True})
+
+    @app.post("/api/stream")
+    def api_stream():
+        """The kill switch. Off is at once, without a question, and the answer says whether the
+        stream really is gone. It stays off until this is asked to turn it on, or the box restarts."""
+        data = request.get_json(silent=True)
+        off = data.get("off") if isinstance(data, dict) else None
+        if not isinstance(off, bool):
+            return jsonify({"ok": False, "error": "off must be true or false"}), 400
+        try:
+            system.set_stream_off(off)
+        except OSError:
+            return jsonify({"ok": False, "error": STILL_ON if off else HELPER_FAILED}), 503
+        if not off:
+            event("Stream turned on again on the status page")
+            return jsonify({"ok": True})
+        event("Stream turned off on the status page")
+        # A stream to Twitch from the box ends here too: turning the stream on again must not put
+        # you live by itself, and the drop-out must not start the Twitch backup.
+        control = dict(system.twitch_control())
+        control.update(manual=False, stop_backup=int(control.get("stop_backup") or 0) + 1)
+        try:
+            system.set_twitch_control(control)
+        except OSError:
+            pass                                     # no picture reaches Twitch either way
+        system.run_actions(["pipeline"], config())   # lets go of the camera and the microphone
+        until = monotonic() + 5
+        while True:
+            system.cut_stream()                      # doesn't wait for that, and works without the helper
+            if not (system.path_info() or {}).get("ready"):
+                return jsonify({"ok": True})
+            if monotonic() > until:
+                event("The stream is still running after it was turned off", "warning")
+                return jsonify({"ok": False, "error": STILL_ON}), 503
+            time.sleep(0.3)
 
     @app.post("/api/twitch")
     def api_twitch():

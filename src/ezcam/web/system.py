@@ -19,6 +19,7 @@ from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
 from ..paths import (AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE,
                      PIPELINE_STATE, SAVED_CONFIG, SAVED_DIR, WORKSPACE_DIR)
+from .. import killswitch
 from ..actions import request as helper
 from ..config import load_saved
 from ..configsource import ApplyResult
@@ -200,6 +201,16 @@ class System:
 
     def overlays_dir(self) -> Path:
         return OVERLAYS_DIR
+
+    # ---- the kill switch ----
+    def stream_off(self) -> bool:
+        return killswitch.is_off()
+
+    def set_stream_off(self, off: bool) -> None:
+        killswitch.set_off(off)
+
+    def cut_stream(self) -> int:
+        return killswitch.cut()
 
     def brb_state(self) -> dict:
         return read_json(BRB_STATE, {"on": False})

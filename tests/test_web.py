@@ -52,6 +52,19 @@ class FakeSystem:
     def wired_status(self):
         return getattr(self, "wired", None)
 
+    off = False
+    cuts = 0
+
+    def stream_off(self):
+        return self.off
+
+    def set_stream_off(self, off):
+        self.off = off
+
+    def cut_stream(self):
+        self.cuts += 1
+        return 1
+
     def health_state(self):
         return self.health
 
@@ -1910,3 +1923,40 @@ def test_restore_refuses_a_bad_file(client, fake):
     r = _upload(client, b"not a zip", confirm="1")
     assert r.status_code == 400 and "isn't an EZCam backup" in r.get_json()["error"]
     assert (fake.saved.read_text() if fake.saved.exists() else None) == before
+
+
+# ---------- the recording light (v0.2.7) ----------
+
+def test_status_has_the_recording_light_and_warns_when_nothing_is_recorded(tmp_path, monkeypatch):
+    import ezcam.web as web
+    fake = FakeSystem(tmp_path)
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    fake.path_info = lambda: {"ready": True, "readers": [], "bytesReceived": 1}
+    fake.outside_readers = lambda: []
+    (tmp_path / "recordings").mkdir()                            # no recording yet
+    clock = [1000.0]
+    monkeypatch.setattr(web, "monotonic", lambda: clock[0])
+    c = create_app(fake).test_client()
+    ask = lambda: c.get("/api/status", headers={"Host": "192.168.1.50"}).get_json()  # noqa: E731
+    s = ask()
+    assert s["recording_now"] == {"on": False, "for_s": None, "problem": False,
+                                  "text": "Not recording. Starts when Streamlabs or OBS connects."}
+    fake.outside_readers = lambda: [{"kind": "rtsp", "address": "192.168.1.20"}]
+    assert "Starting" in ask()["recording_now"]["text"]
+    clock[0] += 91
+    s = ask()
+    assert s["recording_now"]["problem"] and any("although it should be" in w for w in s["warnings"])
+    start = time.time() - 125
+    (fake.recordings_dir() / (time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(start)) + "-000000.mp4")).write_bytes(b"x")
+    s = ask()
+    assert s["recording_now"]["on"] and 123 <= s["recording_now"]["for_s"] <= 130 and not s["recording_now"]["problem"]
+    assert not any("although it should be" in w for w in s["warnings"])
+
+
+def test_the_light_is_in_the_header_and_on_the_live_tab_of_both_pages(client):
+    for view, agent in (("desktop", "Mozilla/5.0 (X11; Linux x86_64)"), ("phone", "Mozilla/5.0 (iPhone; Mobile/15E148)")):
+        page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": agent}).get_data(as_text=True)
+        assert f'data-view="{view}"' in page
+        header = page[page.index("<header>"):page.index("</header>")]
+        assert header.index('id="header_version"') < header.index('id="rec_badge"') < header.index('id="live"')
+        assert page.count('id="rec_line"') == 1 and page.index('id="panel-live"') < page.index('id="rec_line"') < page.index('id="panel-camera"')

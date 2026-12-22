@@ -196,6 +196,30 @@ sleep 10
 [[ "$(curl -sk -m 5 https://127.0.0.1:18443/api/status | jq -r .camera_status)" == streaming ]] || { echo "FAIL: the stream stopped after showing the card"; exit 1; }
 curl -sk -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": false}' https://127.0.0.1:18443/api/brb >/dev/null
 api() { curl -sk -m 20 -H 'Content-Type: application/json' "$@"; }
+now() { api https://127.0.0.1:18443/api/status | jq -r "$1"; }
+# The recording light and the kill switch, with a viewer connected: the light comes on while the box
+# records; the switch takes the picture away at once, a settings change doesn't bring it back, and
+# pressing it again does.
+timeout 180 ffmpeg -nostdin -v error -rtsp_transport tcp -i "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/camera" \
+  -map 0:v -c copy -f null - 2>/dev/null &
+watcher=$!
+for _ in $(seq 1 45); do [[ "$(now .recording_now.on)" == true ]] && break; sleep 2; done
+[[ "$(now .recording_now.on)" == true ]] || { echo "FAIL: the recording light stayed off with a viewer connected: $(now .recording_now)"; exit 1; }
+off=$(api -d '{"off": true}' https://127.0.0.1:18443/api/stream)
+[[ "$(jq -r .ok <<<"$off")" == true ]] || { echo "FAIL: the kill switch did not stop the stream: $off"; exit 1; }
+sleep 3
+if kill -0 "$watcher" 2>/dev/null; then echo "FAIL: a viewer still had the stream 3 s after the kill switch"; kill "$watcher"; exit 1; fi
+[[ "$(now '"\(.camera_status) \(.recording_now.on)"')" == "off false" ]] || { echo "FAIL: the page does not show the stream as stopped: $(now .camera_status)"; exit 1; }
+api -d '{"video_bitrate_mbps": 11}' https://127.0.0.1:18443/api/settings >/dev/null
+sleep 35                                              # longer than the watchdog waits before it repairs a stream
+[[ "$(now .camera_status)" == off ]] || { echo "FAIL: the stream came back by itself after the kill switch"; exit 1; }
+api -d '{"off": false}' https://127.0.0.1:18443/api/stream >/dev/null
+for _ in $(seq 1 30); do [[ "$(now .camera_status)" == streaming ]] && break; sleep 2; done
+[[ "$(now .camera_status)" == streaming ]] || { echo "FAIL: the stream did not start again after the kill switch"; exit 1; }
+echo "    recording light and kill switch: on, off at once, stays off, on again"
+api -d '{"video_bitrate_mbps": 12}' https://127.0.0.1:18443/api/settings >/dev/null
+sleep 5
+for _ in $(seq 1 30); do [[ "$(now .camera_status)" == streaming ]] && break; sleep 2; done
 # The ⚠ icons: next to a setting that restarts the stream, not next to one that doesn't.
 page=$(curl -sk -m 20 https://127.0.0.1:18443/)
 python3 - "$page" <<'PY' || { echo "FAIL: the warning icons don't match the settings"; exit 1; }

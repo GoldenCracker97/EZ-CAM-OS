@@ -42,7 +42,7 @@ def outside_readers(fetch=_fetch_list) -> list[dict] | None:
 
 CHIPS = {"iHD": "Intel", "i965": "Intel", "radeonsi": "AMD"}
 CAMERA_LABELS = {"streaming": "Streaming", "no_camera": "No camera connected", "no_signal": "No camera signal",
-                 "workspace": "Stream off: the workspace is shrinking videos"}
+                 "workspace": "Stream off: the workspace is shrinking videos", "off": "Stream stopped"}
 
 
 def fetch_path_info(api: str = MEDIAMTX_API, timeout: float = 2) -> dict | None:
@@ -131,6 +131,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     camera = pipeline.get("camera")
     if path_info and path_info.get("ready"):
         camera_status = "streaming"
+    elif pipeline.get("status") in ("off", "workspace"):         # stopped on purpose
+        camera_status = pipeline["status"]
     elif camera is None:
         camera_status = "no_camera"
     else:

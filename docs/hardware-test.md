@@ -66,5 +66,7 @@ Most checks use the status page (`https://ezcam.local`). A few use SSH: set `ssh
 - [ ] **Stream encryption:** set `stream_encryption = true`. The address `rtsps://ezcam:PASSWORD@ezcam.local:8322/camera` plays in OBS and in **Streamlabs** (not yet confirmed anywhere), and `rtsp://ezcam.local:8554/camera` no longer connects. Note the NUC's CPU use with encryption on.
 - [ ] **Protected preview:** with both settings on, the preview still plays right on the Live tab, with sound, and asks for nothing but the page's login. Check it on a computer, an iPhone and in Firefox.
 - [ ] **Move to two system slots:** boot the v0.1.3 (or newer) installer on a box installed with an older version. It says the drive is rearranged, and afterwards WiFi and the other settings still work without the settings stick.
+- [ ] **Kill switch:** press **Stop stream** with OBS connected. The picture goes at once, the webcam's light goes out, and it stays off for a minute. **Start stream** brings it back, also in OBS.
+- [ ] **Recording light:** REC shows next to the version about half a minute after OBS connects, and goes out when OBS is closed.
 - [ ] **Self-update:** when a newer release exists, the Update card offers it. Install it: the stream runs during the download, the box restarts once, and the card shows the new version.
 - [ ] **Onboard mic ignored:** with no USB mic, the status page shows "No mic (silent audio)", never the NUC's headphone/mic jack.

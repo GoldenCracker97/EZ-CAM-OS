@@ -31,6 +31,7 @@ from .apply import mark_restart_asked
 from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
+from .killswitch import is_off as stream_is_off
 from .workspace import busy as workspace_busy
 from .live import LIVE_PERIODS, LiveTracker, StreamlabsLive, TwitchThread, load_periods
 
@@ -691,7 +692,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     from the stream server, a device that vanished mid-read) never stops the stall check."""
     state = read_json(PIPELINE_STATE, {})
     camera = state.get("camera")
-    paused = workspace_busy() is not None        # the Workspace stopped the stream on purpose
+    # Stopped on purpose, by the Workspace or the kill switch: nothing to repair.
+    paused = workspace_busy() is not None or stream_is_off()
     info = safe.run("stream server", fetch_path_info)
     received = info.get("bytesReceived") if info else None
     change = safe.run("viewers", lambda: viewers.update(outside_readers()))

@@ -627,6 +627,10 @@ def test_watchdog_does_not_restart_the_stream_for_the_workspace(monkeypatch, tmp
     one_pass()
     assert restart not in runs
     workspace.clear_busy()
+    monkeypatch.setattr(wd, "stream_is_off", lambda: True)       # the kill switch: the same
+    one_pass()
+    assert restart not in runs
+    monkeypatch.setattr(wd, "stream_is_off", lambda: False)
     one_pass()
     assert restart in runs                   # without the mark the same stall restarts the stream
 

@@ -30,11 +30,12 @@ No screen or keyboard on the box after a one-time install. Settings come from on
 |---|---|
 | 🔌 **Plug and play.** Powers on and streams; starts by itself after a power cut. | 🎥 **Any common camera.** DSLR or camcorder through an HDMI capture device, or a USB webcam. |
 | ⚡ **Hardware encoding** on the Intel or AMD graphics chip, up to 1080p at 60 fps, H.264 or HEVC. | 📡 **RTSP or SRT.** SRT rides out WiFi dips. Optional password and encryption. |
-| 🖥️ **A status page** for computers and phones: live preview with sound, box health, every setting. | 🔴 **Knows when you're live** (Twitch or Streamlabs): records only then and shows a LIVE badge. |
+| 🖥️ **A status page** for computers and phones: live preview with sound, box health, a recording light, every setting. | 🔴 **Knows when you're live** (Twitch or Streamlabs): records only then and shows a LIVE badge. |
 | 💾 **Backup recording** of the last hours, in 4-hour files, with live streams kept longer. | ✂️ **Workspace** to shrink and join recordings: presets, quality slider, trim, queue. |
 | 🎚️ **Mic level, gain and mute**, live. A lip-sync test with your phone sets the sound delay. | 🖼️ **Picture extras:** a second camera in a corner, your logo, a Be right back card. |
 | 🎞️ **Clips and backups:** grab any part of a recording at once; back up settings (never passwords). | 📍 **Easy to find:** announces itself on your network, at `https://ezcam.local`. |
 | 🔁 **Straight to Twitch** from the box, by hand or as a backup if the streaming PC drops out. | ⚠️ **Explains itself:** every setting that interrupts the stream says so, and asks first while live. |
+| 🛑 **Kill switch:** one press on any tab stops the camera and mic everywhere, until you press it again. | 🔁 **Recovers by itself** after dropouts, stalls and power cuts, and keeps a timeline of what happened. |
 | 🔒 **Secure by default:** HTTPS page, a firewall, its own setup WiFi password, and easy stream passwords. | ⬆️ **Updates itself**, falls back if an update doesn't start, and can go back to any older version. |
 
 Everything beyond streaming is optional and can be switched off.

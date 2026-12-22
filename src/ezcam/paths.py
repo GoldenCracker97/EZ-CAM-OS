@@ -17,6 +17,7 @@ OVERLAYS_DIR = Path("/data/overlays")       # the logo and Be Right Back card up
 BRB_STATE = PAGE_RUN_DIR / "brb.json"           # whether the Be Right Back card is showing
 EXTRAS_STATE = RUN_DIR / "extras.json"
 TWITCH_CONTROL = PAGE_RUN_DIR / "twitch.json"   # the page's Go live / Stop buttons
+STREAM_OFF = PAGE_RUN_DIR / "stream-off.json"   # the kill switch (see killswitch.py)
 USB_MOUNT_DIR = RUN_DIR / "usb"
 MEDIAMTX_CONFIG = RUN_DIR / "mediamtx.yml"
 MEDIAMTX_API = "http://127.0.0.1:9997"

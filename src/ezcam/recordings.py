@@ -6,6 +6,7 @@ drive's use for the page.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import time
@@ -17,6 +18,8 @@ RECORDINGS_DIR = Path("/data/recordings/camera")   # the stream server adds the 
 _NAME = re.compile(r"^(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)-(\d\d)-\d+\.(mp4|ts)$")
 FREE_SHARE = 0.10            # always leave a tenth of the data partition free
 CURRENT_S = 15               # a file written to this recently is the one being recorded
+LIGHT_S = 6                  # the recording light goes out this long after the last write (one comes every second)
+START_S = 90                 # wanting to record for longer than this without a file is a problem
 
 
 def want_recording(cfg: Config, viewer: bool, data_ok: bool, live: bool | None = None) -> bool:
@@ -61,6 +64,53 @@ def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None, per
                     "start_ts": start_ts, "end": st.st_mtime, "live": _overlaps(start_ts, st.st_mtime, periods),
                     "current": i == len(files) - 1 and now - st.st_mtime < CURRENT_S})
     return list(reversed(out))
+
+
+def recording_since(folder: Path = RECORDINGS_DIR, now: float | None = None, cache: dict | None = None) -> float | None:
+    """When the recording that is being written right now began, over back-to-back pieces; None
+    when nothing is being written. Asked every few seconds: `cache` remembers the answer for a
+    piece, so only the newest file is looked at."""
+    now = time.time() if now is None else now
+    cache = {} if cache is None else cache
+    try:
+        names = [n for n in os.listdir(folder) if _NAME.match(n)]
+        newest = max(names, default=None)
+        if newest is None or now - os.stat(folder / newest).st_mtime >= LIGHT_S:
+            return None
+        if cache.get("name") != newest:
+            since = _start_ts(newest)
+            for name in sorted(names, reverse=True)[1:]:
+                if since - os.stat(folder / name).st_mtime > 30:
+                    break
+                since = _start_ts(name)
+            cache.update(name=newest, since=since)
+    except OSError:                                  # deleted between the list and the look
+        return None
+    return cache["since"]
+
+
+def recording_light(cfg: Config, since: float | None, streaming: bool, viewer: bool, live: bool | None,
+                    wanted_s: float, now: float | None = None) -> dict:
+    """The page's recording light: is the box recording, for how long, and if not, why not.
+    `wanted_s`: how long the box should have been recording by now."""
+    now = time.time() if now is None else now
+    on = since is not None and streaming                 # without a stream nothing is written, whatever the file's age
+    light = {"on": on, "for_s": None, "problem": False, "text": "Recording"}
+    if on:
+        light["for_s"] = max(0, round(now - since))
+    elif not cfg.recording:
+        light["text"] = "Not recording. It's turned off under Recordings."
+    elif not streaming:
+        light["text"] = "Not recording: there is no stream to record."
+    elif want_recording(cfg, viewer, True, live):
+        light["problem"] = wanted_s > START_S
+        light["text"] = ("Not recording, although it should be. Check the space on the Recordings tab."
+                         if light["problem"] else "Starting to record…")
+    elif live is not None and cfg.live_detection != "off" and cfg.live_record_only:
+        light["text"] = "Not recording. Starts when you're live."
+    else:
+        light["text"] = "Not recording. Starts when Streamlabs or OBS connects."
+    return light
 
 
 def group_streams(items: list[dict], gap_s: float = 30) -> list[dict]:

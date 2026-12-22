@@ -15,6 +15,9 @@ ExecStartPre=/usr/bin/python3 -m ezcam.mediamtx
 ExecStart=/usr/local/bin/mediamtx /run/ezcam/mediamtx.yml
 Restart=always
 RestartSec=2
+# It waits for the preview's helper when it stops; a stuck one must not keep the stream away for
+# 90 seconds (systemd's own limit). Recordings are written every second, so nothing is lost.
+TimeoutStopSec=8
 
 # Sandboxing: limits what a fault here could reach (src/ezcam tests check the list).
 NoNewPrivileges=yes

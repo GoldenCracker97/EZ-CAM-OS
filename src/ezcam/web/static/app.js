@@ -174,8 +174,11 @@ async function refresh() {
       keepChoice($("mic_select"), s.settings.mic);
       settingsLoaded = true;
     }
+    showRecording(s.recording_now);
+    showKill(s);
     if (window.EZ_PHONE) window.EZ_PHONE(s);
   } catch (e) {
+    showRecording(null);                                     // unknown now: no light rather than old news
     $("live").textContent = "Can't reach the box";
     $("live").className = "pill pill-off";
   }
@@ -1285,13 +1288,57 @@ if ($("restore_file")) {
 }
 
 
+// ---------- the recording light: in the header on every tab, and with words on the Live tab ----------
+function showRecording(r) {
+  $("rec_badge").hidden = !(r && r.on);
+  $("rec_light").className = "light" + (r && r.on ? " on" : r && r.problem ? " problem" : "");
+  $("rec_text").textContent = !r ? "–" : r.on ? `Recording for ${fmtDur(r.for_s)}` : r.text;
+}
+
+// ---------- the kill switch: the stream off at once, until pressed again or the box restarts ----------
+const killButtons = ["kill", "ph_kill"].map($).filter(Boolean);
+let streamOff = false, killBusy = false;
+
+function showKill(s) {
+  if (killBusy) return;
+  streamOff = Boolean(s.stream_off);
+  for (const b of killButtons) {
+    b.disabled = false;
+    b.textContent = streamOff ? "Start stream" : "Stop stream";
+    b.classList.toggle("start", streamOff);
+  }
+}
+
+async function pressKill() {
+  const off = !streamOff;
+  let error = "";
+  killBusy = true;
+  for (const b of killButtons) { b.disabled = true; b.textContent = off ? "Stopping…" : "Starting…"; }
+  if (off) { previewStop(); previewSay("Stopping the stream…"); }
+  try {
+    const r = await fetch("/api/stream", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({off})});
+    const d = await r.json();
+    if (!d.ok) error = d.error;
+  } catch (e) {
+    error = off ? "Can't reach the box, so the stream may still be running. Unplug the camera or the box to stop it now."
+      : "Can't reach the box. Try again.";
+  }
+  killBusy = false;
+  $("kill_error").textContent = error;
+  $("kill_error").hidden = !error;
+  await refresh();
+  for (const b of killButtons) b.disabled = false;              // also when the box didn't answer: press again
+}
+for (const b of killButtons) b.addEventListener("click", pressKill);
+
 // ---------- the live preview: plays the stream here, with the page's own login ----------
 // The page gets the box to connect this browser to the stream; no stream password is needed.
 const preview = {pc: null, busy: false, nextTry: 0, fails: 0, unwantedSince: 0, seen: 0, seenAt: 0, moved: false};
 
 function previewWanted(s) {
   const v = $("preview_video");
-  if (!s || s.camera_status !== "streaming") return false;
+  if (!s || s.camera_status !== "streaming" || s.stream_off || killBusy) return false;
   if (document.pictureInPictureElement === v) return true;
   // In the background it would only take WiFi away from the stream; listening keeps it on.
   if (document.hidden) return !v.muted && Boolean(preview.pc);
@@ -1316,6 +1363,7 @@ function previewStop() {
   }
   preview.pc = null;
   $("preview_video").srcObject = null;
+  $("preview_video").controls = false;                       // nothing to play or unmute
 }
 
 function previewRetry(text, wait) {
@@ -1330,6 +1378,7 @@ async function previewStart() {
   const v = $("preview_video"), pc = new RTCPeerConnection(), media = new MediaStream();
   preview.pc = pc;
   preview.busy = true;
+  v.controls = true;                                         // a phone may need a tap on play
   previewSay("Connecting…");
   pc.addTransceiver("video", {direction: "recvonly"});
   pc.addTransceiver("audio", {direction: "recvonly"});
@@ -1370,9 +1419,11 @@ function previewTick() {
   if (!v || !s) return;
   if (!previewWanted(s)) {
     preview.seenAt = now;
+    if (killBusy) return;
     if (s.camera_status !== "streaming") {
       if (preview.pc && !preview.busy) previewStop();
-      previewSay(s.camera_label || "No picture");
+      previewSay(s.stream_off ? "The stream is stopped. It stays off until you press Start stream or the box restarts."
+        : s.camera_label || "No picture");
       preview.fails = preview.nextTry = 0;
     } else if (preview.pc && !preview.busy) {              // a moment's grace: tabs are flipped back and forth
       preview.unwantedSince = preview.unwantedSince || now;

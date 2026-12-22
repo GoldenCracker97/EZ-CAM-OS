@@ -301,3 +301,9 @@ def test_a_slow_second_camera_is_a_warning_naming_it():
 def test_own_hotspot_password_needs_no_note():
     from ezcam.status import security_notes
     assert not any("hotspot" in n for n in security_notes(Config()))     # empty: the box's own password
+
+
+def test_a_stream_stopped_on_purpose_is_not_a_missing_camera():
+    for status, label in (("off", "Stream stopped"), ("workspace", "Stream off: the workspace is shrinking videos")):
+        s = summary(pipeline={"status": status, "camera": None}, path_info={"ready": False}, bitrate=None)
+        assert s["camera_status"] == status and s["camera_label"] == label

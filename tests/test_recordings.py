@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+import pytest
+
 from ezcam import recordings
 from ezcam.config import Config, parse, to_text
 from ezcam.recordings import cleanup, disk_usage, list_recordings, want_recording
@@ -256,3 +258,59 @@ def test_streams_are_marked_live_when_any_piece_was():
     items = [{"name": "a.mp4", "start": "x", "start_ts": 0, "end": 600, "size": 1, "current": False, "live": False},
              {"name": "b.mp4", "start": "y", "start_ts": 605, "end": 1200, "size": 1, "current": False, "live": True}]
     assert group_streams(items)[0]["live"] is True
+
+
+# ---------- the recording light (v0.2.7) ----------
+
+from ezcam.recordings import recording_light, recording_since  # noqa: E402
+
+
+def _piece(folder, start, end):
+    """A recording file that starts and was last written at these times."""
+    p = folder / (time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(start)) + "-000000.mp4")
+    p.write_bytes(b"x")
+    os.utime(p, (end, end))
+    return p
+
+
+def test_recording_since_goes_back_over_joined_pieces(tmp_path):
+    now = 1_797_800_000.0
+    assert recording_since(tmp_path / "missing", now) is None and recording_since(tmp_path, now) is None
+    _piece(tmp_path, now - 9000, now - 8000)                     # an earlier recording: a gap of 400 s follows
+    _piece(tmp_path, now - 7600, now - 4000)
+    _piece(tmp_path, now - 4000, now - 400)
+    last = _piece(tmp_path, now - 399, now - 2)
+    (tmp_path / "notes.txt").write_text("not a recording")
+    assert recording_since(tmp_path, now) == now - 7600
+    os.utime(last, (now - 7, now - 7))                           # nothing written for 7 s: it stopped
+    assert recording_since(tmp_path, now) is None
+
+
+def test_recording_since_looks_at_old_pieces_only_once(tmp_path, monkeypatch):
+    now, cache = 1_797_800_000.0, {}
+    for i in range(50, 0, -1):
+        _piece(tmp_path, now - 60 * i, now - 60 * (i - 1))
+    assert recording_since(tmp_path, now, cache) == now - 3000
+    real, looked = os.stat, []
+    monkeypatch.setattr("ezcam.recordings.os.stat", lambda p, **k: looked.append(p) or real(p, **k))
+    assert recording_since(tmp_path, now + 1, cache) == now - 3000 and len(looked) == 1
+
+
+@pytest.mark.parametrize("cfg, kw, on, problem, words", [
+    ({}, {"since": 100.0}, True, False, "Recording"),
+    ({"recording": False}, {}, False, False, "turned off"),
+    ({}, {"streaming": False}, False, False, "no stream"),
+    ({}, {"streaming": False, "since": 100.0}, False, False, "no stream"),     # just stopped: the light goes out with it
+    ({}, {"viewer": False}, False, False, "Starts when Streamlabs or OBS connects"),
+    ({}, {"viewer": True, "wanted_s": 20}, False, False, "Starting"),
+    ({}, {"viewer": True, "wanted_s": 91}, False, True, "although it should be"),
+    ({"recording_mode": "always"}, {"viewer": False, "wanted_s": 91}, False, True, "although it should be"),
+    ({"live_detection": "twitch", "twitch_channel": "c"}, {"viewer": True, "live": False}, False, False, "Starts when you're live"),
+    # Live detection isn't working: the box records for any viewer, so the light must say so too.
+    ({"live_detection": "twitch", "twitch_channel": "c"}, {"viewer": False, "live": None}, False, False, "Streamlabs or OBS"),
+])
+def test_recording_light_says_what_is_happening_and_why(cfg, kw, on, problem, words):
+    given = {"since": None, "streaming": True, "viewer": True, "live": None, "wanted_s": 0, "now": 1000.0, **kw}
+    light = recording_light(Config(**cfg), **given)
+    assert light["on"] is on and light["problem"] is problem and words in light["text"], light
+    assert light["for_s"] == (900 if on else None)

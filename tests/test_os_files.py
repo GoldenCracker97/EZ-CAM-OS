@@ -473,3 +473,9 @@ def test_services_are_sandboxed():
     assert exempt == {"ezcam-bless.service", "ezcam-config-scan.service", "ezcam-config.service",
                       "ezcam-go-back@.service", "ezcam-logstore.service", "ezcam-update-check.service",
                       "ezcam-update.service"}
+
+
+def test_a_stuck_service_cannot_keep_the_stream_away_for_long():
+    for name in ("mediamtx", "ezcam-pipeline"):
+        unit = (ROOT / f"os/system/mkosi.extra/usr/lib/systemd/system/{name}.service").read_text()
+        assert "\nTimeoutStopSec=8\n" in unit, name
