@@ -479,3 +479,9 @@ def test_a_stuck_service_cannot_keep_the_stream_away_for_long():
     for name in ("mediamtx", "ezcam-pipeline"):
         unit = (ROOT / f"os/system/mkosi.extra/usr/lib/systemd/system/{name}.service").read_text()
         assert "\nTimeoutStopSec=8\n" in unit, name
+
+
+def test_the_stream_servers_one_noisy_line_stays_out_of_the_log():
+    unit = (UNITS / "mediamtx.service").read_text()
+    # "~" drops lines that match; without it, only matching lines would be kept.
+    assert "\nLogFilterPatterns=~received RTP packet without absolute time\n" in unit

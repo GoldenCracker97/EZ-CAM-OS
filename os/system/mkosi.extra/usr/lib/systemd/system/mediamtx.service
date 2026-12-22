@@ -5,6 +5,9 @@ StartLimitIntervalSec=0
 
 [Service]
 # A flood of one repeated warning (seen at a stream start) must not bury the rest of the log.
+# Written about 800 times in the first seconds of every stream start and harmless (the server waits
+# for the stream's time reference). It was 87% of a kept log: 34 of 39 MB.
+LogFilterPatterns=~received RTP packet without absolute time
 LogRateLimitIntervalSec=30s
 LogRateLimitBurst=300
 RuntimeDirectory=mediamtx

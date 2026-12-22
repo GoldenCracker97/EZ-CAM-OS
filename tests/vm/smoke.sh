@@ -365,6 +365,9 @@ done
 (( starts >= 2 )) || { echo "FAIL: logs from before the restart were not kept"; timeline; curl -sk -m 10 https://127.0.0.1:18443/api/logs | tail -40; exit 1; }
 timeline | grep -q "last shutdown was not clean" || { echo "FAIL: the unclean shutdown was not reported"; timeline; exit 1; }
 curl -sk -m 60 "https://127.0.0.1:18443/api/logs/download?span=all" > "$work/all-logs.txt" || true
+# The stream server's log is there, without its one line that repeats hundreds of times per start.
+grep -q "INF MediaMTX v" "$work/all-logs.txt" || { echo "FAIL: the stream server's log is missing from the download"; exit 1; }
+if grep -q "without absolute time" "$work/all-logs.txt"; then echo "FAIL: the repeated stream server line is still logged"; exit 1; fi
 grep -q "^== Connected devices ==" "$work/all-logs.txt" || { echo "FAIL: the log download has no device list"; exit 1; }
 [[ $(grep -c "Reached target .*Multi-User" "$work/all-logs.txt") -ge 2 ]] || { echo "FAIL: the log download does not hold the earlier start"; exit 1; }
 
