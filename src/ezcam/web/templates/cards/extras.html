@@ -7,13 +7,13 @@
     <div class="row2">
       <label>Its corner {{ warn("pip_corner") }} <select name="pip_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
         <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
-      <label>Its width (%, 10–50) {{ warn("pip_size_pct") }} <input name="pip_size_pct" type="number" min="10" max="50"></label>
+      <label>Its width (10–50%) {{ warn("pip_size_pct") }} <input name="pip_size_pct" type="number" min="10" max="50"></label>
     </div>
     <label class="check"><input type="checkbox" name="logo_enabled"> Show my logo {{ warn("logo_enabled") }}</label>
     <div class="row2">
       <label>Logo corner {{ warn("logo_corner") }} <select name="logo_corner"><option value="top-left">Top left</option><option value="top-right">Top right</option>
         <option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option></select></label>
-      <label>Logo width (%, 3–40) {{ warn("logo_size_pct") }} <input name="logo_size_pct" type="number" min="3" max="40"></label>
+      <label>Logo width (3–40%) {{ warn("logo_size_pct") }} <input name="logo_size_pct" type="number" min="3" max="40"></label>
     </div>
     <p>Logo (PNG): <input type="file" id="logo_upload" accept="image/png">
       <button type="button" class="quiet" id="logo_remove">Remove</button> <span id="logo_note" class="hint"></span></p>

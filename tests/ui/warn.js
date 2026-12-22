@@ -51,6 +51,26 @@ const overlap = (a, b) => !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y 
     br = await pb.boundingBox(); fr = await p.locator('[name=video_bitrate_mbps]').boundingBox();
     check('the bubble stays on screen (phone)', inside(br, 393, 659), JSON.stringify(br));
     check("the bubble doesn't cover its field (phone)", !overlap(br, fr), JSON.stringify([br, fr]));
+    // The same for every ⚠ on every settings screen.
+    const all = async (page, where) => { const bad = await page.evaluate(() => { const bad = [];
+      for (const w of document.querySelectorAll('.warn')) { if (!w.getClientRects().length || w.closest('.off-page')) continue;
+        w.classList.add('open'); placeBubble(w);
+        const r = w.querySelector('.bubble').getBoundingClientRect(), l = w.closest('label'), f = l && l.querySelector('input, select'), q = f && f.getBoundingClientRect();
+        const card = w.closest('.card.open'), top = card ? card.getBoundingClientRect().top : 0;
+        if (r.left < 0 || r.right > innerWidth || r.top < top) bad.push(`${w.getAttribute('aria-describedby')} leaves the screen`);
+        if (q && r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom) bad.push(`${w.getAttribute('aria-describedby')} covers its field`);
+        w.classList.remove('open'); } return bad; });
+      if (bad.length) failedOn.push(`${where}: ${bad.join(', ')}`); };
+    const failedOn = [];
+    for (const card of ['camera/devices', 'camera/video', 'camera/extras', 'recordings/recording', 'system/wifi', 'system/protection', 'system/box']) {
+      await p.goto(URL + '#' + card); await p.reload(); await p.waitForTimeout(900); await all(p, card);
+    }
+    const w2 = await b.newPage({viewport: {width: 1280, height: 900}}); await w2.goto(URL); await w2.waitForTimeout(1200);
+    for (const tab of ['live', 'camera', 'recordings', 'workspace', 'system']) { await w2.click(`#tab-${tab}`); await w2.waitForTimeout(500); await all(w2, `desktop ${tab}`); }
+    await w2.close();
+    check('every ⚠ bubble stays on screen and off its field, on every settings screen', !failedOn.length, failedOn.join('; '));
+    await p.goto(URL + '#camera/video'); await p.reload(); await p.waitForTimeout(1500);
+    await picon.tap(); await p.waitForTimeout(200);
     await p.touchscreen.tap(br.x + br.width / 2, Math.min(640, br.y + br.height + 120)); await p.waitForTimeout(200);
     check('tapping elsewhere closes it', !(await pb.isVisible()));
     await p.close();

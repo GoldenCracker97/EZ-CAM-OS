@@ -777,8 +777,8 @@ if (document.body.dataset.view === "phone") {
     const tops = units.map((u) => u.getBoundingClientRect().top);
     const sizes = units.map((u, i) => (i + 1 < units.length && tops[i + 1] > tops[i]
       ? tops[i + 1] - tops[i] : u.getBoundingClientRect().height + 12));
-    // Room: down to the pager (42 px) above the tab bar.
-    const room = innerHeight - $("tab-live").parentElement.offsetHeight - 42 - 6 - tops[0];
+    // Room: down to the pager (46 px) above the tab bar.
+    const room = innerHeight - $("tab-live").parentElement.offsetHeight - 46 - 6 - tops[0];
     pages = [[]];
     let used = 0;
     units.forEach((u, i) => {
@@ -844,7 +844,12 @@ if (document.body.dataset.view === "phone") {
   $("sheet_next").addEventListener("click", () => showPage(page + 1));
   // Lists that grow while a card is open (recordings, camera controls) are paged again. Only the
   // open card is watched: the pager's own text must not set it off.
-  const watcher = new MutationObserver(() => { if (open) { units = unitsOf(open); paginate(); } });
+  const watcher = new MutationObserver(() => {
+    if (!open) return;
+    units.forEach((u) => u.classList.remove("off-page"));      // hidden pages count too, or they would be lost
+    units = unitsOf(open);
+    paginate();
+  });
   addEventListener("resize", () => open && paginate());
 
   // The Live screen: one status line, big buttons, the mic meter, one health line.
@@ -1134,16 +1139,20 @@ function placeBubble(w) {
   if (!b || !w.getClientRects().length) return;      // not on screen right now
   const shown = getComputedStyle(b).display !== "none";
   if (!shown) Object.assign(b.style, {display: "block", visibility: "hidden"});   // measure it unseen
-  w.classList.remove("left", "below");
-  b.style.maxWidth = "";
+  w.classList.remove("below");
+  Object.assign(b.style, {left: "", top: ""});
   const icon = w.getBoundingClientRect(), width = b.getBoundingClientRect().width;
-  const roomRight = window.innerWidth - (icon.left - 10) - 6, roomLeft = icon.right + 10 - 6;
-  if (width > roomRight) {
-    if (width <= roomLeft || roomLeft > roomRight) w.classList.add("left");
-    const room = w.classList.contains("left") ? roomLeft : roomRight;
-    if (width > room) b.style.maxWidth = Math.max(140, room) + "px";     // narrower, taller: stays on screen
+  // Sideways: starts at the icon, moved left as far as it takes to stay on the screen.
+  b.style.left = Math.max(6, Math.min(icon.left - 10, window.innerWidth - width - 6)) - icon.left + "px";
+  // Above the icon; without room there, below. Never over the field it explains.
+  const card = w.closest(".card.open"), top = card ? card.getBoundingClientRect().top + 4 : 6;
+  if (b.getBoundingClientRect().top < top) {
+    w.classList.add("below");
+    const label = w.closest("label"), field = label && label.querySelector("input, select");
+    if (field && field.getBoundingClientRect().top >= icon.bottom - 4) {
+      b.style.top = field.getBoundingClientRect().bottom - icon.top + 6 + "px";
+    }
   }
-  if (b.getBoundingClientRect().top < 6) w.classList.add("below");
   if (!shown) Object.assign(b.style, {display: "", visibility: ""});
 }
 // Placed ahead of time too: a card can open right under a resting finger or pointer, with no

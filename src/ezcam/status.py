@@ -115,13 +115,13 @@ def security_notes(cfg: Config) -> list[str]:
     """What is still open, in plain words. Empty when every protection is on."""
     notes = []
     if not cfg.stream_password:
-        notes.append("Anyone on your network can watch the stream. Add a stream password under System, Passwords.")
+        notes.append("Anyone on your network can watch the stream. Set a stream password below.")
     if not cfg.stream_encryption:
-        notes.append("The stream is not encrypted on your network. Turn on encryption under System, Passwords.")
+        notes.append("The stream is not encrypted on your network. Turn on encryption below.")
     if not cfg.web_password:
-        notes.append("Anyone on your network can change settings on this page. Add a page password under System, Passwords.")
+        notes.append("Anyone on your network can change settings on this page. Set a page password below.")
     if cfg.setup_hotspot_password == OLD_HOTSPOT_DEFAULT:          # set before v0.2.6, still the shared one
-        notes.append("The setup hotspot uses the default password. Change it under System, Passwords.")
+        notes.append("The setup hotspot uses the default password. Change it below.")
     return notes
 
 
