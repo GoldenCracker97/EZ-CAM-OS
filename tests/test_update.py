@@ -651,3 +651,30 @@ def test_previous_version_on_trial_or_failed_is_still_found_when_not_used_up(env
     linux = env.esp_dir / "EFI" / "Linux"
     (linux / "ezcam_v0.1.2.efi").rename(linux / "ezcam_v0.1.2+0-2.efi")
     assert update.previous_on_box(env, "v0.1.3") is None                    # it failed: not offered
+
+
+# ---------- the health check talks HTTPS to the page (v0.2.6) ----------
+
+def _https_page(tmp_path, status=200):
+    import threading
+    from werkzeug.serving import make_server
+    from ezcam.tls import ensure_certificate
+    key, cert = ensure_certificate(tmp_path / "tls", "smoketest", ["127.0.0.1"])     # self-signed, like the box's
+    def app(environ, start_response):
+        start_response(f"{status} X", [("Content-Type", "application/json")])
+        return [b"{}"]
+    srv = make_server("127.0.0.1", 0, app, ssl_context=(str(cert), str(key)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_health_check_accepts_the_boxs_own_https_page(tmp_path, monkeypatch):
+    """Port 80 only redirects to HTTPS since v0.2.6, and the certificate is the box's own: a check
+    that followed the redirect and verified the certificate called every new version unhealthy,
+    so self-updates always went back (caught by the VM test)."""
+    monkeypatch.setattr(update, "fetch_path_info", lambda: {"ready": True})
+    for status, ok in ((200, True), (401, True), (429, True), (500, False)):
+        srv = _https_page(tmp_path / str(status), status)
+        monkeypatch.setattr(update, "PAGE_URL", f"https://127.0.0.1:{srv.server_port}/api/status")
+        assert update.Env.healthy(object.__new__(update.Env)) is ok, status
+        srv.shutdown()

@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -267,6 +268,9 @@ def write_state(**changes) -> dict:
 
 # ---------- the real world (tests pass a fake with the same methods) ----------
 
+PAGE_URL = "https://127.0.0.1:443/api/status"      # this box's own status page
+
+
 class Env:
     mounter = SystemMounter()
 
@@ -322,11 +326,13 @@ class Env:
         return subprocess.run(args, **kw)
 
     def healthy(self) -> bool:
-        """The status page answers (a password prompt counts) and the stream server's API is up."""
+        """The status page answers (a password prompt or a lockout counts) and the stream server's
+        API is up. The page is HTTPS with the box's own certificate, so this local check doesn't
+        verify it (port 80 only redirects, and following that failed on the certificate)."""
         try:
-            urllib.request.urlopen("http://127.0.0.1:80/api/status", timeout=5).close()
+            urllib.request.urlopen(PAGE_URL, timeout=5, context=ssl._create_unverified_context()).close()
         except urllib.error.HTTPError as e:
-            if e.code != 401:
+            if e.code not in (401, 429):
                 return False
         except OSError:
             return False
