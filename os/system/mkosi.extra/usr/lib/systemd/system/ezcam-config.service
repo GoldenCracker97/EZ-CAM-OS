@@ -7,7 +7,8 @@ Before=NetworkManager.service ezcam-pipeline.service ezcam-web.service ezcam-net
 [Service]
 # Not sandboxed: mounts USB sticks and SD cards, loads the test camera's kernel module.
 Type=oneshot
-ExecStartPre=/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/ezcam-data.conf
+# "-": a data partition with errors must not keep the box from starting.
+ExecStartPre=-/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/ezcam-data.conf
 ExecStart=/usr/bin/python3 -m ezcam.configsvc boot
 RemainAfterExit=yes
 

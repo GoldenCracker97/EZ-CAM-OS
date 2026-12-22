@@ -4,6 +4,7 @@ DefaultDependencies=no
 After=local-fs.target data.mount ezcam-config.service
 Wants=network-pre.target
 Before=network-pre.target mediamtx.service ezcam-web.service ezcam-netwatch.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

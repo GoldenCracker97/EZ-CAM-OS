@@ -35,9 +35,9 @@ def test_page_uses_a_stale_certificate_it_cannot_remake(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "ensure_certificate", lambda d, *a, **k: no_write() if d == tmp_path / "tls" else real(d, *a, **k))
     assert main.certificate("kitchen") == (tmp_path / "tls" / "server.key", tmp_path / "tls" / "server.crt")
     (tmp_path / "tls" / "server.key").unlink()
-    monkeypatch.setattr(main, "RUN_DIR", tmp_path / "run")
+    monkeypatch.setattr(main, "PAGE_RUN_DIR", tmp_path / "run")
     key, cert = main.certificate("kitchen")
-    assert key == tmp_path / "run" / "tls-web" / "server.key" and cert.exists()
+    assert key == tmp_path / "run" / "tls" / "server.key" and cert.exists()
 
 
 def test_certificate_works_under_the_services_sandbox(tmp_path, monkeypatch):

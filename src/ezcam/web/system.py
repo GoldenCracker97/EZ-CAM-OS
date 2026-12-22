@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..events import IDENTIFIER
+from ..events import IDENTIFIER, event
 from ..hwreport import devices_report, format_timeline, journal_args
 from ..recordings import RECORDINGS_DIR, disk_usage, list_recordings
 from ..report import build_report
@@ -14,13 +14,14 @@ from ..control import send
 from ..graph import VIDEO_CONTROL_PORT
 from ..sync import SYNC_STATE, run_measurement
 from ..encoder import from_dict
-from ..camctl import (camera_key, list_controls, reset_controls, save_audio_delay, save_control, save_framerate,
-                      saved_audio_delay, saved_framerate, set_control)
+from ..camctl import camera_key, list_controls, reset_to_defaults, saved_audio_delay, saved_framerate, set_control
 from ..devices import list_cameras, list_mics, mic_kind
 from ..network import parse_hotspot_active, parse_wifi_status, parse_wired
 from ..paths import (AUDIO_STATE, BRB_STATE, CONFIG_STATE, ENCODER_CACHE, OVERLAYS_DIR, TWITCH_CONTROL, HEALTH_STATE,
                      PIPELINE_STATE, SAVED_CONFIG, SAVED_DIR, WORKSPACE_DIR)
 from ..actions import request as helper
+from ..config import load_saved
+from ..configsource import ApplyResult
 from ..state import read_json, write_json_atomic
 from ..status import fetch_path_info, outside_readers
 from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
@@ -31,6 +32,14 @@ def _out(args: list[str], timeout: float = 10) -> str:
         return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
+
+
+def ask(action: str, **args) -> dict:
+    """Ask the root helper. A failure goes on the timeline: the page alone may not show it."""
+    answer = helper(action, **args)
+    if not answer.get("ok") and answer.get("error") not in (None, "gone"):
+        event(f"The status page could not do something ({action}): {answer['error']}", "error")
+    return answer
 
 
 class System:
@@ -132,8 +141,7 @@ class System:
         cam = self._camera()
         if not cam or not set_control(cam["dev"], name, value):
             return False
-        save_control(camera_key(cam), name, value)
-        return True
+        return self.save_camera_settings(camera_key(cam), {name: value})
 
     def camera_framerate(self) -> int | None:
         cam = self._camera()
@@ -143,8 +151,7 @@ class System:
         cam = self._camera()
         if not cam:
             return False
-        save_framerate(camera_key(cam), value)
-        return True
+        return self.save_camera_settings(camera_key(cam), {"framerate": value})
 
     def camera_audio_delay(self) -> int | None:
         cam = self._camera()
@@ -154,15 +161,14 @@ class System:
         cam = self._camera()
         if not cam:
             return False
-        save_audio_delay(camera_key(cam), ms)
-        return True
+        return self.save_camera_settings(camera_key(cam), {"audio_delay_ms": ms})
 
     def reset_camera_controls(self) -> bool:
         cam = self._camera()
         if not cam:
             return False
-        reset_controls(cam["dev"], camera_key(cam))
-        return True
+        reset_to_defaults(cam["dev"])
+        return self.save_camera_settings(camera_key(cam), {})
 
     def twitch_control(self) -> dict:
         return read_json(TWITCH_CONTROL, {"manual": False, "stop_backup": 0})
@@ -219,7 +225,6 @@ class System:
         return WORKSPACE_DIR / "sources"
 
     def saved_dir(self) -> Path:
-        SAVED_DIR.mkdir(parents=True, exist_ok=True)
         return SAVED_DIR
 
     def live_state(self) -> dict:
@@ -235,22 +240,37 @@ class System:
 
     # ---------- privileged: asked of the root helper (ezcam.actions), never done here ----------
 
-    def start_workspace(self) -> None:
-        helper("workspace_start")
+    def save_settings(self, text: str) -> ApplyResult | None:
+        """Save the settings file; None when the helper didn't (nothing changed then)."""
+        r = ask("save_settings", text=text)
+        if not r.get("ok"):
+            return None
+        return ApplyResult(load_saved(SAVED_CONFIG).config, set(r["changed"]), list(r["warnings"]))
 
-    def stop_workspace(self) -> None:
-        helper("workspace_stop")
+    def save_camera_settings(self, camera: str, changes: dict) -> bool:
+        """Keep settings for one camera (None removes one; no changes at all forgets the camera)."""
+        return bool(ask("camera_settings", camera=camera, changes=changes).get("ok"))
+
+    def start_workspace(self) -> bool:
+        return bool(ask("workspace_start").get("ok"))
+
+    def stop_workspace(self) -> bool:
+        return bool(ask("workspace_stop").get("ok"))
 
     def workspace_add_job(self, stream: dict, trim: tuple[float, float], settings: dict, delete_originals: bool) -> dict:
         """{"ok": True, "job": ...} or {"ok": False, "error": "gone"|...}."""
-        return helper("workspace_add", stream_id=stream["id"], trim=list(trim), settings=settings,
-                      delete_originals=delete_originals)
+        return ask("workspace_add", stream_id=stream["id"], trim=list(trim), settings=settings,
+                   delete_originals=delete_originals)
 
     def workspace_remove_job(self, job_id: str) -> bool:
-        return bool(helper("workspace_remove", id=job_id).get("ok"))
+        return bool(ask("workspace_remove", id=job_id).get("ok"))
 
-    def delete_recordings(self, names: list[str]) -> int:
-        return int(helper("delete_recordings", names=names).get("deleted", 0))
+    def delete_recordings(self, names: list[str]) -> int | None:
+        """How many were deleted; None when the helper couldn't."""
+        return ask("delete_recordings", names=names).get("deleted")
+
+    def delete_saved(self, names: list[str]) -> int | None:
+        return ask("delete_saved", names=names).get("deleted")
 
     def recordings(self) -> list[dict]:
         from ..live import LIVE_PERIODS, load_periods
@@ -262,9 +282,9 @@ class System:
     def devices_report(self) -> str:
         return devices_report(cameras=[(c.name, c.dev) for c in list_cameras()])
 
-    def run_actions(self, actions, cfg) -> None:
+    def run_actions(self, actions, cfg) -> bool:
         # The helper reads the saved settings itself; the page only says what to redo.
-        helper("run_actions", actions=list(actions))
+        return bool(ask("run_actions", actions=list(actions)).get("ok"))
 
     def version(self) -> str:
         return read_build_info()["version"]
@@ -272,15 +292,15 @@ class System:
     def update_state(self) -> dict:
         return {**read_json(UPDATE_STATE, {}), **read_json(BOOT_STATE, {})}
 
-    def start_update_check(self) -> None:
-        helper("update_check")
+    def start_update_check(self) -> bool:
+        return bool(ask("update_check").get("ok"))
 
-    def start_update_install(self) -> None:
-        helper("update_install")
+    def start_update_install(self) -> bool:
+        return bool(ask("update_install").get("ok"))
 
-    def start_go_back(self, version: str) -> None:
+    def start_go_back(self, version: str) -> bool:
         # Checked against the offered list here, and again by the helper.
-        helper("go_back", version=version)
+        return bool(ask("go_back", version=version).get("ok"))
 
-    def reboot_soon(self) -> None:
-        helper("reboot")
+    def reboot_soon(self) -> bool:
+        return bool(ask("reboot").get("ok"))

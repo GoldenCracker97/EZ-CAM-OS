@@ -12,26 +12,34 @@ from __future__ import annotations
 import grp
 import json
 import logging
+import math
 import os
 import re
 import socket
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
 from .apply import run_actions
-from .config import load_saved
+from .camctl import STORE, update_saved
+from .config import OWNER_ONLY_KEYS, load_saved, parse, to_text
+from .configsource import apply_text
 from .events import event
-from .paths import RUN_DIR, SAVED_CONFIG
+from .paths import RUN_DIR, SAVED_CONFIG, SAVED_DIR
 from .recordings import RECORDINGS_DIR
 from .update import valid_version
 
+log = logging.getLogger("ezcam.actions")
 SOCKET = RUN_DIR / "actions.sock"
 GROUP = "ezcam-data"
 RECORDING_NAME = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+\.mp4$")
+SAVED_NAME = re.compile(r"^[\w.-]+\.mp4$")
 JOB_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
-SETTING_ACTIONS = {"network", "stream", "pipeline", "ssh", "mic", "twitch"}
+CAMERA = re.compile(r"^[\w:.-]{1,64}$")
+CONTROL = re.compile(r"^[a-z0-9_]{1,64}$")
+SETTING_ACTIONS = {"network", "stream", "pipeline", "mic", "twitch"}      # not ssh: never from the page
+MAX_REQUEST = 4 * 1024 * 1024             # "delete all" can name a week of one-minute files
 SIMPLE = {   # action -> command, no arguments
     "reboot": ["systemd-run", "--on-active=3", "systemctl", "reboot"],
     "update_check": ["systemctl", "--no-block", "start", "ezcam-update-check.service"],
@@ -45,7 +53,9 @@ SIMPLE = {   # action -> command, no arguments
 class Env:
     run: Callable = subprocess.run
     recordings_dir: Path = RECORDINGS_DIR
+    saved_dir: Path = SAVED_DIR
     saved_config: Path = SAVED_CONFIG
+    camera_store: Path = STORE
     current_recordings: Callable[[], set] = field(default=lambda: _current_recordings())
     workspace: object = None         # (queue, sources_root) for the real box, made on first use
 
@@ -90,20 +100,26 @@ def handle(req, env: Env) -> dict:
                 raise Refused("unknown setting action")
             run_actions(acts, load_saved(env.saved_config).config, run=env.run)
             return {"ok": True}
+        if name == "save_settings":
+            # Whatever the page sends, SSH and the test settings stay as the owner's file set them.
+            asked = parse(_args(args, {"text": str})["text"]).config
+            current = load_saved(env.saved_config).config
+            kept = replace(asked, **{k: getattr(current, k) for k in OWNER_ONLY_KEYS})
+            result = apply_text(to_text(kept), env.saved_config)
+            return {"ok": True, "changed": sorted(result.changed), "warnings": result.warnings}
+        if name == "camera_settings":
+            a = _args(args, {"camera": str, "changes": dict})
+            if not CAMERA.match(a["camera"]) or len(a["changes"]) > 100 or not all(
+                    CONTROL.match(k) and (v is None or (isinstance(v, int) and not isinstance(v, bool)))
+                    for k, v in a["changes"].items()):
+                raise Refused("not camera settings")
+            update_saved(a["camera"], a["changes"], env.camera_store)
+            return {"ok": True}
         if name == "delete_recordings":
-            names = _args(args, {"names": list})["names"]
-            if not names or not all(isinstance(n, str) and RECORDING_NAME.match(n) for n in names):
-                raise Refused("not recording names")
-            current, deleted = env.current_recordings(), 0
-            for n in names:
-                if n in current:
-                    continue                          # still being written
-                try:
-                    (Path(env.recordings_dir) / n).unlink()
-                    deleted += 1
-                except FileNotFoundError:
-                    pass
-            return {"ok": True, "deleted": deleted}
+            return _delete(_args(args, {"names": list})["names"], RECORDING_NAME, env.recordings_dir,
+                           env.current_recordings())
+        if name == "delete_saved":
+            return _delete(_args(args, {"names": list})["names"], SAVED_NAME, env.saved_dir)
         if name == "workspace_add":
             a = _args(args, {"stream_id": str, "trim": list, "settings": dict, "delete_originals": bool})
             return _workspace_add(a, env)
@@ -121,6 +137,21 @@ def handle(req, env: Env) -> dict:
         return {"ok": False, "error": "Refused"}
 
 
+def _delete(names: list, pattern: re.Pattern, folder: Path, keep=frozenset()) -> dict:
+    if not names or not all(isinstance(n, str) and pattern.match(n) for n in names):
+        raise Refused("not file names of this kind")
+    deleted = 0
+    for n in names:
+        if n in keep:
+            continue                                  # still being written
+        try:
+            (Path(folder) / n).unlink()
+            deleted += 1
+        except FileNotFoundError:
+            pass
+    return {"ok": True, "deleted": deleted}
+
+
 def _workspace(env: Env):
     if env.workspace is None:
         from .paths import WORKSPACE_DIR
@@ -133,7 +164,8 @@ def _workspace_add(a: dict, env: Env) -> dict:
     from . import workspace as ws
     from .recordings import group_streams, list_recordings
     trim = a["trim"]
-    if len(trim) != 2 or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in trim):
+    if len(trim) != 2 or not all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                 and math.isfinite(x) for x in trim):
         raise Refused("bad trim")
     settings = {k: a["settings"][k] for k in ("preset", "resolution", "codec", "mbps") if k in a["settings"]}
     if set(a["settings"]) - set(settings) or ws.validate_settings(settings):
@@ -180,8 +212,8 @@ def _answer(conn: socket.socket, env: Env) -> None:
         conn.settimeout(10)
         data = b""
         try:
-            while not data.endswith(b"\n") and len(data) < 65536:
-                chunk = conn.recv(4096)
+            while not data.endswith(b"\n") and len(data) < MAX_REQUEST:
+                chunk = conn.recv(65536)
                 if not chunk:
                     break
                 data += chunk
@@ -189,9 +221,13 @@ def _answer(conn: socket.socket, env: Env) -> None:
                 req = json.loads(data.decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 req = None
-            answer = handle(req, env)
         except OSError:
-            return
+            return                                    # the page went away
+        try:
+            answer = handle(req, env)
+        except Exception as e:                        # e.g. the drive is read-only: say so, and stay up
+            log.exception("The request failed")
+            answer = {"ok": False, "error": str(e) or type(e).__name__}
         try:
             conn.sendall((json.dumps(answer) + "\n").encode())
         except OSError:

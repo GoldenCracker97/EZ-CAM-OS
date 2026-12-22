@@ -56,6 +56,7 @@ def render_rules(cfg: Config, hotspot: bool) -> str:
         "    ct state invalid drop\n"
         "    meta l4proto icmp accept\n"
         "    meta l4proto ipv6-icmp accept\n"
+        "    ip protocol igmp accept\n"             # keeps multicast (ezcam.local) coming on snooping switches
         f"    tcp dport {_set(tcp)} accept\n"
         f"    udp dport {_set(udp)} accept\n"
         "  }\n"

@@ -88,6 +88,8 @@ class ParseResult:
 
 
 KEYS = [f.name for f in fields(Config)]
+# What the status page may never change, whoever asks: SSH, and the settings for testing.
+OWNER_ONLY_KEYS = {"ssh_enabled", "ssh_password", "update_url", "test_camera"}
 STICK_ONLY_KEYS = {"remove_web_password"}     # instructions for the box, not settings it keeps
 VERBATIM_KEYS = {
     "wifi_ssid",
@@ -598,8 +600,8 @@ def changed_keys(old: Config, new: Config) -> set[str]:
 
 
 def save_atomic(path: Path, text: str) -> None:
-    # Root and the status page (group ezcam-data) only: it holds the passwords.
-    write_bytes_atomic(Path(path), text.encode("utf-8"), mode=0o660)
+    # It holds the passwords: root writes it, the status page (group ezcam-data) reads it.
+    write_bytes_atomic(Path(path), text.encode("utf-8"), mode=0o640)
 
 
 def load_saved(path: Path) -> ParseResult:

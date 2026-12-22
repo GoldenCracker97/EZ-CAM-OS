@@ -275,14 +275,13 @@ def test_wifi_security_reconnects_the_wifi():
 # ---------- each box's own setup-hotspot password (v0.2.6) ----------
 
 from ezcam.config import EASY_ALPHABET, make_password  # noqa: E402
-from ezcam.network import hotspot_password  # noqa: E402
+from ezcam.network import hotspot_password, make_hotspot_password  # noqa: E402
 
 
-def test_first_start_makes_a_hotspot_password(tmp_path):
+def test_a_box_makes_its_own_hotspot_password_once(tmp_path):
     f = tmp_path / "hotspot-password"
-    assert hotspot_password(Config(), f) == "ezcamsetup" and not f.exists()      # no settings yet: the shared one
-    (tmp_path / "ezcam.conf").write_text("wifi_ssid = Home\n")
-    pw = hotspot_password(Config(), f)
+    assert hotspot_password(Config(), f) == "ezcamsetup" and not f.exists()      # none yet: the shared one
+    pw = make_hotspot_password(Config(), f)
     assert len(pw) == 10 and set(pw) <= set(EASY_ALPHABET) and f.read_text().strip() == pw
     assert oct(f.stat().st_mode)[-3:] == "640"
     assert hotspot_password(Config(), f) == pw                       # kept on the next start

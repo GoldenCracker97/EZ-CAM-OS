@@ -4,10 +4,10 @@ import threading
 from werkzeug.serving import make_server
 
 from . import create_app, create_http_app, quiet_request_log
+from .serving import make_https_server
 from .system import System
 from ..config import load_saved
-from ..paths import SAVED_CONFIG
-from ..paths import RUN_DIR
+from ..paths import PAGE_RUN_DIR, SAVED_CONFIG
 from ..tls import box_addresses, cert_paths, ensure_certificate, tls_dir
 
 
@@ -20,7 +20,7 @@ def certificate(hostname: str) -> tuple:
         key, cert = cert_paths()
         if os.access(key, os.R_OK) and os.access(cert, os.R_OK):
             return key, cert
-        return ensure_certificate(RUN_DIR / "tls-web", hostname, box_addresses())
+        return ensure_certificate(PAGE_RUN_DIR / "tls", hostname, box_addresses())
 
 
 def main() -> None:
@@ -32,8 +32,7 @@ def main() -> None:
     # Port 80 only redirects to HTTPS (and serves the setup page while the setup hotspot runs).
     http = make_server("0.0.0.0", 80, create_http_app(system, app), threaded=True)
     threading.Thread(target=http.serve_forever, daemon=True).start()
-    https = make_server("0.0.0.0", 443, app, threaded=True, ssl_context=(str(cert), str(key)))
-    https.serve_forever()
+    make_https_server("0.0.0.0", 443, app, cert, key).serve_forever()
 
 
 if __name__ == "__main__":

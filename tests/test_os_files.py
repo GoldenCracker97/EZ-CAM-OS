@@ -22,7 +22,7 @@ def test_restarting_units_never_hit_start_limit():
 
 def test_pipeline_backoff():
     t = (UNITS / "ezcam-pipeline.service").read_text()
-    assert "RestartSec=2" in t and "RestartMaxDelaySec=10" in t and "Requires=mediamtx.service" in t
+    assert "RestartSec=2" in t and "RestartMaxDelaySec=10" in t and "PartOf=mediamtx.service" in t
 
 
 def test_unit_modules_exist():
@@ -428,9 +428,9 @@ def test_firewall_unit_runs_before_services():
 
 def test_web_unit_is_unprivileged():
     unit = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-web.service").read_text()
-    for line in ("User=ezcam-web", "Group=ezcam-data", "SupplementaryGroups=video systemd-journal",
+    for line in ("User=ezcam-web", "Group=ezcam-data", "SupplementaryGroups=video render systemd-journal",
                  "AmbientCapabilities=CAP_NET_BIND_SERVICE", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
-                 "NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=/data /run/ezcam",
+                 "NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=-/data/overlays -/run/ezcam-page",
                  "ProtectHome=yes", "PrivateTmp=yes"):
         assert line + "\n" in unit, line
     assert "ezcam-actions.service" in unit
@@ -440,11 +440,11 @@ def test_web_unit_is_unprivileged():
     assert "groupadd --system ezcam-data" in post
     assert "useradd --system --no-create-home --shell /usr/sbin/nologin --gid ezcam-data" in post
     perms = (ROOT / "os/system/mkosi.extra/usr/lib/tmpfiles.d/ezcam-data.conf").read_text()
-    for line in ("d /run/ezcam 2775 root ezcam-data -", "z /data/ezcam.conf 0660 root ezcam-data -",
+    for line in ("d /run/ezcam 2755 root ezcam-data -", "z /data/ezcam.conf 0640 root ezcam-data -",
                  "d /data/tls 2750 root ezcam-data -", "z /data/tls/server.key 0640 root ezcam-data -"):
         assert line in perms, line
     cfg = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-config.service").read_text()
-    assert "ExecStartPre=/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/ezcam-data.conf\n" in cfg
+    assert "ExecStartPre=-/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/ezcam-data.conf\n" in cfg
 
 
 def test_saved_settings_are_not_world_readable(tmp_path):
@@ -452,7 +452,7 @@ def test_saved_settings_are_not_world_readable(tmp_path):
     from ezcam.config import save_atomic
     p = tmp_path / "ezcam.conf"
     save_atomic(p, "wifi_password = secret123\n")
-    assert stat.S_IMODE(p.stat().st_mode) == 0o660
+    assert stat.S_IMODE(p.stat().st_mode) == 0o640
 
 
 SANDBOX = ("NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes", "ProtectKernelTunables=yes",

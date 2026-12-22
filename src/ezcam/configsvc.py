@@ -13,7 +13,7 @@ import sys
 import time
 
 from .events import event
-from .network import hotspot_password
+from .network import make_hotspot_password
 from .apply import ALL_ACTIONS, actions_for, run_actions
 from .config import load_saved, parse
 from .configsource import (SystemMounter, apply_stick_text, blank_stick, list_config_volumes, scan_sticks,
@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     argv = sys.argv[1:] if argv is None else argv
     mode = argv[0] if argv else "boot"
+    new_hotspot_password = False
     volumes = list_config_volumes(read_lsblk(), sd_card_disks())
     found, scan_warnings = scan_sticks(volumes, SystemMounter(), USB_MOUNT_DIR)
 
@@ -59,9 +60,15 @@ def main(argv: list[str] | None = None) -> int:
         # the file is already blank.
         kept = data_mounted() and SAVED_CONFIG.exists() and not any("could not be saved" in w for w in result.warnings)
         if kept and parse(found.text).present:
-            if blank_stick(found.device, SystemMounter(), USB_MOUNT_DIR, hotspot_password=hotspot_password(cfg)):
+            own = SAVED_CONFIG.parent / "hotspot-password"
+            had_own = own.exists()
+            if blank_stick(found.device, SystemMounter(), USB_MOUNT_DIR,
+                           hotspot_password=make_hotspot_password(cfg, own)):
+                new_hotspot_password = not had_own and own.exists()
                 event(f"The settings file on {name} was replaced by a blank one, so no passwords stay on it")
             else:
+                if not had_own:
+                    own.unlink(missing_ok=True)      # nobody could read it: keep the shared one for now
                 warnings.append(f"The settings file on {name} couldn't be blanked (is the stick write-protected?); "
                                 "it still holds your WiFi password")
     elif mode == "scan":
@@ -85,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         # Only for the VM test: the kernel's virtual camera, video capture only.
         subprocess.run(["modprobe", "vivid", "n_devs=1", "node_types=0x1"], capture_output=True)
     actions = ALL_ACTIONS if mode == "boot" else actions_for(changed)
+    if new_hotspot_password and "network" not in actions:
+        actions = ["network", *actions]              # the hotspot gets it now, not at the next start
     if actions:
         run_actions(actions, cfg)
     return 0

@@ -1240,6 +1240,10 @@ if ($("card-clip")) {
     $("clip_video").src = r.url;
     $("clip_video").play().catch(() => {});
   });
+  $("clip_video").addEventListener("error", () => {      // Safari on an iPhone, or HEVC in some browsers
+    $("clip_video").hidden = true;
+    $("clip_note").textContent = "This browser can't play the clip here. Press Download instead.";
+  });
   loadClipStreams();
   setInterval(loadClipStreams, 60000);
 }
@@ -1263,7 +1267,7 @@ if ($("restore_file")) {
     const parts = [];
     parts.push(d.changes.length ? "Settings that change: " + d.changes.join(", ") + "." : "No setting changes.");
     if (d.files.length) parts.push("Also restores: " + d.files.join(", ") + ".");
-    parts.push("Passwords stay as they are on this box.");
+    parts.push("Passwords and WiFi stay as they are on this box.");
     $("restore_list").textContent = (d.made ? `Backup from ${d.made}. ` : "") + parts.join(" ");
     $("restore_preview").hidden = false;
   });
@@ -1274,7 +1278,7 @@ if ($("restore_file")) {
       if (!confirm(`You're live. This will ${d.confirm}. Continue?`)) return;
       [status, d] = await send(true, true);
     }
-    $("restore_result").textContent = d.ok ? "Restored." : (d.error || "Not restored.");
+    $("restore_result").textContent = d.ok ? ["Restored.", ...(d.warnings || [])].join(" ") : (d.error || "Not restored.");
     if (d.ok) { $("restore_file").value = ""; setTimeout(() => { $("restore_preview").hidden = true; refresh(); }, 1500); }
   });
 }
@@ -1291,7 +1295,10 @@ function updatePreview(s) {
   if (s.preview_embedded) {
     const wrap = Object.assign(document.createElement("div"), {className: "preview"});
     wrap.append(Object.assign(document.createElement("iframe"), {src: url, title: "Live preview", allow: "autoplay"}));
-    box.replaceChildren(wrap);
+    const p = Object.assign(document.createElement("p"), {className: "hint"});
+    p.append("No picture? ", Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener",
+      textContent: "Open the preview in its own tab"}), " once and accept the box's certificate.");
+    box.replaceChildren(wrap, p);
   } else {
     const p1 = document.createElement("p");
     p1.append("The stream is protected, so the preview opens in its own tab: ",

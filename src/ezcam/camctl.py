@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
+
+from .state import write_bytes_atomic
 
 # Webcams in auto exposure slow down in dim light to let in more light: a C920 went from
 # 30 to 24 and then 15 fps. Streaming wants a steady frame rate, so this is turned off.
@@ -96,9 +97,7 @@ def _load(path: Path) -> dict:
 
 
 def _store(data: dict, path: Path) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True))
-    os.replace(tmp, path)
+    write_bytes_atomic(path, json.dumps(data, indent=1, sort_keys=True).encode())
 
 
 def camera_key(camera: dict) -> str:
@@ -106,24 +105,32 @@ def camera_key(camera: dict) -> str:
     return str(camera.get("id", "")).split("@")[0]
 
 
-def save_control(camera_key: str, name: str, value: int, path: Path = STORE) -> None:
+def update_saved(camera_key: str, changes: dict, path: Path = STORE) -> None:
+    """Change what is kept for one camera: each value is stored, None removes one, and no changes
+    at all forgets the camera. `framerate` and `audio_delay_ms` are kept beside its picture
+    settings (never sent to the camera as controls)."""
     data = _load(path)
-    data.setdefault(camera_key, {})[name] = int(value)
+    if not changes:
+        data.pop(camera_key, None)
+    else:
+        entry = data.get(camera_key)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        for name, value in changes.items():
+            if value is None:
+                entry.pop(name, None)
+            else:
+                entry[name] = max(0, min(2000, int(value))) if name == "audio_delay_ms" else int(value)
+        data[camera_key] = entry
     _store(data, path)
+
+
+def save_control(camera_key: str, name: str, value: int, path: Path = STORE) -> None:
+    update_saved(camera_key, {name: value}, path)
 
 
 def save_framerate(camera_key: str, value: int | None, path: Path = STORE) -> None:
-    """This camera's own frame rate (None: follow the general setting). Kept beside its picture
-    settings; never sent to the camera as a control."""
-    data = _load(path)
-    entry = data.setdefault(camera_key, {})
-    if not isinstance(entry, dict):
-        entry = data[camera_key] = {}
-    if value is None:
-        entry.pop("framerate", None)
-    else:
-        entry["framerate"] = int(value)
-    _store(data, path)
+    """This camera's own frame rate (None: follow the general setting)."""
+    update_saved(camera_key, {"framerate": value}, path)
 
 
 def saved_framerate(camera_key: str, path: Path = STORE) -> int | None:
@@ -134,15 +141,7 @@ def saved_framerate(camera_key: str, path: Path = STORE) -> int | None:
 
 def save_audio_delay(camera_key: str, value: int | None, path: Path = STORE) -> None:
     """This camera's own sound delay in ms (None: follow the general setting)."""
-    data = _load(path)
-    entry = data.setdefault(camera_key, {})
-    if not isinstance(entry, dict):
-        entry = data[camera_key] = {}
-    if value is None:
-        entry.pop("audio_delay_ms", None)
-    else:
-        entry["audio_delay_ms"] = max(0, min(2000, int(value)))
-    _store(data, path)
+    update_saved(camera_key, {"audio_delay_ms": value}, path)
 
 
 def saved_audio_delay(camera_key: str, path: Path = STORE) -> int | None:
@@ -164,12 +163,15 @@ def apply_saved(dev: str, camera_key: str, run=subprocess.run, path: Path = STOR
     return sum(set_control(dev, n, v, run=run) for n, v in _ordered(saved))
 
 
-def reset_controls(dev: str, camera_key: str, run=subprocess.run, path: Path = STORE) -> None:
+def reset_to_defaults(dev: str, run=subprocess.run) -> None:
     for name, value in _ordered({c["name"]: c["default"] for c in list_controls(dev, run=run)}):
         set_control(dev, name, value, run=run)
-    data = _load(path)
-    if data.pop(camera_key, None) is not None:
-        _store(data, path)
+
+
+def reset_controls(dev: str, camera_key: str, run=subprocess.run, path: Path = STORE) -> None:
+    reset_to_defaults(dev, run=run)
+    if camera_key in _load(path):
+        update_saved(camera_key, {}, path)
 
 
 PRESETS = {  # gain: share of its range; brightness: added share of its range over the default

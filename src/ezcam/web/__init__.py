@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import datetime
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -21,10 +22,9 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from markupsafe import Markup, escape
 
 from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect
-from ..backup import MAX_BYTES as MAX_BACKUP, SECRET_KEYS, BackupError, make_backup, read_backup
-from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, load_saved, make_password, parse, to_text
-from ..configsource import apply_text
-from ..state import read_json, write_bytes_atomic, write_json_atomic
+from ..backup import MAX_BYTES as MAX_BACKUP, BackupError, make_backup, merge_backup, read_backup
+from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, changed_keys, load_saved, make_password, parse, to_text
+from ..state import write_bytes_atomic
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
@@ -116,20 +116,23 @@ class PasswordGuard:
 
     def __init__(self, max_tries: int = 5, window_s: float = 600, block_s: float = 300, clock=time.monotonic):
         self.max_tries, self.window_s, self.block_s, self.clock = max_tries, window_s, block_s, clock
-        self.fails: dict[str, list[float]] = {}
+        self.fails: dict[str, dict[bytes, float]] = {}
         self.until: dict[str, float] = {}
 
     def blocked(self, addr: str) -> bool:
         return self.until.get(addr, 0) > self.clock()
 
-    def failed(self, addr: str) -> bool:
-        """Count a wrong password; True when this one starts a block."""
+    def failed(self, addr: str, given: str) -> bool:
+        """Count a wrong password; True when this one starts a block. Only different ones count:
+        after the password is changed, an open tab keeps asking with the old one every few
+        seconds, and that must not lock its owner out."""
         now = self.clock()
-        recent = [t for t in self.fails.get(addr, []) if now - t < self.window_s] + [now]
+        recent = {k: t for k, t in self.fails.get(addr, {}).items() if now - t < self.window_s}
+        recent[hashlib.sha256(given.encode()).digest()] = now
         self.fails[addr] = recent
         if len(recent) >= self.max_tries and not self.blocked(addr):
             self.until[addr] = now + self.block_s
-            self.fails[addr] = []
+            self.fails[addr] = {}
             return True
         return False
 
@@ -138,6 +141,8 @@ class PasswordGuard:
 
 
 LOCKED_TEXT = "Too many wrong passwords. Try again in 5 minutes."
+NOT_APPLIED = "Saved, but not in use yet: restart the box to apply it."
+HELPER_FAILED = "The box couldn't do that just now. Restart the box if this stays."
 
 
 def warn_icon(key: str, note: str | None) -> Markup:
@@ -215,7 +220,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             if hmac.compare_digest(given.encode(), password.encode()):
                 guard.succeeded(addr)
                 return None
-            if guard.failed(addr):                   # a wrong password, not a first visit without one
+            if guard.failed(addr, given):                   # a wrong password, not a first visit without one
                 event(f"Status page: {guard.max_tries} wrong page passwords from {addr}; blocked for 5 minutes",
                       "warning")
         return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="EZCam"'})
@@ -361,14 +366,17 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         wrong = problems(current, merged)
         if wrong:
             return {"ok": False, "error": "Not saved. " + " ".join(wrong)}
-        result = apply_text(to_text(merged), system.saved_config_path())
+        result = system.save_settings(to_text(merged))
+        if result is None:
+            return {"ok": False, "error": "Not saved. " + HELPER_FAILED}
         if result.changed:                          # names only: values can be passwords
             event("Settings changed on the status page: " + ", ".join(sorted(result.changed)))
+        warnings = list(result.warnings)
         actions = actions_for(result.changed) if apply else []
-        if actions:
-            system.run_actions(actions, result.config)
+        if actions and system.run_actions(actions, result.config) is False:
+            warnings.append(NOT_APPLIED)
         # Settings are kept on the box only; nothing (no password) is written back to a stick.
-        return {"ok": True, "warnings": result.warnings}
+        return {"ok": True, "warnings": warnings}
 
     @app.post("/api/settings")
     def api_settings():
@@ -423,18 +431,18 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     @app.post("/api/restore")
     def api_restore():
         """Upload a backup: first a list of what would change, then (confirm=1) apply it, keeping
-        this box's own passwords and keys."""
+        this box's own passwords, keys and WiFi."""
+        request.max_content_length = MAX_BACKUP + 65536        # two overlay pictures can pass the usual limit
         upload = request.files.get("backup")
         if upload is None:
             return jsonify({"ok": False, "error": "Choose a backup file."}), 400
+        current = config()
         try:
             b = read_backup(upload.read(MAX_BACKUP + 1))
+            merged = merge_backup(b.settings_text, current)
         except BackupError as e:
             return jsonify({"ok": False, "error": str(e)}), 400
-        current = config()
-        restored = parse(b.settings_text).config
-        merged = dataclasses.replace(restored, **{k: getattr(current, k) for k in SECRET_KEYS})
-        changes = sorted(f.name for f in dataclasses.fields(Config) if getattr(merged, f.name) != getattr(current, f.name))
+        changes = sorted(changed_keys(current, merged))
         files = [f"overlay picture {n}" for n in sorted(b.overlays)] + (["camera picture settings"] if b.camera_controls else [])
         if request.form.get("confirm") != "1":
             return jsonify({"ok": True, "changes": changes, "files": files, "made": b.info.get("made"),
@@ -443,20 +451,23 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         refused = live_confirm_needed(effect, {"confirm_live": request.form.get("confirm_live") == "1"})
         if refused:
             return refused
+        result = system.save_settings(to_text(merged))
+        if result is None:
+            return jsonify({"ok": False, "error": "Not restored. " + HELPER_FAILED}), 503
+        warnings = list(result.warnings)
         for name, data in b.overlays.items():
             write_bytes_atomic(system.overlays_dir() / name, data, mode=0o664)
-        if b.camera_controls:
-            kept = read_json(system.camera_controls_path(), {})
-            write_json_atomic(system.camera_controls_path(), {**kept, **b.camera_controls})
-        result = apply_text(to_text(merged), system.saved_config_path())
+        for camera, values in (b.camera_controls or {}).items():
+            if isinstance(values, dict) and values and not system.save_camera_settings(camera, values):
+                warnings.append(f"The picture settings for camera {camera} couldn't be restored.")
         actions = actions_for(result.changed)
         if (b.overlays or b.camera_controls) and "pipeline" not in actions:
             actions.append("pipeline")                  # the stream picks up the pictures and camera settings
-        if actions:
-            system.run_actions(actions, result.config)
+        if actions and system.run_actions(actions, result.config) is False:
+            warnings.append(NOT_APPLIED)
         event("Settings restored from a backup on the status page"
               + (": " + ", ".join(changes) if changes else " (no setting changed)"))
-        return jsonify({"ok": True, "changes": changes, "warnings": result.warnings})
+        return jsonify({"ok": True, "changes": changes, "warnings": warnings})
 
     @app.get("/api/stream-address")
     def api_stream_address():
@@ -487,7 +498,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         out = save(values, apply=False)
         if not out["ok"]:
             return jsonify(out), 400
-        system.reboot_soon()
+        if system.reboot_soon() is False:
+            return jsonify({"ok": False, "error": "Saved. Unplug the box and plug it back in to use the new WiFi."}), 503
         return jsonify(out)
 
     @app.post("/api/reboot")
@@ -501,7 +513,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if refused:
             return refused
         event("Restart requested on the status page")
-        system.reboot_soon()
+        if system.reboot_soon() is False:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         return jsonify({"ok": True})
 
     def update_state() -> dict:
@@ -543,7 +556,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if refused:
             return refused
         event("Update requested on the status page")
-        system.start_update_install()
+        if system.start_update_install() is False:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         return jsonify({"ok": True})
 
     @app.post("/api/update/go-back")
@@ -565,7 +579,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if refused:
             return refused
         event(f"Going back to {version} requested on the status page")
-        system.start_go_back(version)
+        if system.start_go_back(version) is False:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         return jsonify({"ok": True})
 
     @app.get("/api/camera/controls")
@@ -895,13 +910,9 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         names = data.get("names")
         if not isinstance(names, list) or not names or not all(isinstance(n, str) and SAVED_NAME.match(n) for n in names):
             return jsonify({"ok": False, "error": "Choose saved videos by name"}), 400
-        deleted = 0
-        for name in names:
-            try:
-                (system.saved_dir() / name).unlink()
-                deleted += 1
-            except FileNotFoundError:
-                pass
+        deleted = system.delete_saved(names)
+        if deleted is None:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         if deleted:
             event(f"Workspace: {deleted} saved video{'s' if deleted != 1 else ''} deleted on the status page")
         return jsonify({"ok": True, "deleted": deleted})
@@ -922,6 +933,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                     or not all(isinstance(n, str) and RECORDING_NAME.match(n) for n in names)):
                 return jsonify({"ok": False, "error": "Choose recordings by name"}), 400
         deleted = system.delete_recordings([n for n in names if n not in current]) if set(names) - current else 0
+        if deleted is None:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         if deleted:
             event(f"Recordings: {deleted} deleted on the status page")
         return jsonify({"ok": True, "deleted": deleted})
@@ -1017,6 +1030,9 @@ def create_http_app(system, app):
         path = urllib.parse.quote(environ.get("PATH_INFO", "/"))
         query = environ.get("QUERY_STRING")
         location = f"https://{host}{path}" + (f"?{query}" if query else "")
-        start_response("301 Moved Permanently", [("Location", location), ("Content-Length", "0")])
+        # Temporary, and never remembered: after going back to a version without HTTPS, a browser
+        # that remembered it would keep asking for a page that isn't there.
+        start_response("307 Temporary Redirect", [("Location", location), ("Content-Length", "0"),
+                                                  ("Cache-Control", "no-store")])
         return [b""]
     return http_entry

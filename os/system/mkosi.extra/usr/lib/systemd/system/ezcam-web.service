@@ -8,18 +8,19 @@ StartLimitIntervalSec=0
 ExecStart=/usr/bin/python3 -m ezcam.web
 Restart=always
 RestartSec=2
-# Least privilege: the page runs as its own user. It reads and writes the settings and its own
-# files through the ezcam-data group, reads the logs (systemd-journal) and camera controls
-# (video), and asks the root helper (ezcam-actions) for everything else.
+# Least privilege: the page runs as its own user. It reads the settings and recordings through the
+# ezcam-data group and the logs through systemd-journal, uses the camera controls (video) and the
+# graphics chip (render: the lip-sync test), writes only the two folders below, and asks the
+# root helper (ezcam-actions) for everything else.
 User=ezcam-web
 Group=ezcam-data
-SupplementaryGroups=video systemd-journal
+SupplementaryGroups=video render systemd-journal
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 UMask=0002
 ProtectSystem=strict
-ReadWritePaths=/data /run/ezcam
+ReadWritePaths=-/data/overlays -/run/ezcam-page
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes

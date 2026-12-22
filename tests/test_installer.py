@@ -244,7 +244,8 @@ def test_installer_shows_the_hotspot_password(tmp_path):
         def unmount(self, d): pass
     assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "ezcamsetup"   # fresh: no settings
     (tmp_path / "mnt" / "ezcam.conf").write_text("wifi_ssid = Home\n")
-    pw = ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt")
-    assert (tmp_path / "mnt" / "hotspot-password").read_text().strip() == pw and len(pw) == 10
+    assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "ezcamsetup"
+    (tmp_path / "mnt" / "hotspot-password").write_text("Kd7xQm2Pvn\n")          # a box that was set up before
+    assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "Kd7xQm2Pvn"
     (tmp_path / "mnt" / "ezcam.conf").write_text("setup_hotspot_password = ezcamsetup\n")
     assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "ezcamsetup"   # the box's real one

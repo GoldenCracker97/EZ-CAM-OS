@@ -3,6 +3,8 @@
   <div id="preview_box" data-embedded="{{ 1 if preview_embedded else 0 }}" data-url="{{ preview_url }}">
   {% if preview_embedded %}
   <div class="preview"><iframe src="{{ preview_url }}" title="Live preview" allow="autoplay"></iframe></div>
+  <p class="hint">No picture? <a href="{{ preview_url }}" target="_blank" rel="noopener">Open the preview in its own
+    tab</a> once and accept the box's certificate.</p>
   {% else %}
   <p>The stream is protected, so the preview opens in its own tab:
     <a href="{{ preview_url }}" target="_blank" rel="noopener">Open preview</a></p>

@@ -244,7 +244,19 @@ def test_svc_scan_same_stick_restarts_nothing(monkeypatch, tmp_path):
     apply_text("wifi_ssid=Home\n", tmp_path / "ezcam.conf")
     actions = _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "S", "wifi_ssid=Home\n"))
     configsvc.main(["scan"])
-    assert actions == [[]] or actions == []
+    assert actions == [["network"]]              # only this once: the hotspot gets the box's own password
+    actions.clear()
+    configsvc.main(["scan"])
+    assert actions == []
+
+
+def test_svc_keeps_the_shared_hotspot_password_when_the_stick_cannot_tell_the_new_one(monkeypatch, tmp_path):
+    from ezcam.configsource import StickConfig
+
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "S", "wifi_ssid=Home\n"))
+    monkeypatch.setattr(configsvc, "blank_stick", lambda *a, **k: False)            # write-protected
+    configsvc.main(["scan"])
+    assert not (tmp_path / "hotspot-password").exists()
 
 
 def test_apply_text_survives_unwritable_saved_settings(tmp_path):

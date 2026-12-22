@@ -2,22 +2,28 @@
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import time
+from pathlib import Path
 
 from .events import event
 from .config import load_saved
 from .network import (
     HOTSPOT_ID,
+    HOTSPOT_PASSWORD_FILE,
     WIFI_ID,
     HotspotController,
     count_stations,
+    make_hotspot_password,
     parse_connected,
     parse_hotspot_active,
+    render_hotspot_keyfile,
     sync_connections,
     wifi_interface,
+    write_keyfile,
 )
-from .paths import SAVED_CONFIG
+from .paths import NM_RUNTIME_DIR, SAVED_CONFIG
 
 log = logging.getLogger("ezcam.netwatch")
 INTERVAL_S = 5
@@ -37,6 +43,19 @@ def link_event(was: bool | None, now: bool) -> tuple[str, str] | None:
     return ("Network connected", "info") if now else ("Network connection lost", "warning")
 
 
+def own_hotspot_password(cfg, path: Path = HOTSPOT_PASSWORD_FILE, nm_dir: Path = NM_RUNTIME_DIR,
+                         run=subprocess.run, is_mount=os.path.ismount) -> None:
+    """Once the box is on a network its status page can show a password, so from then on the setup
+    hotspot uses the box's own instead of the shared one."""
+    if cfg.setup_hotspot_password or Path(path).exists() or not is_mount(Path(path).parent):
+        return
+    pw = make_hotspot_password(cfg, path)
+    if Path(path).exists() and write_keyfile(Path(nm_dir) / f"{HOTSPOT_ID}.nmconnection",
+                                             render_hotspot_keyfile(cfg, pw)):
+        run(["nmcli", "connection", "reload"])
+        event("The setup hotspot now has this box's own password: see System, Passwords on the status page")
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ctl = HotspotController()
@@ -52,8 +71,11 @@ def main() -> int:
             firewall_hotspot = hotspot
         iface = wifi_interface(devices)
         clients = count_stations(_out(["iw", "dev", iface, "station", "dump"])) if (hotspot and iface) else 0
-        configured = bool(load_saved(SAVED_CONFIG).config.wifi_ssid)
+        cfg = load_saved(SAVED_CONFIG).config
+        configured = bool(cfg.wifi_ssid)
         connected = parse_connected(devices)
+        if connected:
+            own_hotspot_password(cfg)
         change = link_event(linked, connected)
         linked = connected
         if change:

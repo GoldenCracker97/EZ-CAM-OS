@@ -24,7 +24,7 @@ BACKUP_DIR = Path("/run/ezcam-installer/settings")
 MOUNT_DIR = Path("/run/ezcam-installer/mnt")
 BACKUP_STEP, RESTORE_STEP = "<backup-settings>", "<restore-settings>"
 HOTSPOT_PASSWORD_SHOWN = ""
-HOTSPOT_STEP = "<hotspot-password>"            # make sure the box has its own setup-hotspot password
+HOTSPOT_STEP = "<hotspot-password>"            # read the setup-hotspot password, to show it at the end
 WIPE_COUNTDOWN_S = 15
 IMAGE_DIRS = [Path("/run/live/medium/ezcam"), Path("/usr/share/ezcam/system")]
 SFDISK_SENTINEL = "<sfdisk-script>"
@@ -148,12 +148,12 @@ def install_steps(disk: Disk, esp_img: str, root_img: str, version: str) -> list
 
 
 def ensure_box_hotspot_password(device: str, mounter, mount_dir: Path = MOUNT_DIR) -> str:
-    """The setup-hotspot password the installed box will use: its saved setting if any, else its
-    own (kept, or made now). Shown on the installer's last screen."""
+    """The setup-hotspot password the installed box starts with, for the installer's last screen.
+    Only information: "" when it can't be read, and nothing is written."""
     from .config import load_saved
     from .network import hotspot_password
-    if not mounter.mount(device, mount_dir, False):
-        raise InstallError("The data partition could not be opened to set the setup WiFi password.")
+    if not mounter.mount(device, mount_dir, True):
+        return ""
     try:
         conf = Path(mount_dir) / "ezcam.conf"
         cfg = load_saved(conf).config if conf.exists() else Config()
@@ -279,8 +279,8 @@ def main() -> int:
     print("\nDone. Remove the USB stick, then power the box back on.", flush=True)
     if HOTSPOT_PASSWORD_SHOWN:
         print(f"\nSetup WiFi password: {HOTSPOT_PASSWORD_SHOWN}", flush=True)
-        print("Write it down. You need it only if the box can't join your WiFi and starts its EZCam-Setup "
-              "hotspot. It is also on the status page under System, Passwords.", flush=True)
+        print("For the box's EZCam-Setup hotspot, if it can't join your WiFi. Once the box is set up it makes "
+              "its own: see the settings stick, or System, Passwords on the status page.", flush=True)
     if notice:
         print("\n" + notice, flush=True)
     print("Switching off in 10 seconds...", flush=True)

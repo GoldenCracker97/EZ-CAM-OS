@@ -4,7 +4,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const PORT = 8096, URL = `http://127.0.0.1:${PORT}/`;
+const PORT = 8091, URL = `http://127.0.0.1:${PORT}/`;
 let failed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok' : 'FAIL'} ${name}${extra ? ' ' + extra : ''}`); if (!ok) failed++; };
 
@@ -25,7 +25,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok' : 'FAIL'} ${n
       dl.suggestedFilename());
     await p.setInputFiles('#restore_file', file); await p.waitForTimeout(1200);
     check('Restore shows what changes first', await p.isVisible('#restore_preview')
-      && (await p.textContent('#restore_list')).includes('Passwords stay as they are'));
+      && (await p.textContent('#restore_list')).includes('Passwords and WiFi stay as they are'));
     await p.click('#restore_apply'); await p.waitForTimeout(1200);
     check('Restore applies it', (await p.textContent('#restore_result')) === 'Restored.');
     await p.setInputFiles('#restore_file', {name: 'x.zip', mimeType: 'application/zip', buffer: Buffer.from('nope')});

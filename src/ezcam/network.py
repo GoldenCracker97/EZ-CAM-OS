@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Literal
 
 from .config import OLD_HOTSPOT_DEFAULT, Config, make_password
-from .paths import NM_RUNTIME_DIR
+from .paths import NM_RUNTIME_DIR, SAVED_CONFIG
+from .state import write_bytes_atomic
 
 WIFI_ID = "ezcam-wifi"
 HOTSPOT_ID = "ezcam-hotspot"
@@ -54,37 +55,37 @@ def render_wifi_keyfile(cfg: Config) -> str:
     return text
 
 
-from .paths import SAVED_CONFIG as _SAVED
-HOTSPOT_PASSWORD_FILE = _SAVED.parent / "hotspot-password"
+HOTSPOT_PASSWORD_FILE = SAVED_CONFIG.parent / "hotspot-password"
+
+
+def _own_password(path: Path) -> str | None:
+    try:
+        kept = Path(path).read_text().strip()
+    except OSError:
+        return None
+    return kept if 8 <= len(kept) <= 63 else None
 
 
 def hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
-    """The setup hotspot's password: the setting if one is set, else this box's own, made once
-    (10 easy-to-read characters) and kept on the data partition.
+    """The setup hotspot's password: the setting if one is set, else this box's own once it has
+    one (see make_hotspot_password), else the shared one every box starts with."""
+    return cfg.setup_hotspot_password or _own_password(path) or OLD_HOTSPOT_DEFAULT
 
-    Until the box has its first settings it uses the old shared one (ezcamsetup): the box has no
-    screen, so a password nobody can read would make a brand-new box impossible to set up.
-    """
-    if cfg.setup_hotspot_password:
-        return cfg.setup_hotspot_password
-    path = Path(path)
-    if not (path.parent / "ezcam.conf").exists() and not path.exists():
-        return OLD_HOTSPOT_DEFAULT
-    try:
-        kept = path.read_text().strip()
-        if 8 <= len(kept) <= 63:
-            return kept
-    except OSError:
-        pass
+
+def make_hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
+    """Give the box its own setup-hotspot password (10 easy-to-read characters, kept on the data
+    partition) unless it has one or one is set. The box has no screen, so call this only when the
+    password can then be seen: when it is written on the settings stick, or the box is on a
+    network and the status page shows it. Until then the shared one stays: someone who mistyped
+    the WiFi password at the setup page must get back into the hotspot."""
+    pw = cfg.setup_hotspot_password or _own_password(path)
+    if pw:
+        return pw
     pw = make_password(10)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-        with os.fdopen(fd, "w") as f:
-            f.write(pw + "\n")
-        os.chmod(path, 0o640)                  # root, and the status page (group ezcam-data) to show it
+        write_bytes_atomic(Path(path), (pw + "\n").encode(), mode=0o640)
     except OSError:
-        pass                                   # no data partition: this start's password only
+        return OLD_HOTSPOT_DEFAULT             # nowhere to keep it
     return pw
 
 
@@ -117,7 +118,7 @@ def render_hotspot_keyfile(cfg: Config, password: str | None = None) -> str:
     )
 
 
-def _write_secret(path: Path, text: str) -> bool:
+def write_keyfile(path: Path, text: str) -> bool:
     """Write a keyfile (mode 0600). Returns False when it already had this content."""
     try:
         if path.read_text() == text:
@@ -139,10 +140,10 @@ def apply_network(cfg: Config, run=subprocess.run, nm_dir: Path = NM_RUNTIME_DIR
     wifi_file = nm_dir / f"{WIFI_ID}.nmconnection"
     wifi_changed = False
     if cfg.wifi_ssid:
-        wifi_changed = _write_secret(wifi_file, render_wifi_keyfile(cfg))
+        wifi_changed = write_keyfile(wifi_file, render_wifi_keyfile(cfg))
     else:
         wifi_file.unlink(missing_ok=True)
-    _write_secret(nm_dir / f"{HOTSPOT_ID}.nmconnection", render_hotspot_keyfile(cfg))
+    write_keyfile(nm_dir / f"{HOTSPOT_ID}.nmconnection", render_hotspot_keyfile(cfg))
     run(["iw", "reg", "set", cfg.wifi_country])
     run(["hostnamectl", "set-hostname", cfg.hostname])
     run(["systemctl", "--no-block", "try-restart", "avahi-daemon.service"])

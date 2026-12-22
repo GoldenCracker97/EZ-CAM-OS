@@ -14,11 +14,12 @@ from pathlib import Path
 
 from .config import Config
 from .encoder import EncoderChoice
-from .paths import RENDER_NODE, RUN_DIR
+from .paths import PAGE_RUN_DIR, RENDER_NODE
+from .state import write_json_atomic
 from .twitch import source_url
 
-SYNC_DIR = RUN_DIR / "sync"
-SYNC_STATE = RUN_DIR / "sync.json"
+SYNC_DIR = PAGE_RUN_DIR / "sync"
+SYNC_STATE = PAGE_RUN_DIR / "sync.json"
 CAPTURE_S = 30
 # A reader lines sound and picture up only once the stream server's timing reports arrive (seen
 # after about 10 s through MediaMTX); earlier pairs are skipped.
@@ -120,9 +121,7 @@ def suggested_delay(offset_ms: int, current: int) -> int:
 
 
 def write_state(state: dict, path: Path = SYNC_STATE) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(state))
-    tmp.replace(path)
+    write_json_atomic(path, state)
 
 
 def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, state: Path = SYNC_STATE,

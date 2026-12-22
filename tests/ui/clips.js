@@ -23,8 +23,10 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok' : 'FAIL'} ${n
     check('an end before the start is refused', (await p.textContent('#clip_note')).includes('before the end')
       && await p.isDisabled('#clip_watch'));
     await p.fill('#clip_end', '00:00:40'); await p.click('#clip_watch');
-    check('Watch shows the clip in the page', await p.isVisible('#clip_video')
-      && (await p.getAttribute('#clip_video', 'src')).includes('/api/clip?'));
+    check('Watch asks for the clip', (await p.getAttribute('#clip_video', 'src')).includes('/api/clip?'));
+    await p.waitForTimeout(1000);                       // the sample server has no video: like a browser that can't play it
+    check('a clip the browser can\'t play says to download it', await p.isHidden('#clip_video')
+      && (await p.textContent('#clip_note')).includes('Press Download'));
   } finally {
     await b.close(); server.kill();
   }

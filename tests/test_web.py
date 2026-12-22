@@ -152,11 +152,26 @@ class FakeSystem:
         import ezcam.workspace as ws
         return ws.remove_job(self.workspace_queue(), self.workspace_sources(), job_id)
 
+    def save_settings(self, text):
+        from ezcam.configsource import apply_text
+        return apply_text(text, self.saved)
+
+    def save_camera_settings(self, camera, changes):
+        from ezcam.camctl import update_saved
+        update_saved(camera, changes, self.camera_controls_path())
+        return True
+
+    def delete_saved(self, names):
+        return self._delete(self.saved_dir(), names)
+
     def delete_recordings(self, names):
+        return self._delete(self.recordings_dir(), names)
+
+    def _delete(self, folder, names):
         deleted = 0
         for n in names:
             try:
-                (self.recordings_dir() / n).unlink()
+                (folder / n).unlink()
                 deleted += 1
             except FileNotFoundError:
                 pass
@@ -1702,7 +1717,7 @@ def test_http_redirects_to_https(fake):
     http = create_http_app(fake, create_app(fake))
     from werkzeug.test import Client
     r = Client(http).get("/recordings?x=1", headers={"Host": "192.168.1.50"})
-    assert r.status_code == 301 and r.headers["Location"] == "https://192.168.1.50/recordings?x=1"
+    assert r.status_code == 307 and r.headers["Location"] == "https://192.168.1.50/recordings?x=1"
 
 
 def test_hotspot_setup_stays_on_http(fake):
@@ -1761,8 +1776,8 @@ def test_lockout_after_five_wrong_passwords(fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
     c = app.test_client()
     me = {"REMOTE_ADDR": "192.168.1.20"}
-    for _ in range(5):
-        assert c.get("/api/status", headers=auth("wrong"), environ_base=me).status_code == 401
+    for n in range(5):
+        assert c.get("/api/status", headers=auth(f"wrong{n}"), environ_base=me).status_code == 401
     r = c.get("/api/status", headers=auth("wrong"), environ_base=me)
     assert r.status_code == 429 and r.get_data(as_text=True) == "Too many wrong passwords. Try again in 5 minutes."
     assert c.get("/api/status", headers=auth("right-one"), environ_base=me).status_code == 429   # even the right one
@@ -1776,11 +1791,11 @@ def test_correct_password_resets_the_count(fake):
     app = create_app(fake, guard=PasswordGuard(clock=lambda: 0.0))
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
     c = app.test_client()
-    for _ in range(4):
-        c.get("/api/status", headers=auth("wrong"))
+    for n in range(4):
+        c.get("/api/status", headers=auth(f"wrong{n}"))
     assert c.get("/api/status", headers=auth("right-one")).status_code == 200
-    for _ in range(4):
-        assert c.get("/api/status", headers=auth("wrong")).status_code == 401
+    for n in range(4):
+        assert c.get("/api/status", headers=auth(f"wrong{n}")).status_code == 401
     assert c.get("/api/status").status_code == 401                  # no password at all isn't a wrong one
 
 
@@ -1791,8 +1806,8 @@ def test_lockout_logged_once(fake, monkeypatch):
     app = web.create_app(fake, guard=web.PasswordGuard(clock=lambda: 0.0))
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
     c = app.test_client()
-    for _ in range(8):
-        c.get("/api/status", headers=auth("wrong"))
+    for n in range(8):
+        c.get("/api/status", headers=auth(f"wrong{n}"))
     assert [l for l in lines if "wrong page passwords" in l] == \
         ["Status page: 5 wrong page passwords from 127.0.0.1; blocked for 5 minutes"]
 

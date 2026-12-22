@@ -9,10 +9,13 @@ import time
 import zipfile
 from pathlib import Path
 
-from .config import Config, load_saved, parse, to_text
+from .config import KEYS, OWNER_ONLY_KEYS, Config, load_saved, parse, to_text
 
 SECRET_KEYS = ("wifi_password", "web_password", "stream_password", "ssh_password", "setup_hotspot_password",
                "twitch_stream_key", "twitch_client_secret", "streamlabs_token")
+# Never taken from a backup: passwords (it has none), what only the owner's file may set, and the
+# WiFi, whose name is no use without its password: a wrong one would take the box off the network.
+KEPT_KEYS = {*SECRET_KEYS, *OWNER_ONLY_KEYS, "wifi_ssid", "wifi_country", "wifi_band", "wifi_security"}
 OVERLAY_NAMES = ("logo.png", "brb.png", "brb.jpg")
 MAX_BYTES = 20 * 1024 * 1024
 FORMAT = 1
@@ -55,6 +58,25 @@ def make_backup(saved_config: Path, camera_controls: Path, overlays_dir: Path, v
     return buf.getvalue()
 
 
+def merge_backup(text: str, current: Config) -> Config:
+    """This box's settings with the backup's put in. Settings the backup doesn't mention (it is from
+    an older version) stay; ones this box doesn't know are ignored; bad values refuse the lot."""
+    given = {}
+    for line in text.splitlines():
+        key = line.split("=", 1)[0].strip().lower()
+        if "=" in line and key in KEYS and key not in KEPT_KEYS:
+            given[key] = line
+    lines = to_text(current).splitlines()
+    out = [given.pop(line.split("=", 1)[0].strip(), line) if "=" in line and not line.startswith("#") else line
+           for line in lines]
+    merged = parse("\n".join([*out, *given.values()]) + "\n")
+    before = parse(to_text(current)).warnings
+    bad = [w for w in merged.warnings if w not in before]
+    if bad:
+        raise BackupError("This backup has settings this box can't use: " + "; ".join(w.split(";")[0] for w in bad))
+    return dataclasses.replace(merged.config, **{k: getattr(current, k) for k in KEPT_KEYS})
+
+
 def read_backup(data: bytes) -> Backup:
     """Check a backup file; refuses anything that isn't one, or has settings the box can't use."""
     not_ours = BackupError("This file isn't an EZCam backup.")
@@ -82,7 +104,5 @@ def read_backup(data: bytes) -> Backup:
         if isinstance(e, BackupError):
             raise
         raise not_ours from e
-    bad = [w for w in parse(text).warnings if not w.startswith("Unknown setting")]   # newer settings: ignored
-    if bad:
-        raise BackupError("This backup has settings this box can't use: " + "; ".join(w.split(";")[0] for w in bad))
+    merge_backup(text, Config())                       # bad values: refused before anything else
     return Backup(text, controls, overlays, info)
