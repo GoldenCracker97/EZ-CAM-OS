@@ -38,3 +38,23 @@ def test_page_uses_a_stale_certificate_it_cannot_remake(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "RUN_DIR", tmp_path / "run")
     key, cert = main.certificate("kitchen")
     assert key == tmp_path / "run" / "tls-web" / "server.key" and cert.exists()
+
+
+def test_certificate_works_under_the_services_sandbox(tmp_path, monkeypatch):
+    """RestrictSUIDSGID=yes refuses any chmod that sets the set-group-ID bit (it broke v0.2.6's
+    first VM run: the stream server and the page both failed). The folder's own mode, made by
+    systemd-tmpfiles, must be left alone."""
+    import ezcam.tls as tls
+    real = tls.os.chmod
+    def sandboxed(path, mode, *a, **k):
+        if mode & 0o6000:
+            raise PermissionError(1, "Operation not permitted", str(path))
+        return real(path, mode, *a, **k)
+    monkeypatch.setattr(tls.os, "chmod", sandboxed)
+    d = tmp_path / "tls"
+    d.mkdir()
+    real(d, 0o2750)                                   # as systemd-tmpfiles leaves it
+    key, cert = ensure_certificate(d, "studio", [])
+    assert cert.exists() and oct(d.stat().st_mode)[-4:] == "2750"
+    key2, _ = ensure_certificate(tmp_path / "new", "studio", [])     # a folder it makes itself
+    assert key2.exists()

@@ -31,8 +31,11 @@ def ensure_certificate(directory: Path, hostname: str, addresses=(), run=subproc
     made_for = name_file.read_text().strip() if name_file.exists() else hostname
     if key.exists() and cert.exists() and key.stat().st_size and cert.stat().st_size and made_for == hostname:
         return key, cert
-    directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o2750)                # root writes; the status page (group ezcam-data) reads
+    # The folder's mode comes from systemd-tmpfiles (2750 root:ezcam-data, so new files take the
+    # group the status page reads). Never change it here: the services' sandbox
+    # (RestrictSUIDSGID) refuses the set-group-ID bit, and a plain chmod would drop it.
+    if not directory.exists():
+        directory.mkdir(parents=True, mode=0o750)
     names = [f"DNS:{hostname}.local"] + [f"IP:{a}" for a in addresses if a]
     result = run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
                   "-keyout", str(key), "-out", str(cert), "-subj", f"/CN={hostname}.local",
