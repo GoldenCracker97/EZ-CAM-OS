@@ -188,6 +188,10 @@ class System:
         self._sync_thread.start()
         return True
 
+    def camera_controls_path(self) -> Path:
+        from ..camctl import STORE
+        return STORE
+
     def overlays_dir(self) -> Path:
         return OVERLAYS_DIR
 

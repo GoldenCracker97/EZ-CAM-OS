@@ -1,3 +1,4 @@
+import io
 import base64
 import struct
 import time
@@ -117,6 +118,9 @@ class FakeSystem:
 
     def start_sync(self, cfg):
         return False
+
+    def camera_controls_path(self):
+        return self.tmp / "camera-controls.json"
 
     def overlays_dir(self):
         d = self.tmp / "overlays"
@@ -1868,3 +1872,49 @@ def test_clip_rejects_bad_ranges(client, fake):
                f"stream={s['id']}&start=0&end=9999", "stream=nope&start=0&end=10", f"stream={s['id']}&start=a&end=10",
                f"stream={s['id']}&start=0&end=7201"):
         assert client.get("/api/clip?" + qs, headers={"Host": "192.168.1.50"}).status_code == 400, qs
+
+
+# ---------- backup and restore, without passwords (v0.2.6) ----------
+
+def _upload(client, data, **form):
+    return client.post("/api/restore", data={"backup": (io.BytesIO(data), "b.zip"), **form},
+                       content_type="multipart/form-data", headers={"Host": "192.168.1.50"})
+
+
+def test_backup_download_has_no_passwords(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="wifi-secret-1", hostname="studio",
+                                           stream_password="stream-secret-1")))
+    r = client.get("/api/backup", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 200 and r.headers["Content-Type"] == "application/zip"
+    assert 'filename="ezcam-backup-studio-' in r.headers["Content-Disposition"]
+    assert b"wifi-secret-1" not in r.data and b"stream-secret-1" not in r.data
+
+
+def test_restore_previews_then_applies_and_keeps_passwords(client, fake):
+    from ezcam.backup import make_backup
+    other = fake.tmp / "other"
+    other.mkdir()
+    (other / "ezcam.conf").write_text(to_text(Config(wifi_ssid="Home", hostname="kitchen", video_bitrate_mbps=20,
+                                                     wifi_password="old-box-wifi")))
+    (other / "ov").mkdir()
+    (other / "ov" / "logo.png").write_bytes(b"\\x89PNGlogo")
+    data = make_backup(other / "ezcam.conf", other / "none.json", other / "ov", version="v0.2.6")
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="this-box-wifi", stream_password="keep-me-123")))
+    r = _upload(client, data)
+    assert r.status_code == 200
+    preview = r.get_json()
+    assert set(preview["changes"]) == {"hostname", "video_bitrate_mbps"} and "logo" in " ".join(preview["files"])
+    assert load_saved(fake.saved).config.hostname == "ezcam"                 # nothing changed yet
+    r = _upload(client, data, confirm="1")
+    assert r.status_code == 200 and r.get_json()["ok"]
+    c = load_saved(fake.saved).config
+    assert (c.hostname, c.video_bitrate_mbps) == ("kitchen", 20)
+    assert (c.wifi_password, c.stream_password) == ("this-box-wifi", "keep-me-123")   # the box's own
+    assert (fake.overlays_dir() / "logo.png").read_bytes() == b"\\x89PNGlogo"
+
+
+def test_restore_refuses_a_bad_file(client, fake):
+    before = fake.saved.read_text() if fake.saved.exists() else None
+    r = _upload(client, b"not a zip", confirm="1")
+    assert r.status_code == 400 and "isn't an EZCam backup" in r.get_json()["error"]
+    assert (fake.saved.read_text() if fake.saved.exists() else None) == before

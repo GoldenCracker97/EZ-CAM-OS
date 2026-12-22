@@ -49,6 +49,7 @@ DISRUPTIVE_BUTTONS = {
     "workspace_start": (WORKSPACE_NOTE, EFFECTS["workspace"]),
     "sync_apply": (PIPELINE_NOTE, EFFECTS["pipeline"]),
     "camera_framerate": (PIPELINE_NOTE, EFFECTS["pipeline"]),
+    "restore": (PIPELINE_NOTE, EFFECTS["pipeline"]),
 }
 
 
@@ -114,6 +115,10 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
         mark_restart_asked()
     if "stream" in actions or "ssh" in actions:      # stream ports or SSH change what the firewall lets in
         run(["systemctl", "--no-block", "restart", "ezcam-firewall.service"])
+    if "stream" in actions or "network" in actions:  # stream ports or the box's name: announce them again
+        from .discovery import publish
+
+        publish(cfg)
     if "network" in actions:
         from .network import apply_network
 

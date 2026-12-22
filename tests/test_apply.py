@@ -127,3 +127,13 @@ def test_port_changes_reload_the_firewall():
     calls = []
     run_actions(["pipeline"], Config(), run=lambda a, **k: calls.append(a))
     assert ["systemctl", "--no-block", "restart", "ezcam-firewall.service"] not in calls
+
+
+def test_stream_or_name_changes_announce_the_box_again(tmp_path, monkeypatch):
+    import ezcam.discovery
+    f = tmp_path / "svc"
+    monkeypatch.setattr(ezcam.discovery, "SERVICE_FILE", f)
+    run_actions(["pipeline"], Config(), run=lambda a, **k: None)
+    assert not f.exists()
+    run_actions(["stream"], Config(stream_password="Pw-1234567890", stream_encryption=True), run=lambda a, **k: None)
+    assert "<port>8322</port>" in f.read_text()

@@ -20,8 +20,10 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from markupsafe import Markup, escape
 
 from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect
+from ..backup import MAX_BYTES as MAX_BACKUP, SECRET_KEYS, BackupError, make_backup, read_backup
 from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, load_saved, make_password, parse, to_text
 from ..configsource import apply_text
+from ..state import read_json, write_bytes_atomic, write_json_atomic
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
@@ -400,6 +402,54 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if result["ok"]:
             event("A new setup hotspot password was made on the status page")
         return jsonify({"ok": result["ok"], "warnings": result.get("warnings", [])}), 200 if result["ok"] else 400
+
+    @app.get("/api/backup")
+    def api_backup():
+        """Settings, camera picture settings and overlay pictures; never a password, key or token."""
+        cfg = config()
+        data = make_backup(system.saved_config_path(), system.camera_controls_path(), system.overlays_dir(),
+                           system.version())
+        name = f"ezcam-backup-{cfg.hostname}-{time.strftime('%Y-%m-%d')}.zip"
+        return Response(data, 200, {"Content-Disposition": f'attachment; filename="{name}"',
+                                    "Cache-Control": "no-store"}, mimetype="application/zip")
+
+    @app.post("/api/restore")
+    def api_restore():
+        """Upload a backup: first a list of what would change, then (confirm=1) apply it, keeping
+        this box's own passwords and keys."""
+        upload = request.files.get("backup")
+        if upload is None:
+            return jsonify({"ok": False, "error": "Choose a backup file."}), 400
+        try:
+            b = read_backup(upload.read(MAX_BACKUP + 1))
+        except BackupError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        current = config()
+        restored = parse(b.settings_text).config
+        merged = dataclasses.replace(restored, **{k: getattr(current, k) for k in SECRET_KEYS})
+        changes = sorted(f.name for f in dataclasses.fields(Config) if getattr(merged, f.name) != getattr(current, f.name))
+        files = [f"overlay picture {n}" for n in sorted(b.overlays)] + (["camera picture settings"] if b.camera_controls else [])
+        if request.form.get("confirm") != "1":
+            return jsonify({"ok": True, "changes": changes, "files": files, "made": b.info.get("made"),
+                            "version": b.info.get("version")})
+        effect = EFFECTS["pipeline"] if (changes or files) else None
+        refused = live_confirm_needed(effect, {"confirm_live": request.form.get("confirm_live") == "1"})
+        if refused:
+            return refused
+        for name, data in b.overlays.items():
+            write_bytes_atomic(system.overlays_dir() / name, data, mode=0o664)
+        if b.camera_controls:
+            kept = read_json(system.camera_controls_path(), {})
+            write_json_atomic(system.camera_controls_path(), {**kept, **b.camera_controls})
+        result = apply_text(to_text(merged), system.saved_config_path())
+        actions = actions_for(result.changed)
+        if (b.overlays or b.camera_controls) and "pipeline" not in actions:
+            actions.append("pipeline")                  # the stream picks up the pictures and camera settings
+        if actions:
+            system.run_actions(actions, result.config)
+        event("Settings restored from a backup on the status page"
+              + (": " + ", ".join(changes) if changes else " (no setting changed)"))
+        return jsonify({"ok": True, "changes": changes, "warnings": result.warnings})
 
     @app.get("/api/stream-address")
     def api_stream_address():

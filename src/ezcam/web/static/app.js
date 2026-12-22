@@ -1223,3 +1223,38 @@ if ($("card-clip")) {
   loadClipStreams();
   setInterval(loadClipStreams, 60000);
 }
+
+
+// ---------- backup and restore (no passwords) ----------
+if ($("restore_file")) {
+  const send = async (confirmIt, confirmLive) => {
+    const form = new FormData();
+    form.append("backup", $("restore_file").files[0]);
+    if (confirmIt) form.append("confirm", "1");
+    if (confirmLive) form.append("confirm_live", "1");
+    const r = await rawFetch("/api/restore", {method: "POST", body: form});
+    return [r.status, await r.json().catch(() => ({}))];
+  };
+  $("restore_file").addEventListener("change", async () => {
+    $("restore_preview").hidden = true;
+    if (!$("restore_file").files.length) return;
+    const [status, d] = await send(false);
+    if (status !== 200) { $("restore_result").textContent = ""; alert(d.error || "That file couldn't be read."); return; }
+    const parts = [];
+    parts.push(d.changes.length ? "Settings that change: " + d.changes.join(", ") + "." : "No setting changes.");
+    if (d.files.length) parts.push("Also restores: " + d.files.join(", ") + ".");
+    parts.push("Passwords stay as they are on this box.");
+    $("restore_list").textContent = (d.made ? `Backup from ${d.made}. ` : "") + parts.join(" ");
+    $("restore_preview").hidden = false;
+  });
+  $("restore_cancel").addEventListener("click", () => { $("restore_file").value = ""; $("restore_preview").hidden = true; });
+  $("restore_apply").addEventListener("click", async () => {
+    let [status, d] = await send(true);
+    if (status === 409 && d.confirm) {
+      if (!confirm(`You're live. This will ${d.confirm}. Continue?`)) return;
+      [status, d] = await send(true, true);
+    }
+    $("restore_result").textContent = d.ok ? "Restored." : (d.error || "Not restored.");
+    if (d.ok) { $("restore_file").value = ""; setTimeout(() => { $("restore_preview").hidden = true; refresh(); }, 1500); }
+  });
+}

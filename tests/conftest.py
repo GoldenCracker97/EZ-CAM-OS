@@ -2,41 +2,17 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def no_system_journal(monkeypatch, tmp_path):
-    """Timeline events must never reach the journal of the machine running the tests."""
-    from ezcam import events
-
-    monkeypatch.setattr(events, "JOURNAL_SOCKET", str(tmp_path / "no-journal-here"))
-
-
-@pytest.fixture(autouse=True)
-def no_real_run_dir(monkeypatch, tmp_path):
-    """The stream runner's state files must never land in the real /run (CI is not root)."""
-    from ezcam import runner
-
-    monkeypatch.setattr(runner, "HWDECODE_STATE", tmp_path / "hwdecode.json")
-    monkeypatch.setattr(runner, "EXTRAS_STATE", tmp_path / "extras.json")
-    monkeypatch.setattr(runner, "BRB_STATE", tmp_path / "brb.json")
-    monkeypatch.setattr(runner, "FPS_LIMIT", tmp_path / "fps_limit.json")
-    monkeypatch.setattr(runner, "HEVC_SLOW", tmp_path / "hevc_slow.json")
-    monkeypatch.setattr(runner, "ENCODER_KEPT", tmp_path / "encoder-kept.json")
-    monkeypatch.setattr(runner, "RESTART_ASKED", tmp_path / "restart-asked.json")
-    from ezcam import apply
-    monkeypatch.setattr(apply, "RESTART_ASKED", tmp_path / "restart-asked.json")
-
-
-@pytest.fixture(autouse=True)
-def no_real_workspace_mark(monkeypatch, tmp_path):
-    """The Workspace's busy mark must never be read from or written to the real /run."""
-    from ezcam import workspace
-
-    monkeypatch.setattr(workspace, "WORKSPACE_BUSY", tmp_path / "workspace-busy.json")
-
-
-@pytest.fixture(autouse=True)
-def no_real_live_files(monkeypatch, tmp_path):
-    """Live status and live periods stay in the test's own folder."""
-    from ezcam import live
-
-    monkeypatch.setattr(live, "LIVE_STATE", tmp_path / "live.json")
-    monkeypatch.setattr(live, "LIVE_PERIODS", tmp_path / "live-periods.json")
+def _no_real_box_files(tmp_path, monkeypatch):
+    """Tests never touch the real box folders (/run/ezcam, /data, /etc/avahi): state left there by
+    one test (a 'Workspace busy' mark, say) would change what later tests, or this machine, do."""
+    import ezcam.apply
+    import ezcam.discovery
+    import ezcam.runner
+    import ezcam.workspace
+    box = tmp_path / "_box"
+    monkeypatch.setattr(ezcam.discovery, "SERVICE_FILE", box / "avahi" / "ezcam.service")
+    monkeypatch.setattr(ezcam.apply, "RESTART_ASKED", box / "restart-asked.json")
+    for name in ("RESTART_ASKED", "EXTRAS_STATE", "HWDECODE_STATE", "ENCODER_KEPT", "ENCODER_CACHE", "FPS_LIMIT"):
+        if hasattr(ezcam.runner, name):
+            monkeypatch.setattr(ezcam.runner, name, box / name.lower())
+    monkeypatch.setattr(ezcam.workspace, "WORKSPACE_BUSY", box / "workspace-busy.json")
