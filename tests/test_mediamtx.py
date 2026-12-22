@@ -224,3 +224,11 @@ def test_camera_path_is_unchanged_by_the_preview():
     t = render_config(Config(), "/k", "/c")
     camera = t[t.index("  camera:\n"):t.index("  preview:\n")]
     assert "runOnDemand" not in camera and "    source: publisher\n" in camera
+
+
+def test_playback_only_on_the_box():
+    from ezcam.config import Config
+    y = render_config(Config(), "k", "c", data_ok=True)
+    assert "playback: true\n" in y and "playbackAddress: 127.0.0.1:9996\n" in y
+    own = y.split("# Who may watch.")[0]                 # the box's own user (127.0.0.1 only)
+    assert "- action: playback" in own and "- action: playback" not in y.split("# Who may watch.")[1]

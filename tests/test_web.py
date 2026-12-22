@@ -1824,3 +1824,47 @@ def test_old_default_still_warns_and_can_be_replaced(client, fake):
     assert r.status_code == 200
     new = load_saved(fake.saved).config.setup_hotspot_password
     assert len(new) == 10 and new != "ezcamsetup"
+
+
+# ---------- clips from recordings (v0.2.6) ----------
+
+def _stream(fake, start_ts=1_766_311_200.0, seconds=600):
+    fake.recs = [{"name": "2025-12-21_10-00-00-000000.mp4", "start": "2025-12-21 10:00:00", "start_ts": start_ts,
+                  "end": start_ts + seconds, "size": 1000, "current": False, "live": False}]
+    return {"id": "2025-12-21_10-00-00-000000", "start_ts": start_ts, "seconds": seconds}
+
+
+def test_clip_forwards_the_time_range(client, fake, monkeypatch):
+    import ezcam.web as web
+    s = _stream(fake)
+    seen = {}
+
+    class Upstream:
+        status = 200
+        headers = {"Content-Type": "video/mp4"}
+        def read(self, n=-1):
+            data, self._d = getattr(self, "_d", b"MP4DATA"), b""
+            return data
+        def close(self): pass
+
+    def opener(url, timeout=0):
+        seen["url"] = url
+        return Upstream()
+    monkeypatch.setattr(web, "open_playback", opener)
+    r = client.get(f"/api/clip?stream={s['id']}&start=60&end=180&download=1", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 200 and r.data == b"MP4DATA" and r.headers["Content-Type"] == "video/mp4"
+    from urllib.parse import parse_qs, urlparse
+    u = urlparse(seen["url"])
+    q = parse_qs(u.query)
+    assert u.netloc == "127.0.0.1:9996" and u.path == "/get" and q["path"] == ["camera"] and q["format"] == ["mp4"]
+    import datetime as dt
+    assert dt.datetime.fromisoformat(q["start"][0]).timestamp() == s["start_ts"] + 60 and q["duration"] == ["120"]
+    assert 'attachment; filename="clip-' in r.headers["Content-Disposition"]
+
+
+def test_clip_rejects_bad_ranges(client, fake):
+    s = _stream(fake)
+    for qs in (f"stream={s['id']}&start=200&end=100", f"stream={s['id']}&start=-5&end=10",
+               f"stream={s['id']}&start=0&end=9999", "stream=nope&start=0&end=10", f"stream={s['id']}&start=a&end=10",
+               f"stream={s['id']}&start=0&end=7201"):
+        assert client.get("/api/clip?" + qs, headers={"Host": "192.168.1.50"}).status_code == 400, qs

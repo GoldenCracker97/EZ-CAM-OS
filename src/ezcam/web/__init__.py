@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import datetime
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
-import urllib.parse
-import logging
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
@@ -52,7 +54,7 @@ def page_view(user_agent: str, cookie: str | None) -> str:
 TAB_CARDS = {
     "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
     "camera": ["devices", "video", "picture", "extras"],
-    "recordings": ["storage", "recording"],
+    "recordings": ["storage", "clip", "recording"],
     "workspace": ["workspace", "saved"],          # desktop only: the phone page has no room for it
     "system": ["update", "wifi", "protection", "box", "twitch", "live", "restart", "stability", "logs"],
 }
@@ -61,7 +63,7 @@ DESKTOP_ONLY_TABS = {"workspace"}
 CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
                "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
                "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
-               "storage": "Recordings", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
+               "storage": "Recordings", "clip": "Clips", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
                "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch", "live": "When live",
                "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
@@ -90,6 +92,15 @@ UPDATE_RETRY_S = 600          # a release whose files CI has not attached yet is
 def quiet_request_log() -> None:
     """Keep per-request lines (the page polls every 2 s) out of the box's logs."""
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
+
+
+PLAYBACK = "http://127.0.0.1:9996"
+CLIP_MAX_S = 2 * 3600                       # a clip is at most two hours
+
+
+def open_playback(url: str, timeout: float = 30):
+    """The stream server's playback answer (a stream to forward); its own function for the tests."""
+    return urllib.request.urlopen(url, timeout=timeout)
 
 
 class PasswordGuard:
@@ -702,6 +713,39 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
 
     def streams() -> list[dict]:
         return group_streams([r for r in system.recordings() if "start_ts" in r])
+
+    @app.get("/api/clip")
+    def api_clip():
+        """Watch or download part of a recording: the stream server cuts it from the recording
+        files without re-encoding, and the page forwards it (same password, HTTPS)."""
+        stream = next((s for s in streams() if s["id"] == request.args.get("stream")), None)
+        try:
+            start, end = float(request.args.get("start", "")), float(request.args.get("end", ""))
+        except ValueError:
+            stream = None
+        if stream is None or not (0 <= start < end <= stream["seconds"] + 1) or end - start > CLIP_MAX_S:
+            return jsonify({"ok": False, "error": "Choose a start and end inside the recording (at most 2 hours)."}), 400
+        at = datetime.datetime.fromtimestamp(stream["start_ts"] + start).astimezone()
+        query = urllib.parse.urlencode({"path": "camera", "start": at.isoformat(), "duration": f"{end - start:g}",
+                                        "format": "mp4"})
+        try:
+            upstream = open_playback(f"{PLAYBACK}/get?{query}")
+        except (OSError, ValueError):
+            return jsonify({"ok": False, "error": "The recording couldn't be read for that time."}), 502
+
+        def body():
+            try:
+                while True:
+                    chunk = upstream.read(256 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                upstream.close()
+        headers = {"Cache-Control": "no-store"}
+        if request.args.get("download") == "1":
+            headers["Content-Disposition"] = f'attachment; filename="clip-{at.strftime("%Y-%m-%d_%H-%M-%S")}-{end - start:g}s.mp4"'
+        return Response(body(), 200, headers, mimetype="video/mp4")
 
     @app.get("/api/workspace")
     def api_workspace():

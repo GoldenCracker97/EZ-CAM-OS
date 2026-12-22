@@ -113,6 +113,7 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "    permissions:\n"
         "      - action: publish\n"
         "      - action: api\n"
+        "      - action: playback\n"    # clips from the recordings, asked for by the status page
         "  # Who may watch.\n"
         f"{viewers}"
         "    ips: []\n"
@@ -121,6 +122,10 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "\n"
         "api: true\n"
         "apiAddress: 127.0.0.1:9997\n"
+        "\n"
+        "# Clips from the recordings, for the status page only (it forwards them).\n"
+        "playback: true\n"
+        "playbackAddress: 127.0.0.1:9996\n"
         "\n"
         "rtsp: true\n"
         # UDP ports only serve outside RTSP viewers; the box's own FFmpeg publishes over TCP.

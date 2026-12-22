@@ -1173,3 +1173,53 @@ $("make_hotspot_password").addEventListener("click", async () => {
     if (r.ok) refresh();
   } catch (e) { /* the next refresh shows the state */ }
 });
+
+
+// ---------- Clips: watch or download part of a recording ----------
+if ($("card-clip")) {
+  let clipStreams = [];
+  const clipRange = () => {
+    const s = clipStreams.find((x) => x.id === $("clip_stream").value);
+    const a = parseHms($("clip_start").value), b = parseHms($("clip_end").value);
+    if (!s) return {error: "No finished recordings yet."};
+    if (!(a >= 0 && b > a && b <= s.seconds + 1)) return {error: "Choose a start before the end, inside the recording."};
+    if (b - a > 7200) return {error: "A clip can be at most 2 hours."};
+    return {url: `/api/clip?stream=${encodeURIComponent(s.id)}&start=${a}&end=${b}`};
+  };
+  const clipUpdate = () => {
+    const r = clipRange();
+    $("clip_note").textContent = r.error || "";
+    $("clip_download").href = r.url ? r.url + "&download=1" : "#";
+    $("clip_download").classList.toggle("disabled", !r.url);
+    $("clip_watch").disabled = !r.url;
+  };
+  async function loadClipStreams() {
+    try {
+      const w = await (await fetch("/api/workspace")).json();
+      const picked = $("clip_stream").value;
+      clipStreams = w.streams || [];
+      $("clip_stream").replaceChildren(...(clipStreams.length ? clipStreams.map((s) => Object.assign(
+        document.createElement("option"), {value: s.id, textContent: `${s.start} (${fmtDur(s.seconds)})`}))
+        : [Object.assign(document.createElement("option"), {value: "", textContent: "No finished recordings yet"})]));
+      if (picked && clipStreams.some((s) => s.id === picked)) $("clip_stream").value = picked;
+      else { const s = clipStreams[0]; $("clip_start").value = hms(0); $("clip_end").value = hms(s ? Math.min(s.seconds, 60) : 0); }
+    } catch (e) { /* tried again with the recordings list */ }
+    clipUpdate();
+  }
+  $("clip_stream").addEventListener("change", () => {
+    const s = clipStreams.find((x) => x.id === $("clip_stream").value);
+    $("clip_start").value = hms(0); $("clip_end").value = hms(s ? Math.min(s.seconds, 60) : 0); clipUpdate();
+  });
+  $("clip_start").addEventListener("input", clipUpdate);
+  $("clip_end").addEventListener("input", clipUpdate);
+  $("clip_download").addEventListener("click", (e) => { if (!clipRange().url) e.preventDefault(); });
+  $("clip_watch").addEventListener("click", () => {
+    const r = clipRange();
+    if (!r.url) return;
+    $("clip_video").hidden = false;
+    $("clip_video").src = r.url;
+    $("clip_video").play().catch(() => {});
+  });
+  loadClipStreams();
+  setInterval(loadClipStreams, 60000);
+}
