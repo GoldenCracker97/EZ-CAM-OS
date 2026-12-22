@@ -32,4 +32,6 @@ SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
 
 **Releases:** publish a GitHub release with a new `vX.Y.Z` tag on `main`. CI then attaches the installer ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`), about 20 minutes later.
 
+**Preview check.** `node tests/ui/preview.js` plays a stand-in camera through the real stream server and the status page in a browser (run `scripts/fetch-mediamtx.sh` once first).
+
 **README pictures.** `node tests/ui/screenshots.js` retakes them from the sample status page (sample data only; the preview shows the silhouette in `tests/ui/assets/sample-preview.png`).

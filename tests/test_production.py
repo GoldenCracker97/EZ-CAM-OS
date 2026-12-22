@@ -295,9 +295,3 @@ def test_installer_finishes_when_the_hotspot_password_cannot_be_read(tmp_path):
         def mount(self, dev, d, ro): return False
         def unmount(self, d): raise AssertionError("never mounted")
     assert ensure_box_hotspot_password("/dev/sda4", Broken(), tmp_path / "mnt") == ""
-
-
-def test_embedded_preview_offers_its_own_tab(tmp_path):
-    page = create_app(FakeSystem(tmp_path)).test_client().get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    box = page[page.index('id="preview_box"'):page.index("For sound, press the speaker")]
-    assert "<iframe" in box and "No picture?" in box and 'href="https://192.168.1.50:8889/preview"' in box

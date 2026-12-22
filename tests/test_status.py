@@ -87,10 +87,10 @@ def test_audio_fallback_note():
 
 def test_stream_address_and_preview_follow_security_settings():
     s = summary(cfg=Config(hostname="cam"))
-    assert s["stream_url"] == "rtsp://cam.local:8554/camera" and s["preview_embedded"] is True
+    assert s["stream_url"] == "rtsp://cam.local:8554/camera"
     s = summary(cfg=Config(hostname="cam", stream_password="My-Stream_Pass.1", stream_encryption=True))
     assert s["stream_url"] == "rtsps://ezcam:PASSWORD@cam.local:8322/camera"
-    assert s["preview_embedded"] is False and "My-Stream_Pass.1" not in str(s)
+    assert "My-Stream_Pass.1" not in str(s)
 
 
 def test_security_notes():

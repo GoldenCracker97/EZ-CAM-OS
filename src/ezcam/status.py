@@ -201,7 +201,6 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "srt_note": srt_off_reason(cfg),
         "stream_protected": bool(cfg.stream_password),
         "stream_encrypted": cfg.stream_encryption,
-        "preview_embedded": not (cfg.stream_password or cfg.stream_encryption),
         "security_notes": security_notes(cfg),
         "camera_status": camera_status,
         "camera_label": CAMERA_LABELS[camera_status],

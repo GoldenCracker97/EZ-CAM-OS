@@ -112,14 +112,9 @@ done
 [[ "$reply" == "RTSP/1.0 401 Unauthorized" ]] || { echo "FAIL: encrypted stream port did not refuse a viewer without the password (got: $reply)"; fail=1; }
 plain=$(printf 'OPTIONS rtsp://127.0.0.1:18554/camera RTSP/1.0\r\nCSeq: 1\r\n\r\n' | timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18554 && cat >&3 && head -c 8 <&3' 2>/dev/null || true)
 [[ -z "$plain" ]] || { echo "FAIL: the unencrypted stream port still answers"; fail=1; }
-# The preview port must ask for the stream password too, and accept the right one: the stream
-# itself and the page's preview with sound.
-for p in camera preview; do
-  preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/$p/ || true)
-  [[ "$preview" == 401 ]] || { echo "FAIL: the preview port did not ask for the stream password on /$p (got: $preview)"; fail=1; }
-  preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -u 'ezcam:Smoke-Test_1.pw' https://127.0.0.1:18889/$p/ || true)
-  [[ "$preview" == 200 ]] || { echo "FAIL: the preview port refused the right stream password on /$p (got: $preview)"; fail=1; }
-done
+# The preview's own port answers on the box only: browsers get the picture through the page.
+preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/preview/ || true)
+[[ "$preview" == 000 ]] || { echo "FAIL: the preview port answers from outside (got: $preview)"; fail=1; }
 # The boot partition must not be mounted while the box runs (the updater opens it itself).
 if curl -sk -m 30 https://127.0.0.1:18443/api/logs/download | grep -E "(boot|efi)\.(auto)?mount"; then
   echo "FAIL: the system mounted the boot partition by itself"; fail=1
@@ -172,6 +167,23 @@ codecs=$(timeout 60 ffprobe -v error -rtsp_transport tcp -show_entries stream=co
   "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/preview" | sort | tr '\n' ' ' || true)
 echo "    preview with sound: $codecs"
 [[ "$codecs" == *h264* && "$codecs" == *opus* ]] || { echo "FAIL: the preview with sound did not start"; exit 1; }
+# And through the page, as a browser gets it: an offer in, the stream server's answer with the
+# picture and the sound out. The box logs in to the protected stream itself.
+offer=$(python3 - <<'PY'
+import json
+head = ["v=0", "o=- 1 1 IN IP4 0.0.0.0", "s=-", "t=0 0", "a=group:BUNDLE 0 1", "a=ice-ufrag:abcd", "a=ice-pwd:" + "a" * 24,
+        "a=fingerprint:sha-256 " + ":".join(["AB"] * 32), "a=setup:actpass"]
+def part(kind, pt, mid, codec, *more):
+    return [f"m={kind} 9 UDP/TLS/RTP/SAVPF {pt}", "c=IN IP4 0.0.0.0", "a=rtcp-mux", f"a=mid:{mid}", "a=recvonly",
+            f"a=rtpmap:{pt} {codec}", *more]
+video = part("video", 96, 0, "H264/90000", "a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f")
+audio = part("audio", 111, 1, "opus/48000/2", "a=fmtp:111 minptime=10;useinbandfec=1")
+print(json.dumps({"sdp": "\r\n".join(head + video + audio) + "\r\n"}))
+PY
+)
+answer=$(curl -sk -m 30 -H 'Content-Type: application/json' --data "$offer" https://127.0.0.1:18443/api/preview || true)
+echo "    preview through the page: $(jq -r '.error // (.sdp | [scan("(?m)^m=[a-z]+ [0-9]+")] | join(", "))' <<<"$answer")"
+jq -e '.ok and (.sdp | test("(?m)^m=video 9 ")) and (.sdp | test("(?m)^m=audio 9 "))' <<<"$answer" >/dev/null || { echo "FAIL: the page could not start the preview: $answer"; exit 1; }
 (( $(timeline | grep -c "Stream starting" || true) == starts_before )) || { echo "FAIL: the preview restarted the stream"; exit 1; }
 # A viewer was connected for 15 minutes, so the backup recording ran.
 recs=$(curl -sk -m 10 https://127.0.0.1:18443/api/recordings | jq '[.files[] | select(.size > 0)] | length')

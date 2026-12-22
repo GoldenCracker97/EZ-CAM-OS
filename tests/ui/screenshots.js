@@ -10,10 +10,10 @@ const frame = 'data:image/png;base64,' + fs.readFileSync(require('path').join(__
   await new Promise((r) => setTimeout(r, 2500));
   const b = await chromium.launch();
   const fakePreview = async (p) => p.evaluate((src) => {
-    for (const f of document.querySelectorAll('.preview iframe')) {
-      const img = document.createElement('img'); img.src = src; img.style.width = '100%'; img.style.display = 'block';
-      f.replaceWith(img);
-    }
+    document.querySelector('#preview_note').hidden = true;
+    clearInterval(previewTimer); previewTick = () => {};
+    const img = document.createElement('img'); img.src = src; img.style.width = '100%'; img.style.display = 'block';
+    document.querySelector('#preview_video').replaceWith(img);
   }, frame);
   let p = await b.newPage({viewport: {width: 1360, height: 860}, deviceScaleFactor: 2});
   await p.addInitScript(() => localStorage.setItem('ezcam_nudge_until', String(Date.now() + 864e5)));  // README pictures: no reminder banner

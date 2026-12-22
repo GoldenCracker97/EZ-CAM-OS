@@ -29,9 +29,9 @@ The stream address changes with these settings. The status page always shows the
 
 **Copy** on the status page gives the address with your password inside. Anyone who can open the status page can copy it, so set a page password if others use your network. Keep `rtsp_transport=tcp` in the FFmpeg Options.
 
-With a password or encryption on, the status page's preview opens in its own tab instead of being embedded. The preview is HTTPS like the page, with the same certificate.
+The status page's preview needs only the page's own login, never the stream password: the box logs in to the stream for you. So whoever can open the status page can see the camera. The picture is always encrypted on its way to the browser.
 
-The preview has its own sound: browsers can't play the stream's AAC sound, so while someone watches the preview the box makes a copy of the picture with the sound in Opus (about 1% of the processor). It stops about 15 seconds after the last preview closes, needs the same stream password, and never touches the stream that Streamlabs, OBS, SRT and recordings get.
+The preview has its own sound: browsers can't play the stream's AAC sound, so while someone watches the preview the box makes a copy of the picture with the sound in Opus (about 1% of the processor). It stops about 15 seconds after the last preview closes, and never touches the stream that Streamlabs, OBS, SRT and recordings get.
 
 The **Passwords** card on the **System** tab lists which of these are still open, and a dot on the tab shows that something is.
 

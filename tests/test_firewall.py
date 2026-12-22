@@ -23,7 +23,7 @@ def test_default_drop_and_basics():
 def test_ports_follow_settings():
     plain = render_rules(Config(), hotspot=False)
     assert 8554 in _ports(plain, "tcp") and 8322 not in _ports(plain, "tcp")
-    assert {8000, 8001, 8890, 8189} <= _ports(plain, "udp") and 8889 in _ports(plain, "tcp")
+    assert {8000, 8001, 8890, 8189} <= _ports(plain, "udp") and 8889 not in _ports(plain, "tcp")   # only the page asks there
     assert 22 not in _ports(plain, "tcp") and 67 not in _ports(plain, "udp")
     enc = render_rules(Config(stream_password="Pw-1234567890", stream_encryption=True), hotspot=False)
     assert 8322 in _ports(enc, "tcp") and 8554 not in _ports(enc, "tcp") and {8004, 8005} <= _ports(enc, "udp")

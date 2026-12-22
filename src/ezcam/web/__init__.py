@@ -28,6 +28,7 @@ from ..state import write_bytes_atomic
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
+from ..preview import PreviewError, webrtc_answer
 from ..recordings import estimate, group_streams
 from .. import workspace as ws
 from ..report import ROWS as REPORT_ROWS, format_report
@@ -160,7 +161,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
 
     @app.after_request
     def add_security_headers(response):
-        return security_headers(response, bare_host())
+        return security_headers(response)
     app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
     sample: dict = {"prev": None}
@@ -235,8 +236,6 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
                                tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
-                               preview_url=f"https://{bare_host()}:8889/preview",
-                               preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password), page_protected=bool(cfg.web_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
                                version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
@@ -786,6 +785,22 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     def streams() -> list[dict]:
         return group_streams([r for r in system.recordings() if "start_ts" in r])
 
+    @app.post("/api/preview")
+    def api_preview():
+        """Start the live preview in the browser: its WebRTC offer in, the stream server's answer
+        out. The page's login is the only one needed; the box logs in to the stream itself."""
+        data = request.get_json(silent=True)
+        offer = data.get("sdp") if isinstance(data, dict) else None
+        if not isinstance(offer, str) or not offer.startswith("v=0") or len(offer) > 65536:
+            return jsonify({"ok": False, "error": "Not a preview request"}), 400
+        try:
+            answer = webrtc_answer(config(), offer)
+        except PreviewError as e:
+            return jsonify({"ok": False, "error": str(e)}), 415 if e.final else 503
+        r = jsonify({"ok": True, "sdp": answer})
+        r.headers["Cache-Control"] = "no-store"
+        return r
+
     @app.get("/api/clip")
     def api_clip():
         """Watch or download part of a recording: the stream server cuts it from the recording
@@ -1004,13 +1019,13 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     return app
 
 
-def security_headers(response, host: str):
+def security_headers(response):
     """Browser protections on every answer: only this page's own scripts run, no other site can
     frame it, and the browser gets no camera, microphone or location access from it."""
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
         "media-src 'self' blob:; connect-src 'self'; "
-        f"frame-src https://{host}:8889; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        "frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"

@@ -38,6 +38,7 @@ function showTab(name, remember = true) {
     $("panel-" + t).hidden = t !== t0;
   }
   document.body.dataset.tab = t0;
+  if (typeof previewTick === "function" && window.lastStatus) previewTick();
   setTimeout(() => { if (window.placeAllBubbles) placeAllBubbles(); }, 50);
   if (t0 === "camera") loadCameraControls();
   if (window.EZ_VIEW_CARD) window.EZ_VIEW_CARD(t0, card);       // the phone page opens the card full-screen
@@ -155,7 +156,7 @@ async function refresh() {
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
     $("tab-system").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
-    updatePreview(s);
+    previewTick();
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       loadedSettings = s.settings;
@@ -1284,27 +1285,114 @@ if ($("restore_file")) {
 }
 
 
-// ---------- the preview follows the stream's protection without reloading the page ----------
-function updatePreview(s) {
-  const box = $("preview_box");
-  if (!box || typeof s.preview_embedded !== "boolean") return;
-  const want = s.preview_embedded ? "1" : "0";
-  if (box.dataset.embedded === want) return;
-  box.dataset.embedded = want;
-  const url = box.dataset.url;
-  if (s.preview_embedded) {
-    const wrap = Object.assign(document.createElement("div"), {className: "preview"});
-    wrap.append(Object.assign(document.createElement("iframe"), {src: url, title: "Live preview", allow: "autoplay"}));
-    const p = Object.assign(document.createElement("p"), {className: "hint"});
-    p.append("No picture? ", Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener",
-      textContent: "Open the preview in its own tab"}), " once and accept the box's certificate.");
-    box.replaceChildren(wrap, p);
-  } else {
-    const p1 = document.createElement("p");
-    p1.append("The stream is protected, so the preview opens in its own tab: ",
-      Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener", textContent: "Open preview"}));
-    const p2 = Object.assign(document.createElement("p"), {className: "hint more",
-      textContent: "Your browser asks for a user name (ezcam) and your stream password, if one is set."});
-    box.replaceChildren(p1, p2);
+// ---------- the live preview: plays the stream here, with the page's own login ----------
+// The page gets the box to connect this browser to the stream; no stream password is needed.
+const preview = {pc: null, busy: false, nextTry: 0, fails: 0, unwantedSince: 0, seen: 0, seenAt: 0, moved: false};
+
+function previewWanted(s) {
+  const v = $("preview_video");
+  if (!s || s.camera_status !== "streaming") return false;
+  if (document.pictureInPictureElement === v) return true;
+  // In the background it would only take WiFi away from the stream; listening keeps it on.
+  if (document.hidden) return !v.muted && Boolean(preview.pc);
+  return document.body.dataset.tab === "live";
+}
+
+// Pictures shown so far. The playback clock is no use here: it runs on when the picture is frozen.
+function previewFrames(v) {
+  const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
+  return q ? q.totalVideoFrames : v.currentTime;
+}
+
+function previewSay(text) {
+  $("preview_note").textContent = text || "";
+  $("preview_note").hidden = !text;
+}
+
+function previewStop() {
+  if (preview.pc) {
+    preview.pc.onconnectionstatechange = preview.pc.ontrack = null;
+    preview.pc.close();
+  }
+  preview.pc = null;
+  $("preview_video").srcObject = null;
+}
+
+function previewRetry(text, wait) {
+  previewStop();
+  preview.fails += 1;
+  preview.nextTry = Date.now() + (wait || Math.min(2000 * preview.fails, 10000));
+  previewSay(text);
+}
+
+async function previewStart() {
+  if (!window.RTCPeerConnection) { previewSay("This browser can't show the preview."); return; }
+  const v = $("preview_video"), pc = new RTCPeerConnection(), media = new MediaStream();
+  preview.pc = pc;
+  preview.busy = true;
+  previewSay("Connecting…");
+  pc.addTransceiver("video", {direction: "recvonly"});
+  pc.addTransceiver("audio", {direction: "recvonly"});
+  pc.ontrack = (e) => {
+    media.addTrack(e.track);
+    if (v.srcObject !== media) v.srcObject = media;
+    // Browsers may refuse to start with sound on by itself: then start without.
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+  };
+  pc.onconnectionstatechange = () => {
+    if (preview.pc === pc && ["failed", "closed"].includes(pc.connectionState)) previewRetry("Reconnecting…");
+  };
+  try {
+    const offer = await pc.createOffer();
+    // Ask for stereo: browsers otherwise mix the sound down to mono.
+    offer.sdp = offer.sdp.replace(/(a=fmtp:\d+ minptime=10;useinbandfec=1)/, "$1;stereo=1");
+    await pc.setLocalDescription(offer);
+    const r = await fetch("/api/preview", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({sdp: offer.sdp})});
+    const d = await r.json().catch(() => ({}));
+    if (preview.pc !== pc) return;                         // stopped meanwhile
+    if (!d.ok) { previewRetry(d.error || "No picture yet. Trying again.", r.status === 415 ? 60000 : 0); return; }
+    await pc.setRemoteDescription({type: "answer", sdp: d.sdp});
+    previewSay("Starting the preview. This takes a few seconds.");
+    preview.moved = false;
+    preview.seen = previewFrames(v);
+    preview.seenAt = Date.now();
+  } catch (e) {
+    if (preview.pc === pc) previewRetry("No picture yet. Trying again.");
+  } finally {
+    preview.busy = false;
   }
 }
+
+// Called with every status, and when the tab or the page's visibility changes.
+function previewTick() {
+  const s = window.lastStatus, v = $("preview_video"), now = Date.now();
+  if (!v || !s) return;
+  if (!previewWanted(s)) {
+    preview.seenAt = now;
+    if (s.camera_status !== "streaming") {
+      if (preview.pc && !preview.busy) previewStop();
+      previewSay(s.camera_label || "No picture");
+      preview.fails = preview.nextTry = 0;
+    } else if (preview.pc && !preview.busy) {              // a moment's grace: tabs are flipped back and forth
+      preview.unwantedSince = preview.unwantedSince || now;
+      if (now - preview.unwantedSince > 10000) { previewStop(); previewSay("Paused"); }
+    }
+    return;
+  }
+  preview.unwantedSince = 0;
+  if (!preview.pc) { if (!preview.busy && now >= preview.nextTry) previewStart(); return; }
+  if (preview.busy) return;
+  const frames = previewFrames(v);
+  if (frames < preview.seen) preview.seen = frames;        // a new connection counts from zero
+  if (frames > preview.seen) {                             // the picture moves
+    preview.seen = frames;
+    preview.seenAt = now;
+    preview.fails = 0;
+    preview.moved = true;
+    previewSay("");
+  } else if (v.paused || document.hidden) preview.seenAt = now;   // paused by hand, or nothing is drawn: leave it
+  else if (now - preview.seenAt > (preview.moved ? 4000 : 15000)) previewRetry("Reconnecting…");
+}
+document.addEventListener("visibilitychange", previewTick);
+const previewTimer = setInterval(previewTick, 1000);
