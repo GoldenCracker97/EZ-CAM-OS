@@ -1,7 +1,10 @@
 [Unit]
 Description=EZCam: camera stream
 After=mediamtx.service ezcam-config.service
-Requires=mediamtx.service
+# Not Requires: one failed start of the stream server at boot would cancel the stream for good.
+# PartOf: when the stream server is restarted or stopped, the stream follows.
+Wants=mediamtx.service
+PartOf=mediamtx.service
 StartLimitIntervalSec=0
 
 [Service]
@@ -19,6 +22,14 @@ TimeoutStopSec=8
 RestartSec=2
 RestartSteps=4
 RestartMaxDelaySec=10
+
+# Sandboxing: limits what a fault here could reach (src/ezcam tests check the list).
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
 
 [Install]
 WantedBy=multi-user.target

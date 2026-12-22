@@ -29,14 +29,15 @@ def test_pipeline_action_restarts_service():
 def test_ssh_disabled_stops():
     calls = []
     run_actions(["ssh"], Config(), run=recorder(calls))
-    assert [c[0] for c in calls] == [["systemctl", "--no-block", "stop", "ssh.service"]]
+    assert [c[0] for c in calls] == [["systemctl", "--no-block", "restart", "ezcam-firewall.service"], ["systemctl", "--no-block", "stop", "ssh.service"]]
 
 
 def test_ssh_enabled_sets_password_and_starts():
     calls = []
     run_actions(["ssh"], Config(ssh_enabled=True, ssh_password="longenough"), run=recorder(calls))
-    assert calls[0][0] == ["chpasswd"] and calls[0][1]["input"] == "ezcam:longenough\n"
-    assert calls[1][0] == ["systemctl", "--no-block", "start", "ssh.service"]  # never wait: boot ordering would deadlock
+    assert calls[0][0] == ["systemctl", "--no-block", "restart", "ezcam-firewall.service"]                     # port 22 is let in first
+    assert calls[1][0] == ["chpasswd"] and calls[1][1]["input"] == "ezcam:longenough\n"
+    assert calls[2][0] == ["systemctl", "--no-block", "start", "ssh.service"]  # never wait: boot ordering would deadlock
 
 
 def test_mic_change_restarts_the_stream():
@@ -51,7 +52,7 @@ def test_stream_security_change_restarts_server_and_stream():
 def test_stream_action_restarts_mediamtx_only_if_running():
     calls = []
     run_actions(["stream"], Config(), run=recorder(calls))
-    assert [c[0] for c in calls] == [["systemctl", "--no-block", "try-restart", "mediamtx.service"]]
+    assert [c[0] for c in calls] == [["systemctl", "--no-block", "restart", "ezcam-firewall.service"], ["systemctl", "--no-block", "try-restart", "mediamtx.service"]]
 
 
 def test_theme_change_restarts_nothing():
@@ -115,3 +116,24 @@ def test_icon_notes_match_the_design():
     assert disruption_effect("video_bitrate_mbps") == "restart the stream (a few seconds without picture)"
     assert DISRUPTIVE_BUTTONS["reboot"][1] == "restart the box (about 30 seconds without a stream)"
     assert set(DISRUPTIVE_BUTTONS) >= {"reboot", "update", "go_back", "workspace_start", "sync_apply", "camera_framerate"}
+
+
+def test_port_changes_reload_the_firewall():
+    from ezcam.apply import run_actions
+    for actions in (["stream", "pipeline"], ["ssh"]):
+        calls = []
+        run_actions(actions, Config(), run=lambda a, **k: calls.append(a))
+        assert ["systemctl", "--no-block", "restart", "ezcam-firewall.service"] in calls
+    calls = []
+    run_actions(["pipeline"], Config(), run=lambda a, **k: calls.append(a))
+    assert ["systemctl", "--no-block", "restart", "ezcam-firewall.service"] not in calls
+
+
+def test_stream_or_name_changes_announce_the_box_again(tmp_path, monkeypatch):
+    import ezcam.discovery
+    f = tmp_path / "svc"
+    monkeypatch.setattr(ezcam.discovery, "SERVICE_FILE", f)
+    run_actions(["pipeline"], Config(), run=lambda a, **k: None)
+    assert not f.exists()
+    run_actions(["stream"], Config(stream_password="Pw-1234567890", stream_encryption=True), run=lambda a, **k: None)
+    assert "<port>8322</port>" in f.read_text()

@@ -9,15 +9,16 @@
 | `wifi_country` | `US` | Two-letter country code for WiFi channels. |
 | `wifi_security` | `auto` | `auto` (WPA2, and mixed WPA2/WPA3 networks) or `wpa3` (WPA3-only networks; the WiFi password can then be any length). |
 | `wifi_band` | `auto` | `auto`, `2.4` or `5` (GHz). Force 5 GHz for speed, or 2.4 GHz to reach further. |
-| `hostname` | `ezcam` | The box's name: `http://<hostname>.local`. |
+| `hostname` | `ezcam` | The box's name: `https://<hostname>.local`. |
 | `video_bitrate_mbps` | `12` | Stream quality, 1–50. Lower it if the picture stutters over weak WiFi. |
 | `video_codec` | `h264` | `h264`, or `hevc` (H.265): a better picture at the same bitrate. Streamlabs or OBS must be able to play HEVC, and the status page preview may not show it. If the graphics chip can't encode HEVC, the box uses H.264 and says so. |
 | `camera` | `auto` | `auto`, or a camera name as shown on the status page. |
 | `mic` | `auto` | `auto`, `none` (silent), or a microphone name as shown on the status page. |
 | `framerate` | `auto` | `auto`, or a number up to 60. |
 | `audio_delay_ms` | `0` | Holds the sound back by this many milliseconds (0–2000) when it comes before the picture in Streamlabs or OBS. Start around 100 and adjust. |
-| `setup_hotspot_password` | `ezcamsetup` | Password of the `EZCam-Setup` hotspot (8+ characters). |
+| `setup_hotspot_password` | (the box's own) | Password of the `EZCam-Setup` hotspot (8+ characters). Empty: the box makes its own once it has settings, writes it on the stick and shows it under **System → Passwords**. |
 | `web_password` | (none) | Password for the status page. Any user name works. |
+| `remove_web_password` | — | `yes` turns the page password off (for a forgotten one). An instruction to the box, not a kept setting. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`): 8 to 64 characters, letters, numbers and `! $ ( ) * + . ; < = > [ ] ^ _ - , @ # &` (the stream server's own limit). |
 | `protocol` | `both` | What Streamlabs or OBS can use: `both`, `rtsp` or `srt`. The other one's port is then closed. If `srt` is chosen but SRT can't be encrypted (see `stream_password`), RTSP stays on. |
 | `mic_gain_db` / `mic_muted` | `0` / `false` | Microphone gain (-20 to 20 dB) and mute; both change live. |

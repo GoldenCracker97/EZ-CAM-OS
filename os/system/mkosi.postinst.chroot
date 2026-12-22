@@ -3,6 +3,10 @@
 set -e
 id ezcam >/dev/null 2>&1 || useradd --create-home --shell /bin/bash --groups sudo ezcam
 passwd -l ezcam
+# The status page's own user (no login), and the group it shares the box's data through.
+getent group ezcam-data >/dev/null || groupadd --system ezcam-data
+id ezcam-web >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin --gid ezcam-data \
+  --groups video,render,systemd-journal ezcam-web
 mkdir -p /data
 # SSH host keys are made per box at first SSH start (see ssh.service.d/ezcam.conf).
 rm -f /etc/ssh/ssh_host_*

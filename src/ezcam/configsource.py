@@ -183,7 +183,7 @@ def apply_stick_text(text: str, saved_path: Path) -> ApplyResult:
     return ApplyResult(merged, changed, warnings)
 
 
-def blank_stick(device: str, mounter: Mounter, mount_root: Path) -> bool:
+def blank_stick(device: str, mounter: Mounter, mount_root: Path, hotspot_password: str = "") -> bool:
     """Replace the stick's settings file with the blank template, so its WiFi password and other
     secrets don't stay on it. Only an existing settings file is replaced; nothing is created."""
     target = _mount_dir(mount_root, device)
@@ -195,7 +195,13 @@ def blank_stick(device: str, mounter: Mounter, mount_root: Path) -> bool:
             return False
         tmp = dest.with_name(dest.name + ".tmp")
         with open(tmp, "w", encoding="utf-8", newline="\r\n") as f:      # Windows Notepad friendly
-            f.write(blank_text())
+            text = blank_text()
+            if hotspot_password:
+                # The box has no screen: this is where its setup WiFi password can be found later.
+                text = (f"# This box's setup WiFi password (EZCam-Setup): {hotspot_password}\n"
+                        "# You only need it if the box can't join your WiFi and starts its setup hotspot.\n"
+                        "#\n") + text
+            f.write(text)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, dest)

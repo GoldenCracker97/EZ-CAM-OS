@@ -12,7 +12,7 @@ KEY, CERT = "/data/tls/server.key", "/data/tls/server.crt"
 
 def test_default_config_is_open_plain_rtsp():
     y = render_config(Config(), KEY, CERT)
-    assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: false" in y
+    assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: true" in y   # the preview is HTTPS like the page
     assert "rtmp: false" in y and "hls: false" in y and "moq: false" in y
     assert "\nsrt: true\n" in y                        # SRT for viewers (v0.1.8)
     assert "apiAddress: 127.0.0.1:9997" in y and "webrtcAddress: :8889" in y
@@ -62,7 +62,7 @@ def test_certificate_is_created_once(tmp_path):
     key, cert = ensure_certificate(tmp_path / "tls", "cam", run=run)
     assert key.read_text() == "KEY" and cert.read_text() == "CERT"
     assert calls[0][0] == "openssl" and "/CN=cam.local" in calls[0]
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    assert stat.S_IMODE(key.stat().st_mode) == 0o640   # root and the status page (group ezcam-data)
     ensure_certificate(tmp_path / "tls", "cam", run=run)
     assert len(calls) == 1     # existing certificate is kept
 
@@ -95,7 +95,7 @@ def test_main_writes_private_config(monkeypatch, tmp_path):
     assert mediamtx.main() == 0
     assert 'pass: "My-Stream_Pass.1"' in out.read_text()
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
-    assert not (tmp_path / "tls").exists()      # no certificate needed without encryption
+    assert (tmp_path / "tls" / "server.crt").exists()      # always: the page and preview use HTTPS
 
 
 def test_main_with_encryption_makes_certificate(monkeypatch, tmp_path):
@@ -224,3 +224,11 @@ def test_camera_path_is_unchanged_by_the_preview():
     t = render_config(Config(), "/k", "/c")
     camera = t[t.index("  camera:\n"):t.index("  preview:\n")]
     assert "runOnDemand" not in camera and "    source: publisher\n" in camera
+
+
+def test_playback_only_on_the_box():
+    from ezcam.config import Config
+    y = render_config(Config(), "k", "c", data_ok=True)
+    assert "playback: true\n" in y and "playbackAddress: 127.0.0.1:9996\n" in y
+    own = y.split("# Who may watch.")[0]                 # the box's own user (127.0.0.1 only)
+    assert "- action: playback" in own and "- action: playback" not in y.split("# Who may watch.")[1]

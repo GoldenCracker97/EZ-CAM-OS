@@ -1,0 +1,23 @@
+[Unit]
+Description=EZCam: root helper for the status page
+After=ezcam-config.service
+Before=ezcam-web.service
+StartLimitIntervalSec=0
+
+[Service]
+# Answers a fixed list of requests from the status page on /run/ezcam/actions.sock
+# (root and the ezcam-data group only), checking every argument. See src/ezcam/actions.py.
+ExecStart=/usr/bin/python3 -m ezcam.actions
+Restart=always
+RestartSec=1
+
+# Sandboxing: limits what a fault here could reach (src/ezcam tests check the list).
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

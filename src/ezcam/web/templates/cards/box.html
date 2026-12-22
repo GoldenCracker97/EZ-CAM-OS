@@ -11,6 +11,16 @@
     <p class="hint more">Pick a theme to try it on this page; Save keeps it for everyone who opens the page.</p>
     <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
   </form>
+  <h3>Backup</h3>
+  <p><a id="backup_download" class="button" href="/api/backup">Download backup</a>
+    <span class="hint">Settings, camera picture settings and overlay pictures. No passwords: restoring keeps this
+    box's own, and its WiFi.</span></p>
+  <p><label>Restore a backup <input id="restore_file" type="file" accept=".zip,application/zip"></label></p>
+  <div id="restore_preview" hidden>
+    <p id="restore_list" class="hint"></p>
+    <p><button type="button" id="restore_apply">Restore</button> <button type="button" id="restore_cancel" class="quiet">Cancel</button>
+      {{ warn_button("restore") }} <span id="restore_result" class="hint"></span></p>
+  </div>
   <p class="hint more">Remote login (SSH) can only be turned on in the settings file.
     <a href="/ezcam.conf.example">Download a blank settings file</a> to put on a USB stick or SD card.</p>
 </section>

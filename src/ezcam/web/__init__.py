@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import datetime
+import hashlib
 import hmac
 import ipaddress
 import json
+import logging
+import os
 import re
 import secrets
-import urllib.parse
-import logging
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
@@ -18,8 +22,9 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from markupsafe import Markup, escape
 
 from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect
-from ..config import THEMES, Config, load_saved, parse, to_text
-from ..configsource import apply_text
+from ..backup import MAX_BYTES as MAX_BACKUP, BackupError, make_backup, merge_backup, read_backup
+from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, changed_keys, load_saved, make_password, parse, to_text
+from ..state import write_bytes_atomic
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
@@ -52,7 +57,7 @@ def page_view(user_agent: str, cookie: str | None) -> str:
 TAB_CARDS = {
     "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
     "camera": ["devices", "video", "picture", "extras"],
-    "recordings": ["storage", "recording"],
+    "recordings": ["storage", "clip", "recording"],
     "workspace": ["workspace", "saved"],          # desktop only: the phone page has no room for it
     "system": ["update", "wifi", "protection", "box", "twitch", "live", "restart", "stability", "logs"],
 }
@@ -61,7 +66,7 @@ DESKTOP_ONLY_TABS = {"workspace"}
 CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
                "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
                "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
-               "storage": "Recordings", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
+               "storage": "Recordings", "clip": "Clips", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
                "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch", "live": "When live",
                "restart": "Restart", "stability": "Stability", "logs": "Logs"}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
@@ -92,6 +97,54 @@ def quiet_request_log() -> None:
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
+PLAYBACK = "http://127.0.0.1:9996"
+try:
+    import pwd as _pwd
+    PAGE_USER = _pwd.getpwuid(os.geteuid()).pw_name
+except (ImportError, KeyError):
+    PAGE_USER = str(os.geteuid())
+CLIP_MAX_S = 2 * 3600                       # a clip is at most two hours
+
+
+def open_playback(url: str, timeout: float = 30):
+    """The stream server's playback answer (a stream to forward); its own function for the tests."""
+    return urllib.request.urlopen(url, timeout=timeout)
+
+
+class PasswordGuard:
+    """Blocks an address for a while after repeated wrong page passwords; others are unaffected."""
+
+    def __init__(self, max_tries: int = 5, window_s: float = 600, block_s: float = 300, clock=time.monotonic):
+        self.max_tries, self.window_s, self.block_s, self.clock = max_tries, window_s, block_s, clock
+        self.fails: dict[str, dict[bytes, float]] = {}
+        self.until: dict[str, float] = {}
+
+    def blocked(self, addr: str) -> bool:
+        return self.until.get(addr, 0) > self.clock()
+
+    def failed(self, addr: str, given: str) -> bool:
+        """Count a wrong password; True when this one starts a block. Only different ones count:
+        after the password is changed, an open tab keeps asking with the old one every few
+        seconds, and that must not lock its owner out."""
+        now = self.clock()
+        recent = {k: t for k, t in self.fails.get(addr, {}).items() if now - t < self.window_s}
+        recent[hashlib.sha256(given.encode()).digest()] = now
+        self.fails[addr] = recent
+        if len(recent) >= self.max_tries and not self.blocked(addr):
+            self.until[addr] = now + self.block_s
+            self.fails[addr] = {}
+            return True
+        return False
+
+    def succeeded(self, addr: str) -> None:
+        self.fails.pop(addr, None)
+
+
+LOCKED_TEXT = "Too many wrong passwords. Try again in 5 minutes."
+NOT_APPLIED = "Saved, but not in use yet: restart the box to apply it."
+HELPER_FAILED = "The box couldn't do that just now. Restart the box if this stays."
+
+
 def warn_icon(key: str, note: str | None) -> Markup:
     """A ⚠ that explains itself in a bubble on hover, focus or tap."""
     if not note:
@@ -100,9 +153,14 @@ def warn_icon(key: str, note: str | None) -> Markup:
                   '<span class="bubble" role="tooltip" id="warn-{k}">{n}</span></span>').format(k=key, n=note)
 
 
-def create_app(system) -> Flask:
+def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     app = Flask(__name__)
+    guard = guard or PasswordGuard()
     app.jinja_env.globals["warn"] = lambda key: warn_icon(key, disruption(key))
+
+    @app.after_request
+    def add_security_headers(response):
+        return security_headers(response, bare_host())
     app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
     sample: dict = {"prev": None}
@@ -140,7 +198,7 @@ def create_app(system) -> Flask:
             pass
         if "." not in host or host.endswith(LOCAL_SUFFIXES):
             return None
-        return jsonify({"ok": False, "error": f"Open this page as http://{config().hostname}.local "
+        return jsonify({"ok": False, "error": f"Open this page as https://{config().hostname}.local "
                                               "or by the box's IP address to change anything."}), 403
 
     @app.before_request
@@ -150,6 +208,9 @@ def create_app(system) -> Flask:
         password = config().web_password
         if not password:
             return None
+        addr = request.remote_addr or "?"
+        if guard.blocked(addr):
+            return Response(LOCKED_TEXT, 429, {"Retry-After": "300"})
         header = request.headers.get("Authorization", "")
         if header.startswith("Basic "):
             try:
@@ -157,7 +218,11 @@ def create_app(system) -> Flask:
             except (ValueError, IndexError):
                 given = ""
             if hmac.compare_digest(given.encode(), password.encode()):
+                guard.succeeded(addr)
                 return None
+            if guard.failed(addr, given):                   # a wrong password, not a first visit without one
+                event(f"Status page: {guard.max_tries} wrong page passwords from {addr}; blocked for 5 minutes",
+                      "warning")
         return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="EZCam"'})
 
     @app.get("/")
@@ -165,15 +230,14 @@ def create_app(system) -> Flask:
         cfg = config()
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
-        scheme = "https" if cfg.stream_encryption else "http"
         view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
         tabs = TAB_CARDS if view == "desktop" else {t: c for t, c in TAB_CARDS.items() if t not in DESKTOP_ONLY_TABS}
         return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
                                tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
-                               preview_url=f"{scheme}://{bare_host()}:8889/preview",
+                               preview_url=f"https://{bare_host()}:8889/preview",
                                preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
-                               stream_protected=bool(cfg.stream_password),
+                               stream_protected=bool(cfg.stream_password), page_protected=bool(cfg.web_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
                                version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
 
@@ -183,7 +247,7 @@ def create_app(system) -> Flask:
         if kind not in ("phone", "desktop"):
             return Response("Not found", status=404)
         r = redirect("/")
-        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax")
+        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax", secure=True, httponly=True)
         return r
 
     @app.get("/api/status")
@@ -209,6 +273,8 @@ def create_app(system) -> Flask:
                        "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
+        hotspot_pw = system.hotspot_password(cfg)
+        out["page_user"] = PAGE_USER                  # ezcam-web on the box: the page runs unprivileged
         out["settings"] = {"wifi_ssid": cfg.wifi_ssid, "wifi_country": cfg.wifi_country, "wifi_band": cfg.wifi_band,
                            "wifi_security": cfg.wifi_security,
                            "hostname": cfg.hostname,
@@ -242,7 +308,8 @@ def create_app(system) -> Flask:
                            "live_confirm": cfg.live_confirm, "live_backup_guard": cfg.live_backup_guard,
                            "live_keep_days": cfg.live_keep_days,
                            "stream_password_set": bool(cfg.stream_password),
-                           "hotspot_password_default": cfg.setup_hotspot_password == Config().setup_hotspot_password}
+                           "hotspot_password": hotspot_pw,
+                           "hotspot_password_default": hotspot_pw == OLD_HOTSPOT_DEFAULT}
         return jsonify(out)
 
     @app.get("/api/cameras")
@@ -299,14 +366,17 @@ def create_app(system) -> Flask:
         wrong = problems(current, merged)
         if wrong:
             return {"ok": False, "error": "Not saved. " + " ".join(wrong)}
-        result = apply_text(to_text(merged), system.saved_config_path())
+        result = system.save_settings(to_text(merged))
+        if result is None:
+            return {"ok": False, "error": "Not saved. " + HELPER_FAILED}
         if result.changed:                          # names only: values can be passwords
             event("Settings changed on the status page: " + ", ".join(sorted(result.changed)))
+        warnings = list(result.warnings)
         actions = actions_for(result.changed) if apply else []
-        if actions:
-            system.run_actions(actions, result.config)
+        if actions and system.run_actions(actions, result.config) is False:
+            warnings.append(NOT_APPLIED)
         # Settings are kept on the box only; nothing (no password) is written back to a stick.
-        return {"ok": True, "warnings": result.warnings}
+        return {"ok": True, "warnings": warnings}
 
     @app.post("/api/settings")
     def api_settings():
@@ -337,6 +407,68 @@ def create_app(system) -> Flask:
             event("A new stream password was made on the status page")
         return jsonify({"ok": result["ok"], "warnings": result.get("warnings", [])}), 200 if result["ok"] else 400
 
+    @app.post("/api/hotspot-password/generate")
+    def api_hotspot_password_generate():
+        """A new setup-hotspot password, 10 easy-to-read characters, saved and shown on the card."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("confirm") is not True:
+            return jsonify({"ok": False, "error": "Confirmation needed"}), 400
+        result = save({"setup_hotspot_password": make_password(10)})
+        if result["ok"]:
+            event("A new setup hotspot password was made on the status page")
+        return jsonify({"ok": result["ok"], "warnings": result.get("warnings", [])}), 200 if result["ok"] else 400
+
+    @app.get("/api/backup")
+    def api_backup():
+        """Settings, camera picture settings and overlay pictures; never a password, key or token."""
+        cfg = config()
+        data = make_backup(system.saved_config_path(), system.camera_controls_path(), system.overlays_dir(),
+                           system.version())
+        name = f"ezcam-backup-{cfg.hostname}-{time.strftime('%Y-%m-%d')}.zip"
+        return Response(data, 200, {"Content-Disposition": f'attachment; filename="{name}"',
+                                    "Cache-Control": "no-store"}, mimetype="application/zip")
+
+    @app.post("/api/restore")
+    def api_restore():
+        """Upload a backup: first a list of what would change, then (confirm=1) apply it, keeping
+        this box's own passwords, keys and WiFi."""
+        request.max_content_length = MAX_BACKUP + 65536        # two overlay pictures can pass the usual limit
+        upload = request.files.get("backup")
+        if upload is None:
+            return jsonify({"ok": False, "error": "Choose a backup file."}), 400
+        current = config()
+        try:
+            b = read_backup(upload.read(MAX_BACKUP + 1))
+            merged = merge_backup(b.settings_text, current)
+        except BackupError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        changes = sorted(changed_keys(current, merged))
+        files = [f"overlay picture {n}" for n in sorted(b.overlays)] + (["camera picture settings"] if b.camera_controls else [])
+        if request.form.get("confirm") != "1":
+            return jsonify({"ok": True, "changes": changes, "files": files, "made": b.info.get("made"),
+                            "version": b.info.get("version")})
+        effect = EFFECTS["pipeline"] if (changes or files) else None
+        refused = live_confirm_needed(effect, {"confirm_live": request.form.get("confirm_live") == "1"})
+        if refused:
+            return refused
+        result = system.save_settings(to_text(merged))
+        if result is None:
+            return jsonify({"ok": False, "error": "Not restored. " + HELPER_FAILED}), 503
+        warnings = list(result.warnings)
+        for name, data in b.overlays.items():
+            write_bytes_atomic(system.overlays_dir() / name, data, mode=0o664)
+        for camera, values in (b.camera_controls or {}).items():
+            if isinstance(values, dict) and values and not system.save_camera_settings(camera, values):
+                warnings.append(f"The picture settings for camera {camera} couldn't be restored.")
+        actions = actions_for(result.changed)
+        if (b.overlays or b.camera_controls) and "pipeline" not in actions:
+            actions.append("pipeline")                  # the stream picks up the pictures and camera settings
+        if actions and system.run_actions(actions, result.config) is False:
+            warnings.append(NOT_APPLIED)
+        event("Settings restored from a backup on the status page"
+              + (": " + ", ".join(changes) if changes else " (no setting changed)"))
+        return jsonify({"ok": True, "changes": changes, "warnings": warnings})
+
     @app.get("/api/stream-address")
     def api_stream_address():
         """The addresses for Streamlabs or OBS with the real password inside, converted so the
@@ -366,7 +498,8 @@ def create_app(system) -> Flask:
         out = save(values, apply=False)
         if not out["ok"]:
             return jsonify(out), 400
-        system.reboot_soon()
+        if system.reboot_soon() is False:
+            return jsonify({"ok": False, "error": "Saved. Unplug the box and plug it back in to use the new WiFi."}), 503
         return jsonify(out)
 
     @app.post("/api/reboot")
@@ -380,7 +513,8 @@ def create_app(system) -> Flask:
         if refused:
             return refused
         event("Restart requested on the status page")
-        system.reboot_soon()
+        if system.reboot_soon() is False:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         return jsonify({"ok": True})
 
     def update_state() -> dict:
@@ -422,7 +556,8 @@ def create_app(system) -> Flask:
         if refused:
             return refused
         event("Update requested on the status page")
-        system.start_update_install()
+        if system.start_update_install() is False:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         return jsonify({"ok": True})
 
     @app.post("/api/update/go-back")
@@ -444,7 +579,8 @@ def create_app(system) -> Flask:
         if refused:
             return refused
         event(f"Going back to {version} requested on the status page")
-        system.start_go_back(version)
+        if system.start_go_back(version) is False:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         return jsonify({"ok": True})
 
     @app.get("/api/camera/controls")
@@ -650,6 +786,39 @@ def create_app(system) -> Flask:
     def streams() -> list[dict]:
         return group_streams([r for r in system.recordings() if "start_ts" in r])
 
+    @app.get("/api/clip")
+    def api_clip():
+        """Watch or download part of a recording: the stream server cuts it from the recording
+        files without re-encoding, and the page forwards it (same password, HTTPS)."""
+        stream = next((s for s in streams() if s["id"] == request.args.get("stream")), None)
+        try:
+            start, end = float(request.args.get("start", "")), float(request.args.get("end", ""))
+        except ValueError:
+            stream = None
+        if stream is None or not (0 <= start < end <= stream["seconds"] + 1) or end - start > CLIP_MAX_S:
+            return jsonify({"ok": False, "error": "Choose a start and end inside the recording (at most 2 hours)."}), 400
+        at = datetime.datetime.fromtimestamp(stream["start_ts"] + start).astimezone()
+        query = urllib.parse.urlencode({"path": "camera", "start": at.isoformat(), "duration": f"{end - start:g}",
+                                        "format": "mp4"})
+        try:
+            upstream = open_playback(f"{PLAYBACK}/get?{query}")
+        except (OSError, ValueError):
+            return jsonify({"ok": False, "error": "The recording couldn't be read for that time."}), 502
+
+        def body():
+            try:
+                while True:
+                    chunk = upstream.read(256 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                upstream.close()
+        headers = {"Cache-Control": "no-store"}
+        if request.args.get("download") == "1":
+            headers["Content-Disposition"] = f'attachment; filename="clip-{at.strftime("%Y-%m-%d_%H-%M-%S")}-{end - start:g}s.mp4"'
+        return Response(body(), 200, headers, mimetype="video/mp4")
+
     @app.get("/api/workspace")
     def api_workspace():
         jobs = system.workspace_queue().load()
@@ -680,11 +849,13 @@ def create_app(system) -> Flask:
         wrong = ws.validate_settings(settings)
         if wrong:
             return jsonify({"ok": False, "error": wrong}), 400
-        try:
-            job = ws.add_job(system.workspace_queue(), system.workspace_sources(), system.recordings_dir(), stream,
-                             (start, min(end, stream["seconds"])), settings, data.get("delete_originals") is True)
-        except FileNotFoundError:
-            return jsonify({"ok": False, "error": "Part of that recording is gone (deleted to keep space free)."}), 400
+        added = system.workspace_add_job(stream, (start, min(end, stream["seconds"])), settings,
+                                         data.get("delete_originals") is True)
+        if not added.get("ok"):
+            if added.get("error") == "gone":
+                return jsonify({"ok": False, "error": "Part of that recording is gone (deleted to keep space free)."}), 400
+            return jsonify({"ok": False, "error": "The box couldn't add that job."}), 500
+        job = added["job"]
         # Joining never stops the stream, so it starts at once, but only when no shrink job waits:
         # those run only after the user confirmed the warning (Start queue).
         waiting = [j for j in system.workspace_queue().load() if j["state"] == "waiting"]
@@ -694,7 +865,7 @@ def create_app(system) -> Flask:
 
     @app.delete("/api/workspace/jobs/<job_id>")
     def api_workspace_remove(job_id: str):
-        if ws.remove_job(system.workspace_queue(), system.workspace_sources(), job_id):
+        if system.workspace_remove_job(job_id):
             return jsonify({"ok": True})
         return jsonify({"ok": False, "error": "That job is running or gone."}), 409
 
@@ -739,13 +910,9 @@ def create_app(system) -> Flask:
         names = data.get("names")
         if not isinstance(names, list) or not names or not all(isinstance(n, str) and SAVED_NAME.match(n) for n in names):
             return jsonify({"ok": False, "error": "Choose saved videos by name"}), 400
-        deleted = 0
-        for name in names:
-            try:
-                (system.saved_dir() / name).unlink()
-                deleted += 1
-            except FileNotFoundError:
-                pass
+        deleted = system.delete_saved(names)
+        if deleted is None:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         if deleted:
             event(f"Workspace: {deleted} saved video{'s' if deleted != 1 else ''} deleted on the status page")
         return jsonify({"ok": True, "deleted": deleted})
@@ -765,15 +932,9 @@ def create_app(system) -> Flask:
             if (not isinstance(names, list) or not names
                     or not all(isinstance(n, str) and RECORDING_NAME.match(n) for n in names)):
                 return jsonify({"ok": False, "error": "Choose recordings by name"}), 400
-        deleted = 0
-        for name in names:
-            if name in current:
-                continue                        # still being written
-            try:
-                (system.recordings_dir() / name).unlink()
-                deleted += 1
-            except FileNotFoundError:
-                pass
+        deleted = system.delete_recordings([n for n in names if n not in current]) if set(names) - current else 0
+        if deleted is None:
+            return jsonify({"ok": False, "error": HELPER_FAILED}), 503
         if deleted:
             event(f"Recordings: {deleted} deleted on the status page")
         return jsonify({"ok": True, "deleted": deleted})
@@ -841,3 +1002,37 @@ def create_app(system) -> Flask:
         app.add_url_rule(path, f"captive{path}", captive)
 
     return app
+
+
+def security_headers(response, host: str):
+    """Browser protections on every answer: only this page's own scripts run, no other site can
+    frame it, and the browser gets no camera, microphone or location access from it."""
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "media-src 'self' blob:; connect-src 'self'; "
+        f"frame-src https://{host}:8889; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
+
+
+def create_http_app(system, app):
+    """Port 80: sends everything to HTTPS, except while the setup hotspot runs, when phones need
+    the setup page over plain HTTP (captive-portal checks never follow HTTPS)."""
+    def http_entry(environ, start_response):
+        if system.hotspot_active():
+            return app(environ, start_response)
+        host = (environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "").split(":")[0]
+        if host.startswith("["):                     # IPv6 literal with a port
+            host = environ.get("HTTP_HOST", "").rsplit("]", 1)[0] + "]"
+        path = urllib.parse.quote(environ.get("PATH_INFO", "/"))
+        query = environ.get("QUERY_STRING")
+        location = f"https://{host}{path}" + (f"?{query}" if query else "")
+        # Temporary, and never remembered: after going back to a version without HTTPS, a browser
+        # that remembered it would keep asking for a page that isn't there.
+        start_response("307 Temporary Redirect", [("Location", location), ("Content-Length", "0"),
+                                                  ("Cache-Control", "no-store")])
+        return [b""]
+    return http_entry

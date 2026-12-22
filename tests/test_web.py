@@ -1,3 +1,4 @@
+import io
 import base64
 import struct
 import time
@@ -63,6 +64,11 @@ class FakeSystem:
     def hotspot_active(self):
         return self.hotspot
 
+    own_hotspot = "ezcamsetup"       # a box with no settings yet
+
+    def hotspot_password(self, cfg):
+        return cfg.setup_hotspot_password or self.own_hotspot
+
     def logs(self, lines):
         return "log line\n"
 
@@ -113,6 +119,9 @@ class FakeSystem:
     def start_sync(self, cfg):
         return False
 
+    def camera_controls_path(self):
+        return self.tmp / "camera-controls.json"
+
     def overlays_dir(self):
         d = self.tmp / "overlays"
         d.mkdir(exist_ok=True)
@@ -129,6 +138,44 @@ class FakeSystem:
 
     def audio_state(self):
         return getattr(self, "audio", {})
+
+    # what the root helper does on the box, done directly here
+    def workspace_add_job(self, stream, trim, settings, delete_originals):
+        import ezcam.workspace as ws
+        try:
+            return {"ok": True, "job": ws.add_job(self.workspace_queue(), self.workspace_sources(),
+                                                  self.recordings_dir(), stream, trim, settings, delete_originals)}
+        except FileNotFoundError:
+            return {"ok": False, "error": "gone"}
+
+    def workspace_remove_job(self, job_id):
+        import ezcam.workspace as ws
+        return ws.remove_job(self.workspace_queue(), self.workspace_sources(), job_id)
+
+    def save_settings(self, text):
+        from ezcam.configsource import apply_text
+        return apply_text(text, self.saved)
+
+    def save_camera_settings(self, camera, changes):
+        from ezcam.camctl import update_saved
+        update_saved(camera, changes, self.camera_controls_path())
+        return True
+
+    def delete_saved(self, names):
+        return self._delete(self.saved_dir(), names)
+
+    def delete_recordings(self, names):
+        return self._delete(self.recordings_dir(), names)
+
+    def _delete(self, folder, names):
+        deleted = 0
+        for n in names:
+            try:
+                (folder / n).unlink()
+                deleted += 1
+            except FileNotFoundError:
+                pass
+        return deleted
 
     def recordings_dir(self):
         d = self.tmp / "recordings"
@@ -412,7 +459,7 @@ def test_status_page_has_restart_button(client):
 
 def test_preview_is_embedded_when_stream_is_open(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'<iframe src="http://192.168.1.50:8889/preview"' in page
+    assert b'<iframe src="https://192.168.1.50:8889/preview"' in page
 
 
 def test_preview_is_a_link_when_stream_is_protected(client, fake):
@@ -422,10 +469,10 @@ def test_preview_is_a_link_when_stream_is_protected(client, fake):
     assert b"My-Stream_Pass.1" not in page and b"ezcam" in page
 
 
-def test_password_only_preview_link_stays_http(client, fake):
+def test_password_only_preview_link_is_https_like_the_page(client, fake):
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
     page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'href="http://192.168.1.50:8889/preview"' in page
+    assert b'href="https://192.168.1.50:8889/preview"' in page
 
 
 def test_status_never_returns_the_stream_password(client, fake):
@@ -1070,7 +1117,8 @@ def test_twitch_status_label(client, fake):
 def test_sync_page_for_the_phone(client):
     r = client.get("/sync", headers={"Host": "192.168.1.50"})
     page = r.get_data(as_text=True)
-    assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and "AudioContext" in page
+    assert r.status_code == 200 and 'id="flash"' in page and 'id="start"' in page and '/static/sync.js' in page
+    assert "AudioContext" in client.get("/static/sync.js", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
 
 
 def test_sync_measurement_start_status_and_apply_for_this_camera(client, fake):
@@ -1660,3 +1708,228 @@ def test_add_job_for_a_recording_deleted_meanwhile_explains(client, fake):
     assert r.status_code == 400 and "gone" in r.json["error"]
     assert client.get("/api/workspace").json["queue"] == []
     assert not any((fake.workspace_sources()).glob("*/*.mp4")) if fake.workspace_sources().exists() else True
+
+
+# ---------- HTTPS (v0.2.6) ----------
+
+def test_http_redirects_to_https(fake):
+    from ezcam.web import create_app, create_http_app
+    http = create_http_app(fake, create_app(fake))
+    from werkzeug.test import Client
+    r = Client(http).get("/recordings?x=1", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 307 and r.headers["Location"] == "https://192.168.1.50/recordings?x=1"
+
+
+def test_hotspot_setup_stays_on_http(fake):
+    from werkzeug.test import Client
+    from ezcam.web import create_app, create_http_app
+    fake.hotspot = True
+    c = Client(create_http_app(fake, create_app(fake)))
+    r = c.get("/", headers={"Host": "10.42.0.1"})
+    assert r.status_code == 200 and b"setup" in r.data.lower()
+    r = c.post("/api/setup-wifi", json={"wifi_ssid": "Home", "wifi_password": "secret123"}, headers={"Host": "10.42.0.1"})
+    assert r.status_code == 200
+
+
+def test_cookies_are_secure(client):
+    r = client.get("/view/phone", headers={"Host": "192.168.1.50"})
+    cookie = r.headers["Set-Cookie"]
+    assert "Secure" in cookie and "HttpOnly" in cookie
+
+
+def test_preview_is_always_https(client):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert 'src="https://192.168.1.50:8889/preview"' in page
+
+
+# ---------- browser security headers (v0.2.6) ----------
+
+def test_security_headers_on_every_response(client):
+    for path in ("/", "/api/status", "/static/app.js"):
+        r = client.get(path, headers={"Host": "192.168.1.50"})
+        csp = r.headers.get("Content-Security-Policy", "")
+        assert "default-src 'self'" in csp and "img-src 'self' data:" in csp, path
+        assert "frame-src https://192.168.1.50:8889" in csp and "frame-ancestors 'none'" in csp, path
+        assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1].split(";")[0], path
+        assert r.headers["X-Frame-Options"] == "DENY" and r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["Referrer-Policy"] == "no-referrer"
+        assert r.headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=()"
+        assert "Strict-Transport-Security" not in r.headers
+
+
+def test_no_inline_scripts_in_templates():
+    import re as _re
+    from pathlib import Path as _P
+    root = _P(__file__).resolve().parent.parent / "src" / "ezcam" / "web" / "templates"
+    for t in root.rglob("*.html"):
+        text = t.read_text()
+        assert not _re.search(r"<script(?![^>]*\bsrc=)[^>]*>", text), t.name
+        assert not _re.search(r"\son[a-z]+=", text), t.name
+
+
+# ---------- wrong-password lockout (v0.2.6) ----------
+
+def test_lockout_after_five_wrong_passwords(fake):
+    from ezcam.web import PasswordGuard, create_app
+    clock = [1000.0]
+    app = create_app(fake, guard=PasswordGuard(clock=lambda: clock[0]))
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
+    c = app.test_client()
+    me = {"REMOTE_ADDR": "192.168.1.20"}
+    for n in range(5):
+        assert c.get("/api/status", headers=auth(f"wrong{n}"), environ_base=me).status_code == 401
+    r = c.get("/api/status", headers=auth("wrong"), environ_base=me)
+    assert r.status_code == 429 and r.get_data(as_text=True) == "Too many wrong passwords. Try again in 5 minutes."
+    assert c.get("/api/status", headers=auth("right-one"), environ_base=me).status_code == 429   # even the right one
+    assert c.get("/api/status", headers=auth("right-one"), environ_base={"REMOTE_ADDR": "192.168.1.21"}).status_code == 200
+    clock[0] += 301
+    assert c.get("/api/status", headers=auth("right-one"), environ_base=me).status_code == 200
+
+
+def test_correct_password_resets_the_count(fake):
+    from ezcam.web import PasswordGuard, create_app
+    app = create_app(fake, guard=PasswordGuard(clock=lambda: 0.0))
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
+    c = app.test_client()
+    for n in range(4):
+        c.get("/api/status", headers=auth(f"wrong{n}"))
+    assert c.get("/api/status", headers=auth("right-one")).status_code == 200
+    for n in range(4):
+        assert c.get("/api/status", headers=auth(f"wrong{n}")).status_code == 401
+    assert c.get("/api/status").status_code == 401                  # no password at all isn't a wrong one
+
+
+def test_lockout_logged_once(fake, monkeypatch):
+    import ezcam.web as web
+    lines = []
+    monkeypatch.setattr(web, "event", lambda line, level="info": lines.append(line))
+    app = web.create_app(fake, guard=web.PasswordGuard(clock=lambda: 0.0))
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="right-one")))
+    c = app.test_client()
+    for n in range(8):
+        c.get("/api/status", headers=auth(f"wrong{n}"))
+    assert [l for l in lines if "wrong page passwords" in l] == \
+        ["Status page: 5 wrong page passwords from 127.0.0.1; blocked for 5 minutes"]
+
+
+# ---------- nudge to set a page password (v0.2.6) ----------
+
+NUDGE = "Anyone on your network can change this box's settings."
+
+
+def test_nudge_shown_without_page_password(client, fake):
+    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
+    assert NUDGE in page and 'href="#system/protection"' in page and 'id="nudge_later"' in page
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="pagepw")))
+    page = client.get("/", headers={"Host": "192.168.1.50", **auth("pagepw")}).get_data(as_text=True)
+    assert NUDGE not in page
+
+
+# ---------- the setup hotspot's password on the page (v0.2.6) ----------
+
+def test_status_shows_the_setup_wifi_password(client, fake):
+    fake.own_hotspot = "Kd7xQm2Pvn"
+    s = client.get("/api/status", headers={"Host": "192.168.1.50"}).get_json()["settings"]
+    assert s["hotspot_password"] == "Kd7xQm2Pvn" and s["hotspot_password_default"] is False
+
+
+def test_old_default_still_warns_and_can_be_replaced(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", setup_hotspot_password="ezcamsetup")))
+    s = client.get("/api/status", headers={"Host": "192.168.1.50"}).get_json()
+    assert s["settings"]["hotspot_password_default"] is True
+    assert any("default password" in n for n in s["security_notes"])
+    assert client.post("/api/hotspot-password/generate", json={}, headers={"Host": "192.168.1.50"}).status_code == 400
+    r = client.post("/api/hotspot-password/generate", json={"confirm": True}, headers={"Host": "192.168.1.50"})
+    assert r.status_code == 200
+    new = load_saved(fake.saved).config.setup_hotspot_password
+    assert len(new) == 10 and new != "ezcamsetup"
+
+
+# ---------- clips from recordings (v0.2.6) ----------
+
+def _stream(fake, start_ts=1_766_311_200.0, seconds=600):
+    fake.recs = [{"name": "2025-12-21_10-00-00-000000.mp4", "start": "2025-12-21 10:00:00", "start_ts": start_ts,
+                  "end": start_ts + seconds, "size": 1000, "current": False, "live": False}]
+    return {"id": "2025-12-21_10-00-00-000000", "start_ts": start_ts, "seconds": seconds}
+
+
+def test_clip_forwards_the_time_range(client, fake, monkeypatch):
+    import ezcam.web as web
+    s = _stream(fake)
+    seen = {}
+
+    class Upstream:
+        status = 200
+        headers = {"Content-Type": "video/mp4"}
+        def read(self, n=-1):
+            data, self._d = getattr(self, "_d", b"MP4DATA"), b""
+            return data
+        def close(self): pass
+
+    def opener(url, timeout=0):
+        seen["url"] = url
+        return Upstream()
+    monkeypatch.setattr(web, "open_playback", opener)
+    r = client.get(f"/api/clip?stream={s['id']}&start=60&end=180&download=1", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 200 and r.data == b"MP4DATA" and r.headers["Content-Type"] == "video/mp4"
+    from urllib.parse import parse_qs, urlparse
+    u = urlparse(seen["url"])
+    q = parse_qs(u.query)
+    assert u.netloc == "127.0.0.1:9996" and u.path == "/get" and q["path"] == ["camera"] and q["format"] == ["mp4"]
+    import datetime as dt
+    assert dt.datetime.fromisoformat(q["start"][0]).timestamp() == s["start_ts"] + 60 and q["duration"] == ["120"]
+    assert 'attachment; filename="clip-' in r.headers["Content-Disposition"]
+
+
+def test_clip_rejects_bad_ranges(client, fake):
+    s = _stream(fake)
+    for qs in (f"stream={s['id']}&start=200&end=100", f"stream={s['id']}&start=-5&end=10",
+               f"stream={s['id']}&start=0&end=9999", "stream=nope&start=0&end=10", f"stream={s['id']}&start=a&end=10",
+               f"stream={s['id']}&start=0&end=7201"):
+        assert client.get("/api/clip?" + qs, headers={"Host": "192.168.1.50"}).status_code == 400, qs
+
+
+# ---------- backup and restore, without passwords (v0.2.6) ----------
+
+def _upload(client, data, **form):
+    return client.post("/api/restore", data={"backup": (io.BytesIO(data), "b.zip"), **form},
+                       content_type="multipart/form-data", headers={"Host": "192.168.1.50"})
+
+
+def test_backup_download_has_no_passwords(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="wifi-secret-1", hostname="studio",
+                                           stream_password="stream-secret-1")))
+    r = client.get("/api/backup", headers={"Host": "192.168.1.50"})
+    assert r.status_code == 200 and r.headers["Content-Type"] == "application/zip"
+    assert 'filename="ezcam-backup-studio-' in r.headers["Content-Disposition"]
+    assert b"wifi-secret-1" not in r.data and b"stream-secret-1" not in r.data
+
+
+def test_restore_previews_then_applies_and_keeps_passwords(client, fake):
+    from ezcam.backup import make_backup
+    other = fake.tmp / "other"
+    other.mkdir()
+    (other / "ezcam.conf").write_text(to_text(Config(wifi_ssid="Home", hostname="kitchen", video_bitrate_mbps=20,
+                                                     wifi_password="old-box-wifi")))
+    (other / "ov").mkdir()
+    (other / "ov" / "logo.png").write_bytes(b"\\x89PNGlogo")
+    data = make_backup(other / "ezcam.conf", other / "none.json", other / "ov", version="v0.2.6")
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", wifi_password="this-box-wifi", stream_password="keep-me-123")))
+    r = _upload(client, data)
+    assert r.status_code == 200
+    preview = r.get_json()
+    assert set(preview["changes"]) == {"hostname", "video_bitrate_mbps"} and "logo" in " ".join(preview["files"])
+    assert load_saved(fake.saved).config.hostname == "ezcam"                 # nothing changed yet
+    r = _upload(client, data, confirm="1")
+    assert r.status_code == 200 and r.get_json()["ok"]
+    c = load_saved(fake.saved).config
+    assert (c.hostname, c.video_bitrate_mbps) == ("kitchen", 20)
+    assert (c.wifi_password, c.stream_password) == ("this-box-wifi", "keep-me-123")   # the box's own
+    assert (fake.overlays_dir() / "logo.png").read_bytes() == b"\\x89PNGlogo"
+
+
+def test_restore_refuses_a_bad_file(client, fake):
+    before = fake.saved.read_text() if fake.saved.exists() else None
+    r = _upload(client, b"not a zip", confirm="1")
+    assert r.status_code == 400 and "isn't an EZCam backup" in r.get_json()["error"]
+    assert (fake.saved.read_text() if fake.saved.exists() else None) == before

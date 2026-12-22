@@ -12,7 +12,7 @@ Things that can only be checked on the real devices. Work through them once afte
 | Capture | Elgato Cam Link 4K |
 | Mic | any USB microphone |
 
-Most checks use the status page (`http://ezcam.local`). A few use SSH: set `ssh_enabled = true` and `ssh_password = <8+ characters>` in `ezcam.conf`, then `ssh ezcam@ezcam.local`.
+Most checks use the status page (`https://ezcam.local`). A few use SSH: set `ssh_enabled = true` and `ssh_password = <8+ characters>` in `ezcam.conf`, then `ssh ezcam@ezcam.local`.
 
 ## 1. Installer picks the right drive
 

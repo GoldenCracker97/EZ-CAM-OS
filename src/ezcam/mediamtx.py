@@ -16,6 +16,7 @@ from pathlib import Path
 from .events import event
 from .config import Config, load_saved
 from .paths import MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
+from .tls import box_addresses, ensure_certificate, tls_dir  # noqa: F401  (also used by tests)
 
 log = logging.getLogger("ezcam.mediamtx")
 
@@ -112,6 +113,7 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "    permissions:\n"
         "      - action: publish\n"
         "      - action: api\n"
+        "      - action: playback\n"    # clips from the recordings, asked for by the status page
         "  # Who may watch.\n"
         f"{viewers}"
         "    ips: []\n"
@@ -120,6 +122,10 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "\n"
         "api: true\n"
         "apiAddress: 127.0.0.1:9997\n"
+        "\n"
+        "# Clips from the recordings, for the status page only (it forwards them).\n"
+        "playback: true\n"
+        "playbackAddress: 127.0.0.1:9996\n"
         "\n"
         "rtsp: true\n"
         # UDP ports only serve outside RTSP viewers; the box's own FFmpeg publishes over TCP.
@@ -142,7 +148,7 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "\n"
         "webrtc: true\n"
         "webrtcAddress: :8889\n"
-        f"webrtcEncryption: {'true' if encrypted else 'false'}\n"
+        "webrtcEncryption: true\n"     # the status page is HTTPS, so its preview must be too
         f"webrtcServerKey: {key_path}\n"
         f"webrtcServerCert: {cert_path}\n"
         "\n"
@@ -169,37 +175,14 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
     )
 
 
-def tls_dir() -> Path:
-    """Keep the certificate on the data partition so it survives restarts and updates."""
-    data = SAVED_CONFIG.parent
-    return (data if os.path.ismount(data) else RUN_DIR) / "tls"
-
-
-def ensure_certificate(directory: Path, hostname: str, run=subprocess.run) -> tuple[Path, Path]:
-    """Make a self-signed certificate once; later calls reuse it."""
-    directory = Path(directory)
-    key, cert = directory / "server.key", directory / "server.crt"
-    if key.exists() and cert.exists() and key.stat().st_size and cert.stat().st_size:
-        return key, cert
-    directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
-    result = run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
-                  "-keyout", str(key), "-out", str(cert), "-subj", f"/CN={hostname}.local"],
-                 capture_output=True, timeout=120)
-    if result.returncode != 0 or not key.exists() or not cert.exists():
-        raise RuntimeError("could not create the stream certificate")
-    os.chmod(key, 0o600)
-    return key, cert
-
-
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cfg = load_saved(SAVED_CONFIG).config
     directory = tls_dir()
     key, cert = directory / "server.key", directory / "server.crt"
     try:
-        if cfg.stream_encryption:
-            key, cert = ensure_certificate(directory, cfg.hostname)
+        # Always: the preview is HTTPS like the status page, whatever the stream's own encryption.
+        key, cert = ensure_certificate(directory, cfg.hostname, box_addresses())
         text = render_config(cfg, key, cert, data_ok=os.path.ismount(SAVED_CONFIG.parent))
         MEDIAMTX_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         tmp = MEDIAMTX_CONFIG.with_name(MEDIAMTX_CONFIG.name + ".tmp")

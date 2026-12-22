@@ -155,6 +155,7 @@ async function refresh() {
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
     $("tab-system").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
+    updatePreview(s);
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       loadedSettings = s.settings;
@@ -164,7 +165,8 @@ async function refresh() {
       if (!micLoaded) { showMic(s.settings.mic_muted, s.settings.mic_gain_db); micLoaded = true; }
       $("web_password_state").textContent = s.settings.web_password_set ? "(set)" : "(none: anyone on your network can open this page)";
       $("stream_password_state").textContent = s.settings.stream_password_set ? "(set)" : "(none: anyone on your network can watch)";
-      $("hotspot_password_state").textContent = s.settings.hotspot_password_default ? "(still the default, ezcamsetup)" : "(changed)";
+      $("hotspot_password_state").textContent = s.settings.hotspot_password_default
+        ? "(still the shared default, ezcamsetup)" : `(now: ${s.settings.hotspot_password})`;
       document.querySelector("[name=remove_web_password]").disabled = !s.settings.web_password_set;
       document.querySelector("[name=remove_stream_password]").disabled = !s.settings.stream_password_set;
       keepChoice($("camera_select"), s.settings.camera);
@@ -369,13 +371,28 @@ function fillForms(settings, only = null) {
   }
 }
 
+// A password box counts only when someone typed or pasted into it. Browsers auto-fill saved
+// passwords into empty password boxes; sent with Save, that silently changed passwords (once the
+// page password itself, which locked the box's owner out).
+for (const el of document.querySelectorAll("[data-secret]")) {
+  const typed = () => { el.dataset.typed = "1"; };
+  el.addEventListener("keydown", typed);
+  el.addEventListener("paste", typed);
+  el.addEventListener("drop", typed);
+}
+function typedSecret(el) {
+  let autofilled = false;
+  try { autofilled = el.matches(":autofill") || el.matches(":-webkit-autofill"); } catch (e) { /* older browsers */ }
+  return Boolean(el.value) && el.dataset.typed === "1" && !autofilled;
+}
+
 // What changed in one form compared with the box's saved settings.
 function collect(form, was) {
   const values = {};
   for (const el of form.elements) {
     if (!el.name) continue;
     if (el.dataset.clears !== undefined) { if (el.checked) values[el.dataset.clears] = ""; continue; }
-    if (el.dataset.secret !== undefined) { if (el.value && !(el.name in values)) values[el.name] = el.value; continue; }
+    if (el.dataset.secret !== undefined) { if (typedSecret(el) && !(el.name in values)) values[el.name] = el.value; continue; }
     if (!(el.name in was)) continue;
     if (el.type === "checkbox") { if (el.checked !== Boolean(was[el.name])) values[el.name] = el.checked; continue; }
     const empty = !el.value && el.dataset.emptyOk === undefined;
@@ -409,11 +426,15 @@ for (const form of SETTINGS_FORMS) {
     }
     const values = collect(form, loadedSettings);
     if (!Object.keys(values).length) { say("Nothing was changed."); return; }
-    const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
+    if ("web_password" in values && values.web_password &&
+        !confirm("Change the page password? Your browser asks for the new one right after saving.")) return;
+    // Only the page password needs the page loaded afresh (the browser asks for it). Stream settings
+    // change the stream, not this page: the address and preview follow at the next refresh.
+    const protection = "web_password" in values;
     post(values, out).then(async (data) => {
       if (!data.ok) return;
       for (const el of form.elements) {
-        if (el.dataset.secret !== undefined) el.value = "";
+        if (el.dataset.secret !== undefined) { el.value = ""; delete el.dataset.typed; }
         if (el.dataset.clears !== undefined) el.checked = false;
       }
       // The stream address, the preview and the login all follow these: load the page afresh.
@@ -1144,8 +1165,146 @@ if ($("make_stream_password")) {
     try {
       const r = await (await fetch("/api/stream-password/generate", {method: "POST",
         headers: {"Content-Type": "application/json"}, body: JSON.stringify({confirm: true})})).json();
-      out.textContent = r.ok ? "Done. Now press Copy on the Live tab and paste the address into Streamlabs or OBS."
+      out.textContent = r.ok ? "Saved (no need to press Save). Now press Copy on the Live tab and paste the address into Streamlabs or OBS."
                              : (r.error || "Not changed.");
     } catch (e) { out.textContent = "Could not reach the box."; }
   });
+}
+
+
+// ---------- the page-password nudge: "Not now" hides it for a day ----------
+if ($("nudge")) {
+  const until = Number(localStorage.getItem("ezcam_nudge_until") || 0);
+  if (until > Date.now()) $("nudge").hidden = true;
+  $("nudge_later").addEventListener("click", () => {
+    localStorage.setItem("ezcam_nudge_until", String(Date.now() + 24 * 3600 * 1000));
+    $("nudge").hidden = true;
+  });
+  $("nudge").querySelector("a").addEventListener("click", (e) => { e.preventDefault(); showTab("system/protection"); });
+}
+
+
+// ---------- Make one for me: the setup hotspot's password ----------
+$("make_hotspot_password").addEventListener("click", async () => {
+  if (!confirm("Make a new setup hotspot password? The old one stops working.")) return;
+  try {
+    const r = await fetch("/api/hotspot-password/generate", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({confirm: true})});
+    if (r.ok) { refresh(); alert("Saved: no need to press Save. The new password is shown beside Setup hotspot password."); }
+  } catch (e) { /* the next refresh shows the state */ }
+});
+
+
+// ---------- Clips: watch or download part of a recording ----------
+if ($("card-clip")) {
+  let clipStreams = [];
+  const clipRange = () => {
+    const s = clipStreams.find((x) => x.id === $("clip_stream").value);
+    const a = parseHms($("clip_start").value), b = parseHms($("clip_end").value);
+    if (!s) return {error: "No finished recordings yet."};
+    if (!(a >= 0 && b > a && b <= s.seconds + 1)) return {error: "Choose a start before the end, inside the recording."};
+    if (b - a > 7200) return {error: "A clip can be at most 2 hours."};
+    return {url: `/api/clip?stream=${encodeURIComponent(s.id)}&start=${a}&end=${b}`};
+  };
+  const clipUpdate = () => {
+    const r = clipRange();
+    $("clip_note").textContent = r.error || "";
+    $("clip_download").href = r.url ? r.url + "&download=1" : "#";
+    $("clip_download").classList.toggle("disabled", !r.url);
+    $("clip_watch").disabled = !r.url;
+  };
+  async function loadClipStreams() {
+    try {
+      const w = await (await fetch("/api/workspace")).json();
+      const picked = $("clip_stream").value;
+      clipStreams = w.streams || [];
+      $("clip_stream").replaceChildren(...(clipStreams.length ? clipStreams.map((s) => Object.assign(
+        document.createElement("option"), {value: s.id, textContent: `${s.start} (${fmtDur(s.seconds)})`}))
+        : [Object.assign(document.createElement("option"), {value: "", textContent: "No finished recordings yet"})]));
+      if (picked && clipStreams.some((s) => s.id === picked)) $("clip_stream").value = picked;
+      else { const s = clipStreams[0]; $("clip_start").value = hms(0); $("clip_end").value = hms(s ? Math.min(s.seconds, 60) : 0); }
+    } catch (e) { /* tried again with the recordings list */ }
+    clipUpdate();
+  }
+  $("clip_stream").addEventListener("change", () => {
+    const s = clipStreams.find((x) => x.id === $("clip_stream").value);
+    $("clip_start").value = hms(0); $("clip_end").value = hms(s ? Math.min(s.seconds, 60) : 0); clipUpdate();
+  });
+  $("clip_start").addEventListener("input", clipUpdate);
+  $("clip_end").addEventListener("input", clipUpdate);
+  $("clip_download").addEventListener("click", (e) => { if (!clipRange().url) e.preventDefault(); });
+  $("clip_watch").addEventListener("click", () => {
+    const r = clipRange();
+    if (!r.url) return;
+    $("clip_video").hidden = false;
+    $("clip_video").src = r.url;
+    $("clip_video").play().catch(() => {});
+  });
+  $("clip_video").addEventListener("error", () => {      // Safari on an iPhone, or HEVC in some browsers
+    $("clip_video").hidden = true;
+    $("clip_note").textContent = "This browser can't play the clip here. Press Download instead.";
+  });
+  loadClipStreams();
+  setInterval(loadClipStreams, 60000);
+}
+
+
+// ---------- backup and restore (no passwords) ----------
+if ($("restore_file")) {
+  const send = async (confirmIt, confirmLive) => {
+    const form = new FormData();
+    form.append("backup", $("restore_file").files[0]);
+    if (confirmIt) form.append("confirm", "1");
+    if (confirmLive) form.append("confirm_live", "1");
+    const r = await rawFetch("/api/restore", {method: "POST", body: form});
+    return [r.status, await r.json().catch(() => ({}))];
+  };
+  $("restore_file").addEventListener("change", async () => {
+    $("restore_preview").hidden = true;
+    if (!$("restore_file").files.length) return;
+    const [status, d] = await send(false);
+    if (status !== 200) { $("restore_result").textContent = ""; alert(d.error || "That file couldn't be read."); return; }
+    const parts = [];
+    parts.push(d.changes.length ? "Settings that change: " + d.changes.join(", ") + "." : "No setting changes.");
+    if (d.files.length) parts.push("Also restores: " + d.files.join(", ") + ".");
+    parts.push("Passwords and WiFi stay as they are on this box.");
+    $("restore_list").textContent = (d.made ? `Backup from ${d.made}. ` : "") + parts.join(" ");
+    $("restore_preview").hidden = false;
+  });
+  $("restore_cancel").addEventListener("click", () => { $("restore_file").value = ""; $("restore_preview").hidden = true; });
+  $("restore_apply").addEventListener("click", async () => {
+    let [status, d] = await send(true);
+    if (status === 409 && d.confirm) {
+      if (!confirm(`You're live. This will ${d.confirm}. Continue?`)) return;
+      [status, d] = await send(true, true);
+    }
+    $("restore_result").textContent = d.ok ? ["Restored.", ...(d.warnings || [])].join(" ") : (d.error || "Not restored.");
+    if (d.ok) { $("restore_file").value = ""; setTimeout(() => { $("restore_preview").hidden = true; refresh(); }, 1500); }
+  });
+}
+
+
+// ---------- the preview follows the stream's protection without reloading the page ----------
+function updatePreview(s) {
+  const box = $("preview_box");
+  if (!box || typeof s.preview_embedded !== "boolean") return;
+  const want = s.preview_embedded ? "1" : "0";
+  if (box.dataset.embedded === want) return;
+  box.dataset.embedded = want;
+  const url = box.dataset.url;
+  if (s.preview_embedded) {
+    const wrap = Object.assign(document.createElement("div"), {className: "preview"});
+    wrap.append(Object.assign(document.createElement("iframe"), {src: url, title: "Live preview", allow: "autoplay"}));
+    const p = Object.assign(document.createElement("p"), {className: "hint"});
+    p.append("No picture? ", Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener",
+      textContent: "Open the preview in its own tab"}), " once and accept the box's certificate.");
+    box.replaceChildren(wrap, p);
+  } else {
+    const p1 = document.createElement("p");
+    p1.append("The stream is protected, so the preview opens in its own tab: ",
+      Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener", textContent: "Open preview"}));
+    const p2 = Object.assign(document.createElement("p"), {className: "hint more",
+      textContent: "Your browser asks for a user name (ezcam) and your stream password, if one is set."});
+    box.replaceChildren(p1, p2);
+  }
 }

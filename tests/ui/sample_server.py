@@ -33,15 +33,15 @@ f.path_info = lambda: {"ready": True, "readers": [{"type": "rtspSession", "id": 
                        "bytesReceived": int((time.monotonic() - t0) * 12_000_000 / 8)}
 f.outside_readers = lambda: [{"kind": "rtsp", "address": "192.168.1.20"}]
 f.uptime_s = lambda: 3 * 3600 + 12 * 60
-f.version = lambda: "v0.2.5"
-f.update = {"installed": "v0.2.5", "latest": "v0.2.5", "available": False, "can_install": False, "reason": "",
-            "phase": "idle", "checked_at": 9e9, "booted": "v0.2.5", "accepted": "v0.2.5", "previous": "v0.2.4",
+f.version = lambda: "v0.2.6"
+f.update = {"installed": "v0.2.6", "latest": "v0.2.6", "available": False, "can_install": False, "reason": "",
+            "phase": "idle", "checked_at": 9e9, "booted": "v0.2.6", "accepted": "v0.2.6", "previous": "v0.2.5",
             "older": ["v0.1.9", "v0.1.7"]}
 f.health_state = lambda: {
     "at": time.time(), "cpu_percent": 38.4, "temp_c": 47.2, "mem_used_mb": 1320, "mem_total_mb": 7798, "wifi_dbm": -41,
     "stream": {"camera_fps": 60.0, "encode_fps": 60.0, "repeated": 0, "dropped": 0, "seconds": 5, "stutter": False,
                "expected_fps": 60.0}}
-f.timeline = lambda lines: ("2026-12-20 09:14:30    Box started: version v0.2.5\n"
+f.timeline = lambda lines: ("2026-12-20 09:14:30    Box started: version v0.2.6\n"
                             "2026-12-20 09:14:36    Stream starting: Cam Link 4K, 1920x1080 at 60 fps (YUYV)\n")
 f.audio_state = lambda: {"at": time.time(), "peak_db": round(-14 + random.random() * 6, 1),
                          "rms_db": round(-24 + random.random() * 6, 1)}

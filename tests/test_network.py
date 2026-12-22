@@ -270,3 +270,26 @@ def test_wpa3_uses_sae_and_allows_any_password_length():
 def test_wifi_security_reconnects_the_wifi():
     from ezcam.apply import NETWORK_KEYS, disruption
     assert "wifi_security" in NETWORK_KEYS and disruption("wifi_security").startswith("Saving this reconnects")
+
+
+# ---------- each box's own setup-hotspot password (v0.2.6) ----------
+
+from ezcam.config import EASY_ALPHABET, make_password  # noqa: E402
+from ezcam.network import hotspot_password, make_hotspot_password  # noqa: E402
+
+
+def test_a_box_makes_its_own_hotspot_password_once(tmp_path):
+    f = tmp_path / "hotspot-password"
+    assert hotspot_password(Config(), f) == "ezcamsetup" and not f.exists()      # none yet: the shared one
+    pw = make_hotspot_password(Config(), f)
+    assert len(pw) == 10 and set(pw) <= set(EASY_ALPHABET) and f.read_text().strip() == pw
+    assert oct(f.stat().st_mode)[-3:] == "640"
+    assert hotspot_password(Config(), f) == pw                       # kept on the next start
+    assert hotspot_password(Config(setup_hotspot_password="MyOwnPass1"), f) == "MyOwnPass1"   # a setting wins
+    assert "psk=" + pw in render_hotspot_keyfile(Config(), pw)
+
+
+def test_make_password_uses_no_look_alikes():
+    for _ in range(50):
+        pw = make_password(20)
+        assert len(pw) == 20 and not set(pw) & set("0O1lI")

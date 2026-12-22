@@ -22,7 +22,7 @@ def test_restarting_units_never_hit_start_limit():
 
 def test_pipeline_backoff():
     t = (UNITS / "ezcam-pipeline.service").read_text()
-    assert "RestartSec=2" in t and "RestartMaxDelaySec=10" in t and "Requires=mediamtx.service" in t
+    assert "RestartSec=2" in t and "RestartMaxDelaySec=10" in t and "PartOf=mediamtx.service" in t
 
 
 def test_unit_modules_exist():
@@ -413,3 +413,63 @@ def test_workspace_recovery_runs_at_boot():
     preset = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
     assert "enable ezcam-workspace-recover.service\n" in preset
     assert "ezcam-workspace.service" not in preset          # the queue only runs when the user starts it
+
+
+def test_firewall_unit_runs_before_services():
+    unit = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-firewall.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.firewall\n" in unit
+    assert "Before=network-pre.target" in unit and "Wants=network-pre.target" in unit
+    assert "mediamtx.service" in unit and "ezcam-web.service" in unit
+    preset = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system-preset/90-ezcam.preset").read_text()
+    assert "enable ezcam-firewall.service\n" in preset
+    conf = (ROOT / "os/system/mkosi.conf").read_text()
+    assert "nftables" in conf
+
+
+def test_web_unit_is_unprivileged():
+    unit = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-web.service").read_text()
+    for line in ("User=ezcam-web", "Group=ezcam-data", "SupplementaryGroups=video render systemd-journal",
+                 "AmbientCapabilities=CAP_NET_BIND_SERVICE", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
+                 "NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=-/data/overlays -/run/ezcam-page",
+                 "ProtectHome=yes", "PrivateTmp=yes"):
+        assert line + "\n" in unit, line
+    assert "ezcam-actions.service" in unit
+    helper = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-actions.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -m ezcam.actions\n" in helper and "User=" not in helper
+    post = (ROOT / "os/system/mkosi.postinst.chroot").read_text()
+    assert "groupadd --system ezcam-data" in post
+    assert "useradd --system --no-create-home --shell /usr/sbin/nologin --gid ezcam-data" in post
+    perms = (ROOT / "os/system/mkosi.extra/usr/lib/tmpfiles.d/ezcam-data.conf").read_text()
+    for line in ("d /run/ezcam 2755 root ezcam-data -", "z /data/ezcam.conf 0640 root ezcam-data -",
+                 "d /data/tls 2750 root ezcam-data -", "z /data/tls/server.key 0640 root ezcam-data -"):
+        assert line in perms, line
+    cfg = (ROOT / "os/system/mkosi.extra/usr/lib/systemd/system/ezcam-config.service").read_text()
+    assert "ExecStartPre=-/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/ezcam-data.conf\n" in cfg
+
+
+def test_saved_settings_are_not_world_readable(tmp_path):
+    import stat
+    from ezcam.config import save_atomic
+    p = tmp_path / "ezcam.conf"
+    save_atomic(p, "wifi_password = secret123\n")
+    assert stat.S_IMODE(p.stat().st_mode) == 0o640
+
+
+SANDBOX = ("NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes", "ProtectKernelTunables=yes",
+           "ProtectControlGroups=yes", "RestrictSUIDSGID=yes")
+
+
+def test_services_are_sandboxed():
+    units = sorted((ROOT / "os/system/mkosi.extra/usr/lib/systemd/system").glob("*.service"))
+    assert units
+    for u in units:
+        text = u.read_text()
+        if "# Not sandboxed:" in text:          # with the reason (mounts, disks, kernel modules)
+            continue
+        for opt in SANDBOX:
+            name = opt.split("=")[0]
+            assert opt + "\n" in text or f"# Sandbox: no {name}" in text, f"{u.name}: {opt}"
+    exempt = {u.name for u in units if "# Not sandboxed:" in u.read_text()}
+    assert exempt == {"ezcam-bless.service", "ezcam-config-scan.service", "ezcam-config.service",
+                      "ezcam-go-back@.service", "ezcam-logstore.service", "ezcam-update-check.service",
+                      "ezcam-update.service"}

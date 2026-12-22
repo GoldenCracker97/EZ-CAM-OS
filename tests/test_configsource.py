@@ -200,7 +200,7 @@ def test_blanking_never_creates_a_file_or_writes_a_readonly_stick(tmp_path):
 
 
 def _patch_svc(monkeypatch, tmp_path, found):
-    monkeypatch.setattr(configsvc, "blank_stick", lambda dev, mounter, root: blanked.append(dev) or True)
+    monkeypatch.setattr(configsvc, "blank_stick", lambda dev, mounter, root, hotspot_password="": blanked.append(dev) or True)
     blanked = []
     monkeypatch.setattr(configsvc, "BLANKED", blanked, raising=False)
     monkeypatch.setattr(configsvc, "SAVED_CONFIG", tmp_path / "ezcam.conf")
@@ -244,7 +244,19 @@ def test_svc_scan_same_stick_restarts_nothing(monkeypatch, tmp_path):
     apply_text("wifi_ssid=Home\n", tmp_path / "ezcam.conf")
     actions = _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "S", "wifi_ssid=Home\n"))
     configsvc.main(["scan"])
-    assert actions == [[]] or actions == []
+    assert actions == [["network"]]              # only this once: the hotspot gets the box's own password
+    actions.clear()
+    configsvc.main(["scan"])
+    assert actions == []
+
+
+def test_svc_keeps_the_shared_hotspot_password_when_the_stick_cannot_tell_the_new_one(monkeypatch, tmp_path):
+    from ezcam.configsource import StickConfig
+
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "S", "wifi_ssid=Home\n"))
+    monkeypatch.setattr(configsvc, "blank_stick", lambda *a, **k: False)            # write-protected
+    configsvc.main(["scan"])
+    assert not (tmp_path / "hotspot-password").exists()
 
 
 def test_apply_text_survives_unwritable_saved_settings(tmp_path):
@@ -298,3 +310,13 @@ def test_svc_leaves_an_already_blank_stick_alone(monkeypatch, tmp_path):
     _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "STICK", blank_text()))
     configsvc.main(["scan"])
     assert configsvc.BLANKED == []
+
+
+def test_blanked_stick_tells_the_setup_wifi_password(tmp_path):
+    from ezcam.config import parse
+    s = stick(tmp_path, "s", {"ezcam.conf": "wifi_ssid = Home\nwifi_password = secret123\n"})
+    assert blank_stick("/dev/sdb1", FakeMounter({"/dev/sdb1": s}), tmp_path / "mnt", hotspot_password="Kd7xQm2Pvn")
+    text = (s / "ezcam.conf").read_text()
+    assert "secret123" not in text
+    assert "# This box's setup WiFi password (EZCam-Setup): Kd7xQm2Pvn" in text
+    assert parse(text).present == set()                       # still a blank settings file

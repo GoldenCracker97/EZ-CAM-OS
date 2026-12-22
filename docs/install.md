@@ -39,9 +39,9 @@
    wifi_password = YourWiFiPassword
    ```
 
-   Everything else is optional: remove the `#` in front of a setting to change it. Your WiFi name and password are used exactly as written, including spaces and symbols.
+   That's all the box needs; everything else is set on the status page. Your WiFi name and password are used exactly as written, including spaces and symbols. (Any setting from the [settings reference](settings.md) can also be typed into the file.)
 
-   Once the box has saved your settings, it replaces the file on the stick with a blank one, so your WiFi password doesn't stay on the stick. That's expected; the box keeps the settings.
+   Once the box has saved your settings, it replaces the file on the stick with a blank one, so your WiFi password doesn't stay on the stick. That's expected; the box keeps the settings. The top of the blank file tells the box's own setup WiFi password, in case the box ever can't join your WiFi: keep the stick, or write it down.
 
 > Windows tip: if Notepad saves it as `ezcam.conf.txt`, that's fine; the box reads that too.
 
@@ -49,7 +49,7 @@
 
 1. Plug the camera (or capture device), the mic and your settings stick into the box.
 2. Turn the camera on and plug in the box's power.
-3. About a minute later the box is on your WiFi and streaming. Open **http://ezcam.local** on any computer or phone on the same WiFi: the status page shows a live preview and the exact stream address to use. The preview starts muted; press its speaker to hear the microphone.
+3. About a minute later the box is on your WiFi and streaming. Open **https://ezcam.local** on any computer or phone on the same WiFi (the browser warns once about the box's own certificate: choose to continue). The status page shows a live preview and the exact stream address to use. The preview starts muted; press its speaker to hear the microphone.
 
 The box remembers its settings, so you can take the settings stick out once it's running. It keeps them through restarts until you plug in a stick with a new `ezcam.conf`.
 
@@ -79,6 +79,8 @@ The box remembers its settings, so you can take the settings stick out once it's
 ## Updating
 
 **From the status page.** On the **System** tab, the **Update** card shows the installed version and tells you when a newer release is available. Click **Install update** and confirm. The box downloads the new version (about 700 MB), checks it, installs it next to the running one, and restarts. The stream keeps running until the restart, which takes about a minute. Your settings are kept. The box never updates by itself.
+
+**Updating from v0.2.5 or older:** the status page moves to HTTPS. When the box is back (about a minute), open **https://ezcam.local** and accept the box's certificate once; the page that was open during the update can't follow it there. Your stream address doesn't change.
 
 If the new version doesn't start properly, the box goes back to the previous version on its own after two attempts, and the Update card says so. If a new version ever hangs without restarting, switch the box off and on twice to trigger the same fallback.
 

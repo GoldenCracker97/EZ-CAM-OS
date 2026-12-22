@@ -1,0 +1,14 @@
+<section class="card" id="card-clip" data-tab="recordings" data-title="Clips">
+  <h2>Clips</h2>
+  <p class="hint">Watch or download part of a recording. It is cut straight from the recording, so it is ready at
+    once and the stream keeps running.</p>
+  <label>Recording <select id="clip_stream"></select></label>
+  <div class="row">
+    <label>Start <input id="clip_start" value="00:00:00" inputmode="numeric" autocomplete="off"></label>
+    <label>End <input id="clip_end" inputmode="numeric" autocomplete="off"></label>
+  </div>
+  <p><button type="button" id="clip_watch">Watch</button>
+    <a id="clip_download" class="button" href="#">Download</a>
+    <span id="clip_note" class="hint"></span></p>
+  <video id="clip_video" controls preload="none" hidden></video>
+</section>

@@ -40,3 +40,11 @@ def no_real_live_files(monkeypatch, tmp_path):
 
     monkeypatch.setattr(live, "LIVE_STATE", tmp_path / "live.json")
     monkeypatch.setattr(live, "LIVE_PERIODS", tmp_path / "live-periods.json")
+
+
+@pytest.fixture(autouse=True)
+def no_real_avahi_file(monkeypatch, tmp_path):
+    """The network announcement must never be written to the real /etc/avahi."""
+    from ezcam import discovery
+
+    monkeypatch.setattr(discovery, "SERVICE_FILE", tmp_path / "avahi" / "ezcam.service")

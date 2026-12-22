@@ -31,3 +31,5 @@ SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
 **Monthly refresh:** `.github/workflows/refresh.yml` runs on the 3rd of each month, or by hand from the Actions tab, where **dry run** only builds and tests, and **force** publishes even if the latest release is recent. It creates the next patch release on `main` and calls the CI workflow to build, test and attach it. If that build fails, it deletes the release again.
 
 **Releases:** publish a GitHub release with a new `vX.Y.Z` tag on `main`. CI then attaches the installer ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`), about 20 minutes later.
+
+**README pictures.** `node tests/ui/screenshots.js` retakes them from the sample status page (sample data only; the preview shows the silhouette in `tests/ui/assets/sample-preview.png`).

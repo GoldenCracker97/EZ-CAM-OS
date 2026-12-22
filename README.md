@@ -22,7 +22,7 @@ Plug in a camera and a mic, power it on, and Streamlabs or OBS picks up the pict
  USB microphone ──────────────USB───────┘
 ```
 
-No screen or keyboard on the box after a one-time install. Settings come from one file on a USB stick or SD card, or from the box's web page at `http://ezcam.local`.
+No screen or keyboard on the box after a one-time install. Settings come from one file on a USB stick or SD card, or from the box's web page at `https://ezcam.local`.
 
 ## Features
 
@@ -33,8 +33,9 @@ No screen or keyboard on the box after a one-time install. Settings come from on
 | 🖥️ **A status page** for computers and phones: live preview with sound, box health, every setting. | 🔴 **Knows when you're live** (Twitch or Streamlabs): records only then and shows a LIVE badge. |
 | 💾 **Backup recording** of the last hours, in 4-hour files, with live streams kept longer. | ✂️ **Workspace** to shrink and join recordings: presets, quality slider, trim, queue. |
 | 🎚️ **Mic level, gain and mute**, live. A lip-sync test with your phone sets the sound delay. | 🖼️ **Picture extras:** a second camera in a corner, your logo, a Be right back card. |
+| 🎞️ **Clips and backups:** grab any part of a recording at once; back up settings (never passwords). | 📍 **Easy to find:** announces itself on your network, at `https://ezcam.local`. |
 | 🔁 **Straight to Twitch** from the box, by hand or as a backup if the streaming PC drops out. | ⚠️ **Explains itself:** every setting that interrupts the stream says so, and asks first while live. |
-| 🔒 **Easy passwords:** one button makes a strong stream password, one copies the address with it. | ⬆️ **Updates itself**, falls back if an update doesn't start, and can go back to any older version. |
+| 🔒 **Secure by default:** HTTPS page, a firewall, its own setup WiFi password, and easy stream passwords. | ⬆️ **Updates itself**, falls back if an update doesn't start, and can go back to any older version. |
 
 Everything beyond streaming is optional and can be switched off.
 
@@ -43,7 +44,7 @@ Everything beyond streaming is optional and can be switched off.
 1. **Flash** `ezcam-installer-<version>.iso` from [Releases](../../releases) to a USB stick with [Rufus](https://rufus.ie) or [balenaEtcher](https://etcher.balena.io).
 2. **Install:** boot the mini PC from that stick once, with a screen and keyboard. It installs itself and switches off. ⚠️ This erases the PC's drive.
 3. **Settings:** download `ezcam.conf` from Releases, fill in your WiFi name and password, save it on a second stick or SD card, and plug it into the box. The box keeps the settings and blanks the file on the stick.
-4. **Stream:** power on, open `http://ezcam.local`, press **Copy** under **Stream address**, and paste it into a **Media Source** in Streamlabs or OBS.
+4. **Stream:** power on, open `https://ezcam.local`, press **Copy** under **Stream address**, and paste it into a **Media Source** in Streamlabs or OBS.
 
 The full steps, including the BIOS settings to check, are in the [install guide](docs/install.md).
 

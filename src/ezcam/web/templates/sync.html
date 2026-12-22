@@ -4,15 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EZCam lip-sync test</title>
-  <style>
-    html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #000; color: #ddd; }
-    #flash { position: fixed; inset: 0; background: #000; }
-    #flash.on { background: #fff; }
-    #panel { position: relative; z-index: 1; max-width: 32rem; margin: 0 auto; padding: 1.5rem; }
-    button { font: inherit; font-size: 1.2rem; padding: .8rem 1.4rem; border: 0; border-radius: 8px; background: #fb923c; color: #1c0f04; }
-    .hint { color: #999; }
-    #result { font-size: 1.1rem; }
-  </style>
+  <link rel="stylesheet" href="/static/sync.css">
 </head>
 <body>
   <div id="flash"></div>
@@ -29,67 +21,6 @@
     <p class="hint">The box watches its own stream for the flashes and listens for the beeps, then works out how far
       the sound is ahead of the picture. It is good to a few tens of milliseconds.</p>
   </div>
-  <script>
-    const $ = (id) => document.getElementById(id);
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    let ctx;
-
-    function beep() {
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.frequency.value = 1000; g.gain.value = 0.9;
-      o.connect(g).connect(ctx.destination);
-      o.start(); o.stop(ctx.currentTime + 0.05);
-    }
-
-    async function flashes(seconds) {
-      for (let i = 0; i < seconds; i++) {
-        $("flash").classList.add("on"); beep();
-        await sleep(100);
-        $("flash").classList.remove("on");
-        await sleep(900);
-      }
-    }
-
-    $("start").addEventListener("click", async () => {
-      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
-      await ctx.resume();                         // a tap is needed before a page may make sound
-      $("result").textContent = "";
-      $("apply").hidden = true;
-      const r = await fetch("/api/sync/start", {method: "POST"});
-      if (!r.ok) { $("result").textContent = (await r.json()).error || "Could not start."; return; }
-      $("panel").style.visibility = "hidden";
-      await flashes(30);                          // the box records 30 s, then measures
-      $("panel").style.visibility = "visible";
-      $("result").textContent = "Working it out…";
-      for (let i = 0; i < 90; i++) {             // measuring the recording takes up to a minute
-        const s = await (await fetch("/api/sync")).json();
-        if (s.state === "done") {
-          $("result").textContent = s.offset_ms < 0
-            ? `The sound is ${-s.offset_ms} ms ahead of the picture. Suggested sound delay: ${s.suggested_ms} ms (now ${s.current_ms} ms).`
-            : `The sound is ${s.offset_ms} ms behind the picture. ` + (s.suggested_ms < s.current_ms
-              ? `Suggested sound delay: ${s.suggested_ms} ms (now ${s.current_ms} ms).`
-              : "The box can only hold sound back, so nothing to change here.");
-          $("apply").hidden = s.suggested_ms === s.current_ms;
-          return;
-        }
-        if (s.state === "failed") { $("result").textContent = s.error; return; }
-        await sleep(1000);
-      }
-      $("result").textContent = "No result. Try again.";
-    });
-
-    $("apply").addEventListener("click", async () => {
-      const post = (body) => fetch("/api/sync/apply", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                       body: JSON.stringify(body)});
-      let r = await post({});
-      let d = await r.json();
-      if (r.status === 409 && d.confirm) {          // you're live: the box asks first
-        if (!confirm(`You're live. This will ${d.confirm}. Continue?`)) { $("result").textContent = "Not changed."; return; }
-        d = await (await post({confirm_live: true})).json();
-      }
-      $("result").textContent = d.ok ? "Sound delay saved for this camera. Run the test again to check." : (d.error || "Not saved.");
-      $("apply").hidden = true;
-    });
-  </script>
+  <script src="/static/sync.js"></script>
 </body>
 </html>

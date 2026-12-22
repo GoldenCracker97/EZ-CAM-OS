@@ -3,6 +3,7 @@ Description=EZCam: accept a new version once the box is healthy
 After=ezcam-web.service mediamtx.service
 
 [Service]
+# Not sandboxed: remounts the boot partition to accept a new version.
 Type=oneshot
 # Waits up to 3 minutes for the status page and stream server, then accepts the
 # new version or restarts so the boot loader can go back to the old one.

@@ -47,7 +47,7 @@ class Config:
     camera: str = "auto"
     mic: str = "auto"  # auto, none, or a microphone name
     framerate: int | None = None  # None means auto
-    setup_hotspot_password: str = "ezcamsetup"
+    setup_hotspot_password: str = ""   # empty: the box's own, made at first start (network.hotspot_password)
     web_password: str = ""
     stream_password: str = ""
     stream_encryption: bool = False
@@ -88,6 +88,9 @@ class ParseResult:
 
 
 KEYS = [f.name for f in fields(Config)]
+# What the status page may never change, whoever asks: SSH, and the settings for testing.
+OWNER_ONLY_KEYS = {"ssh_enabled", "ssh_password", "update_url", "test_camera"}
+STICK_ONLY_KEYS = {"remove_web_password"}     # instructions for the box, not settings it keeps
 VERBATIM_KEYS = {
     "wifi_ssid",
     "wifi_password",
@@ -102,6 +105,15 @@ _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
 # The stream server (MediaMTX) only takes these in a password.
 STREAM_PASSWORD_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$()*+.;<=>[]^_-,@#&")
+
+
+EASY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"   # no look-alikes (0 O 1 l I)
+OLD_HOTSPOT_DEFAULT = "ezcamsetup"    # what every box used before v0.2.6
+
+
+def make_password(n: int = 10) -> str:
+    import secrets
+    return "".join(secrets.choice(EASY_ALPHABET) for _ in range(n))
 
 
 def stream_password_problem(v: str) -> str | None:
@@ -145,7 +157,7 @@ def parse(text: str) -> ParseResult:
             continue
         key, value = stripped.split("=", 1)
         key = key.strip().lower()
-        if key not in KEYS:
+        if key not in KEYS and key not in STICK_ONLY_KEYS:
             warnings.append(f"Unknown setting '{key}' on line {n} was ignored")
             continue
         if key in VERBATIM_KEYS:
@@ -393,7 +405,7 @@ def parse(text: str) -> ParseResult:
 
     if "setup_hotspot_password" in raw:
         v = raw["setup_hotspot_password"]
-        if 8 <= len(v) <= 63:
+        if v == "" or 8 <= len(v) <= 63:           # empty: the box's own (made after its first settings)
             values["setup_hotspot_password"] = v
         else:
             bad("setup_hotspot_password", "must be 8-63 characters")
@@ -449,6 +461,13 @@ def parse(text: str) -> ParseResult:
         values["ssh_enabled"] = False
 
     present = {k for k in values if raw.get(k, "") != ""}
+    # remove_web_password = yes: a forgotten page password can be cleared from a stick.
+    remove = raw.get("remove_web_password", "").strip().lower()
+    if remove in ("yes", "true"):
+        values["web_password"] = ""
+        present.add("web_password")
+    elif remove not in ("", "no", "false"):
+        warnings.append("remove_web_password: must be yes or no; the page password was kept")
     return ParseResult(Config(**values), warnings, present)
 
 
@@ -512,6 +531,7 @@ def to_text(cfg: Config) -> str:
         f"{line('framerate')}\n"
         "# holds the sound back by this many milliseconds (0 to 2000) when it is ahead of the picture\n"
         f"{line('audio_delay_ms')}\n"
+        "# the setup hotspot's password; empty = this box's own (written on the stick and the status page)\n"
         f"{line('setup_hotspot_password')}\n"
         "# empty = no password on the status page\n"
         f"{line('web_password')}\n"
@@ -580,7 +600,8 @@ def changed_keys(old: Config, new: Config) -> set[str]:
 
 
 def save_atomic(path: Path, text: str) -> None:
-    write_bytes_atomic(Path(path), text.encode("utf-8"))
+    # It holds the passwords: root writes it, the status page (group ezcam-data) reads it.
+    write_bytes_atomic(Path(path), text.encode("utf-8"), mode=0o640)
 
 
 def load_saved(path: Path) -> ParseResult:
@@ -593,23 +614,24 @@ def load_saved(path: Path) -> ParseResult:
         return ParseResult(Config(), [f"Saved settings could not be read ({e}); using defaults"])
 
 
-BLANK_HEADER = (
-    "# EZ-RTSP-OS settings. Fill in what you want to change and save this file as ezcam.conf on a\n"
-    "# USB stick or SD card, then plug it into the box.\n"
-    "# Only lines with a value are used; empty lines and lines starting with # change nothing,\n"
-    "# so this file as it is changes nothing. Remove the # in front of a setting to change it.\n"
-    "# Once the box has saved your settings it replaces this file with a blank one like this,\n"
-    "# so your WiFi password doesn't stay on the stick.\n"
+BLANK_TEXT = (
+    "# EZCam settings\n"
+    "# 1. Fill in your WiFi below.\n"
+    "# 2. Save this file as ezcam.conf on a USB stick or SD card.\n"
+    "# 3. Plug it into the box. Everything else is set on the status page: https://ezcam.local\n"
+    "\n"
+    "wifi_ssid =\n"
+    "wifi_password =\n"
+    "\n"
+    "# Optional: remove the # to use a line.\n"
+    "# hostname = ezcam\n"
+    "# web_password =\n"
+    "# remove_web_password = yes\n"
 )
 
 
 def blank_text() -> str:
-    """The blank settings file: the WiFi lines empty, every other setting commented out with its
-    default. Parsed, it fills in nothing (see ParseResult.present)."""
-    out = [BLANK_HEADER.rstrip("\n")]
-    for line in to_text(Config()).splitlines()[2:]:          # the settings, without the old header
-        key = line.split("=", 1)[0].strip()
-        if line and not line.startswith("#") and key in KEYS and key not in ("wifi_ssid", "wifi_password"):
-            line = "# " + line
-        out.append(line)
-    return "\n".join(out) + "\n"
+    """The blank settings file: only what gets the box online. Every other setting can still be
+    written in by hand (docs/settings.md lists them), but is easier on the status page. Parsed,
+    it fills in nothing (see ParseResult.present)."""
+    return BLANK_TEXT
