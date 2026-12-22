@@ -155,6 +155,7 @@ async function refresh() {
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
     $("tab-system").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
+    updatePreview(s);
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       loadedSettings = s.settings;
@@ -370,13 +371,28 @@ function fillForms(settings, only = null) {
   }
 }
 
+// A password box counts only when someone typed or pasted into it. Browsers auto-fill saved
+// passwords into empty password boxes; sent with Save, that silently changed passwords (once the
+// page password itself, which locked the box's owner out).
+for (const el of document.querySelectorAll("[data-secret]")) {
+  const typed = () => { el.dataset.typed = "1"; };
+  el.addEventListener("keydown", typed);
+  el.addEventListener("paste", typed);
+  el.addEventListener("drop", typed);
+}
+function typedSecret(el) {
+  let autofilled = false;
+  try { autofilled = el.matches(":autofill") || el.matches(":-webkit-autofill"); } catch (e) { /* older browsers */ }
+  return Boolean(el.value) && el.dataset.typed === "1" && !autofilled;
+}
+
 // What changed in one form compared with the box's saved settings.
 function collect(form, was) {
   const values = {};
   for (const el of form.elements) {
     if (!el.name) continue;
     if (el.dataset.clears !== undefined) { if (el.checked) values[el.dataset.clears] = ""; continue; }
-    if (el.dataset.secret !== undefined) { if (el.value && !(el.name in values)) values[el.name] = el.value; continue; }
+    if (el.dataset.secret !== undefined) { if (typedSecret(el) && !(el.name in values)) values[el.name] = el.value; continue; }
     if (!(el.name in was)) continue;
     if (el.type === "checkbox") { if (el.checked !== Boolean(was[el.name])) values[el.name] = el.checked; continue; }
     const empty = !el.value && el.dataset.emptyOk === undefined;
@@ -410,11 +426,15 @@ for (const form of SETTINGS_FORMS) {
     }
     const values = collect(form, loadedSettings);
     if (!Object.keys(values).length) { say("Nothing was changed."); return; }
-    const protection = "web_password" in values || "stream_password" in values || "stream_encryption" in values;
+    if ("web_password" in values && values.web_password &&
+        !confirm("Change the page password? Your browser asks for the new one right after saving.")) return;
+    // Only the page password needs the page loaded afresh (the browser asks for it). Stream settings
+    // change the stream, not this page: the address and preview follow at the next refresh.
+    const protection = "web_password" in values;
     post(values, out).then(async (data) => {
       if (!data.ok) return;
       for (const el of form.elements) {
-        if (el.dataset.secret !== undefined) el.value = "";
+        if (el.dataset.secret !== undefined) { el.value = ""; delete el.dataset.typed; }
         if (el.dataset.clears !== undefined) el.checked = false;
       }
       // The stream address, the preview and the login all follow these: load the page afresh.
@@ -1145,7 +1165,7 @@ if ($("make_stream_password")) {
     try {
       const r = await (await fetch("/api/stream-password/generate", {method: "POST",
         headers: {"Content-Type": "application/json"}, body: JSON.stringify({confirm: true})})).json();
-      out.textContent = r.ok ? "Done. Now press Copy on the Live tab and paste the address into Streamlabs or OBS."
+      out.textContent = r.ok ? "Saved (no need to press Save). Now press Copy on the Live tab and paste the address into Streamlabs or OBS."
                              : (r.error || "Not changed.");
     } catch (e) { out.textContent = "Could not reach the box."; }
   });
@@ -1170,7 +1190,7 @@ $("make_hotspot_password").addEventListener("click", async () => {
   try {
     const r = await fetch("/api/hotspot-password/generate", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({confirm: true})});
-    if (r.ok) refresh();
+    if (r.ok) { refresh(); alert("Saved: no need to press Save. The new password is shown beside Setup hotspot password."); }
   } catch (e) { /* the next refresh shows the state */ }
 });
 
@@ -1257,4 +1277,27 @@ if ($("restore_file")) {
     $("restore_result").textContent = d.ok ? "Restored." : (d.error || "Not restored.");
     if (d.ok) { $("restore_file").value = ""; setTimeout(() => { $("restore_preview").hidden = true; refresh(); }, 1500); }
   });
+}
+
+
+// ---------- the preview follows the stream's protection without reloading the page ----------
+function updatePreview(s) {
+  const box = $("preview_box");
+  if (!box || typeof s.preview_embedded !== "boolean") return;
+  const want = s.preview_embedded ? "1" : "0";
+  if (box.dataset.embedded === want) return;
+  box.dataset.embedded = want;
+  const url = box.dataset.url;
+  if (s.preview_embedded) {
+    const wrap = Object.assign(document.createElement("div"), {className: "preview"});
+    wrap.append(Object.assign(document.createElement("iframe"), {src: url, title: "Live preview", allow: "autoplay"}));
+    box.replaceChildren(wrap);
+  } else {
+    const p1 = document.createElement("p");
+    p1.append("The stream is protected, so the preview opens in its own tab: ",
+      Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener", textContent: "Open preview"}));
+    const p2 = Object.assign(document.createElement("p"), {className: "hint more",
+      textContent: "Your browser asks for a user name (ezcam) and your stream password, if one is set."});
+    box.replaceChildren(p1, p2);
+  }
 }
