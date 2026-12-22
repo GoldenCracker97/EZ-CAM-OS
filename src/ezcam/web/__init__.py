@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
+from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, send_file
 
 from markupsafe import Markup, escape
 
@@ -47,12 +47,15 @@ PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
 _PHONE = re.compile(r"iPhone|iPod|Mobi|Android.*Mobile", re.I)
 
 
-def page_view(user_agent: str, cookie: str | None) -> str:
-    """'phone' or 'desktop': the cookie set by the switch link wins, else the browser decides
-    (phones get the phone page; tablets, which say neither Mobi nor iPhone, the desktop one)."""
-    if cookie in ("phone", "desktop"):
-        return cookie
-    return "phone" if _PHONE.search(user_agent or "") else "desktop"
+def page_view(user_agent: str, chosen: str | None = None, device: str | None = None) -> tuple[str, bool]:
+    """Which page to show, 'phone' or 'desktop', and whether that is a choice made by hand that
+    differs from the automatic one. The browser decides on every visit (phones get the phone page;
+    tablets, which say neither Mobi nor iPhone, the desktop one). `device` is the page's own
+    correction for a phone that claims to be a computer ("Request Desktop Website"). `chosen`
+    comes from the address (/?view=...), so it lasts only as long as that page stays open."""
+    auto = device if device == "phone" else "phone" if _PHONE.search(user_agent or "") else "desktop"
+    view = chosen if chosen in ("phone", "desktop") else auto
+    return view, view != auto
 
 
 # The status page's tabs and the cards on each (templates/cards/<name>.html), in order.
@@ -233,22 +236,19 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         cfg = config()
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
-        view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
+        view, by_hand = page_view(request.headers.get("User-Agent", ""), request.args.get("view"), request.args.get("device"))
         tabs = TAB_CARDS if view == "desktop" else {t: c for t, c in TAB_CARDS.items() if t not in DESKTOP_ONLY_TABS}
-        return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
+        r = make_response(render_template(
+                               f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view, by_hand=by_hand,
+                               posing=request.args.get("device") == "phone",
                                tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
                                stream_protected=bool(cfg.stream_password), page_protected=bool(cfg.web_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
-                               version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
-
-    @app.get("/view/<kind>")
-    def switch_view(kind: str):
-        """The link at the bottom of each page: remembered in this browser for a year."""
-        if kind not in ("phone", "desktop"):
-            return Response("Not found", status=404)
-        r = redirect("/")
-        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax", secure=True, httponly=True)
+                               version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg)))
+        r.headers["Cache-Control"] = "no-cache"          # the same address gives a phone another page
+        if "ezcam_view" in request.cookies:              # up to v0.2.6 a choice was remembered for a year
+            r.delete_cookie("ezcam_view")
         return r
 
     def on_known(cfg, live: dict) -> bool:

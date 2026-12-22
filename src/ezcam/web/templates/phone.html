@@ -37,7 +37,7 @@
     <span id="sheet_page"></span>
     <button type="button" id="sheet_next" class="quiet" aria-label="Next page">›</button>
   </div>
-  <p class="switch-view"><a href="/view/desktop">Desktop view</a></p>
+  <p class="switch-view"><a href="/?view=desktop{{ "&device=phone" if posing }}">Desktop view</a></p>
 </main>
 <nav class="tabs tabbar" role="tablist" aria-label="Sections">
   {% for tab in tab_cards %}

@@ -58,6 +58,9 @@ main { padding: 1rem; min-width: 0; flex: 1; }
 .jump a { display: block; padding: .2rem 0; color: var(--muted); text-decoration: none; font-size: .9rem; }
 .jump a:hover { color: var(--accent); }
 .switch-view { font-size: .85rem; margin: 1rem 0 0; }
+.view-note { display: flex; gap: .75rem; align-items: center; justify-content: center; margin: 0; padding: .35rem 1rem;
+  background: var(--card); border-bottom: 1px solid var(--line); font-size: .9rem; flex: none; }
+.view-note a { font-weight: 600; color: var(--accent); padding: .25rem .5rem; }
 /* Desktop: narrow screens get the tabs across the top; wide ones a side menu with each tab's cards. */
 .layout { display: flex; flex-direction: column; }
 .layout > .tabs { display: flex; flex-wrap: wrap; gap: .25rem; padding: 0 1rem; border-bottom: 1px solid var(--line); }

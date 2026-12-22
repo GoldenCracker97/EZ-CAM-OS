@@ -15,6 +15,9 @@
     <span id="live_badge" class="pill pill-live" hidden></span>
     <span class="killbox"><button type="button" id="kill" class="kill" disabled>Stop stream</button> {{ warn_button("kill") }}</span>
   </header>
+  {% if by_hand %}
+  <p class="view-note"><span>You picked the {{ view }} page.</span> <a href="/">Switch back</a></p>
+  {% endif %}
   <p id="kill_error" class="kill-error" role="alert" hidden></p>
   {% if not page_protected %}
   <div id="nudge" class="nudge" role="note">

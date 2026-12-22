@@ -1271,7 +1271,7 @@ SETTING_INPUTS = ["wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "ho
 
 def test_desktop_page_has_every_setting_once(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
-    assert 'data-view="desktop"' in page and 'href="/view/phone"' in page
+    assert 'data-view="desktop"' in page and 'href="/?view=phone"' in page
     for name in SETTING_INPUTS:
         assert page.count(f'name="{name}"') == 1, name
 
@@ -1290,35 +1290,53 @@ def test_each_settings_card_has_its_own_save(client):
 # ---------- phone page, chosen by device (v0.2.0) ----------
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 IPAD = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1"
 PIXEL = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
 TAB_ANDROID = "Mozilla/5.0 (Linux; Android 15; SM-X710) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 
 
-def test_page_view_by_device_and_cookie():
+def test_page_view_is_automatic_unless_picked_by_hand():
     from ezcam.web import page_view
-    assert page_view(IPHONE, None) == "phone" and page_view(PIXEL, None) == "phone"
-    assert page_view(IPAD, None) == "desktop" and page_view(TAB_ANDROID, None) == "desktop"
-    assert page_view(IPHONE, "desktop") == "desktop" and page_view(IPAD, "phone") == "phone"
-    assert page_view(IPHONE, "garbage") == "phone" and page_view("", None) == "desktop"
+    assert page_view(IPHONE) == ("phone", False) and page_view(PIXEL) == ("phone", False)
+    assert page_view(IPAD) == ("desktop", False) and page_view(TAB_ANDROID) == ("desktop", False)
+    assert page_view(IPHONE, "desktop") == ("desktop", True) and page_view(IPAD, "phone") == ("phone", True)
+    assert page_view(IPHONE, "phone") == ("phone", False)                  # that is what it gets anyway
+    assert page_view(IPHONE, "garbage") == ("phone", False) and page_view("") == ("desktop", False)
+    assert page_view(MAC, None, "phone") == ("phone", False)               # a phone that says it is a computer
+    assert page_view(MAC, "desktop", "phone") == ("desktop", True) and page_view(MAC, None, "x") == ("desktop", False)
 
 
 def test_phone_gets_the_phone_page_with_every_setting_once(client):
     page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
-    assert 'data-view="phone"' in page and 'href="/view/desktop"' in page
+    assert 'data-view="phone"' in page and 'href="/?view=desktop"' in page
     for name in SETTING_INPUTS:
         assert page.count(f'name="{name}"') == 1, name
     for tab in ("live", "camera", "recordings", "system"):
         assert f'id="tab-{tab}"' in page and f'id="panel-{tab}"' in page
 
 
-def test_view_switch_sets_cookie_and_returns_home(client):
-    r = client.get("/view/desktop", headers={"Host": "192.168.1.50"})
-    assert r.status_code == 302 and r.headers["Location"].endswith("/")
-    assert "ezcam_view=desktop" in r.headers["Set-Cookie"]
-    assert client.get("/view/tablet", headers={"Host": "192.168.1.50"}).status_code == 404
-    page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
-    assert 'data-view="desktop"' in page                                   # the cookie wins
+def test_a_view_picked_by_hand_lasts_for_that_page_and_can_be_switched_back(client):
+    ask = lambda path, agent: client.get(path, headers={"Host": "192.168.1.50", "User-Agent": agent})  # noqa: E731
+    page = ask("/?view=desktop", IPHONE).get_data(as_text=True)
+    assert 'data-view="desktop"' in page and "You picked the desktop page" in page and '<a href="/">Switch back</a>' in page
+    r = ask("/", IPHONE)                                                    # the next visit is automatic again
+    assert 'data-view="phone"' in r.get_data(as_text=True) and "Switch back" not in r.get_data(as_text=True)
+    assert "Set-Cookie" not in r.headers and r.headers["Cache-Control"] == "no-cache"
+    page = ask("/?view=phone", MAC).get_data(as_text=True)
+    assert 'data-view="phone"' in page and "You picked the phone page" in page
+    assert "Switch back" not in ask("/", MAC).get_data(as_text=True)
+    # A phone that says it is a computer: its desktop link remembers that, so it can switch back too.
+    page = ask("/?device=phone", MAC).get_data(as_text=True)
+    assert 'data-view="phone"' in page and "Switch back" not in page and 'href="/?view=desktop&amp;device=phone"' in page
+    assert "Switch back" in ask("/?view=desktop&device=phone", MAC).get_data(as_text=True)
+
+
+def test_a_choice_remembered_by_an_older_version_is_dropped(client):
+    client.set_cookie("ezcam_view", "desktop", domain="192.168.1.50")
+    r = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE})
+    assert 'data-view="phone"' in r.get_data(as_text=True)
+    assert "ezcam_view=;" in r.headers["Set-Cookie"] and "Max-Age=0" in r.headers["Set-Cookie"]
 
 
 # ---------- deleting recordings from the page (v0.2.3) ----------
@@ -1726,10 +1744,9 @@ def test_hotspot_setup_stays_on_http(fake):
     assert r.status_code == 200
 
 
-def test_cookies_are_secure(client):
-    r = client.get("/view/phone", headers={"Host": "192.168.1.50"})
-    cookie = r.headers["Set-Cookie"]
-    assert "Secure" in cookie and "HttpOnly" in cookie
+def test_the_page_sets_no_cookies(client):
+    for path in ("/", "/?view=phone", "/api/status"):
+        assert "Set-Cookie" not in client.get(path, headers={"Host": "192.168.1.50"}).headers
 
 
 # ---------- browser security headers (v0.2.6) ----------

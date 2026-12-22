@@ -1,6 +1,17 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 
+// A phone set to "Request Desktop Website" tells the box it is a computer. Its screen gives it
+// away. Only when the page was picked automatically: a view picked by hand is left alone.
+if (document.body.dataset.view === "desktop" && !new URLSearchParams(location.search).has("view")
+    && Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches) {
+  location.replace("/?device=phone" + location.hash);
+}
+// Switching between the two pages keeps the tab you are on.
+for (const a of document.querySelectorAll(".switch-view a, .view-note a")) {
+  a.addEventListener("click", () => { a.href = a.getAttribute("href").split("#")[0] + location.hash; });
+}
+
 // While you're live the box refuses a disruptive change until the page has asked: it answers 409
 // with what the change would do; ask, and send it again with confirm_live.
 const rawFetch = window.fetch.bind(window);
