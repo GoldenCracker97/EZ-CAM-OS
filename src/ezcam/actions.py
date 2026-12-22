@@ -41,7 +41,8 @@ CONTROL = re.compile(r"^[a-z0-9_]{1,64}$")
 SETTING_ACTIONS = {"network", "stream", "pipeline", "mic", "twitch"}      # not ssh: never from the page
 MAX_REQUEST = 4 * 1024 * 1024             # "delete all" can name a week of one-minute files
 SIMPLE = {   # action -> command, no arguments
-    "reboot": ["systemd-run", "--on-active=3", "systemctl", "reboot"],
+    # In 3 seconds, so the page still gets its answer. Without AccuracySec, systemd may take up to a minute longer.
+    "reboot": ["systemd-run", "--on-active=3", "--timer-property=AccuracySec=100ms", "systemctl", "reboot"],
     "update_check": ["systemctl", "--no-block", "start", "ezcam-update-check.service"],
     "update_install": ["systemctl", "--no-block", "start", "ezcam-update.service"],
     "workspace_start": ["systemctl", "--no-block", "start", "ezcam-workspace.service"],
