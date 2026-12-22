@@ -80,6 +80,8 @@ The box remembers its settings, so you can take the settings stick out once it's
 
 **From the status page.** On the **System** tab, the **Update** card shows the installed version and tells you when a newer release is available. Click **Install update** and confirm. The box downloads the new version (about 700 MB), checks it, installs it next to the running one, and restarts. The stream keeps running until the restart, which takes about a minute. Your settings are kept. The box never updates by itself.
 
+**Updating from v0.2.5 or older:** the status page moves to HTTPS. When the box is back (about a minute), open **https://ezcam.local** and accept the box's certificate once; the page that was open during the update can't follow it there. Your stream address doesn't change.
+
 If the new version doesn't start properly, the box goes back to the previous version on its own after two attempts, and the Update card says so. If a new version ever hangs without restarting, switch the box off and on twice to trigger the same fallback.
 
 **Going back.** The Update card also offers older versions. **Go back to v0.x.y** returns to the version still kept on the box, without a download. **Install an older version** downloads any older release that has update files (v0.1.3 and later). Either way the older version starts once, and only takes over after it has started properly; if it doesn't, the box comes back to the version you were on by itself. A newer release is then offered again as an update. After going back to v0.1.9 or older, that version's Update card says the update to the newer one "did not start properly": that is expected, and its next update clears it.

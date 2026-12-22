@@ -74,7 +74,7 @@ A tenth of the drive is always left free, oldest files first.
 
 ## Settings backup
 
-**System → Box → Download backup** saves one file with your settings, each camera's picture settings, and your logo and Be right back pictures. It holds **no passwords, keys or tokens**. **Restore** reads such a file, lists what would change, and applies it when you confirm; the box keeps its own passwords (on a new box, set them as usual). A file with settings the box can't use is refused before anything changes.
+**System → Box → Download backup** saves one file with your settings, each camera's picture settings, and your logo and Be right back pictures. It holds **no passwords, keys or tokens**. **Restore** reads such a file, lists what would change, and applies it when you confirm; the box keeps its own passwords and WiFi (on a new box, set them as usual). A file with settings the box can't use is refused before anything changes.
 
 ## Finding the box on your network
 

@@ -71,7 +71,7 @@ fail=0
 # v0.2.6 security: the page is HTTPS (port 80 only redirects), it runs as its own user, and the
 # firewall lets in only what the settings use (SSH is on in the test settings, so 22 is open).
 redirect=$(curl -s -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:18080/api/status || true)
-[[ "$redirect" == "301 https://127.0.0.1/api/status" ]] || { echo "FAIL: port 80 did not redirect to HTTPS ($redirect)"; fail=1; }
+[[ "$redirect" == "307 https://127.0.0.1/api/status" ]] || { echo "FAIL: port 80 did not redirect to HTTPS ($redirect)"; fail=1; }
 [[ "$(jq -r .page_user <<<"$status")" == ezcam-web ]] || { echo "FAIL: the status page does not run as ezcam-web"; fail=1; }
 firewall=$(curl -sk -m 30 "https://127.0.0.1:18443/api/logs?view=timeline" | grep "Firewall: open TCP" | tail -1)
 [[ "$firewall" == *"22,"* && "$firewall" == *8322* && "$firewall" != *8554* ]] \
@@ -80,6 +80,13 @@ curl -sk -m 30 -o "$work/backup.zip" https://127.0.0.1:18443/api/backup
 if ! unzip -p "$work/backup.zip" ezcam.conf | grep -q "hostname = smoketest"; then
   echo "FAIL: the backup has no settings"; fail=1
 fi
+# The box takes its own backup back (SSH and passwords are on, which once made it refuse).
+restored=$(curl -sk -m 30 -F "backup=@$work/backup.zip" -F confirm=1 https://127.0.0.1:18443/api/restore)
+[[ "$(jq -r .ok <<<"$restored")" == true ]] || { echo "FAIL: the box refused its own backup: $restored"; fail=1; }
+# A device that connects and says nothing must not freeze the page for everyone else.
+exec 9<>/dev/tcp/127.0.0.1/18443
+curl -sk -m 5 -o /dev/null https://127.0.0.1:18443/api/status || { echo "FAIL: a silent connection froze the page"; fail=1; }
+exec 9>&-
 if unzip -p "$work/backup.zip" | grep -qE "testpass1|smoketest123|Smoke-Test_1\.pw"; then
   echo "FAIL: the backup holds a password"; fail=1
 fi
@@ -259,6 +266,9 @@ done
 if timeline | grep -A100 "Stream stopped for the workspace" | grep -q "No video for over"; then
   echo "FAIL: the watchdog restarted the stream during the workspace job"; exit 1
 fi
+# So do settings for the camera in use, and they are kept.
+[[ "$(api -X POST -d '{"value": "30"}' https://127.0.0.1:18443/api/camera/framerate | jq -r .ok)" == true ]] \
+  || { echo "FAIL: this camera's frame rate could not be saved"; exit 1; }
 # Deleting a recording goes through the root helper (the stream server owns the folder).
 oldest=$(api https://127.0.0.1:18443/api/recordings | jq -r '[.files[] | select(.current | not)] | last | .name // empty')
 if [[ -n "$oldest" ]]; then
