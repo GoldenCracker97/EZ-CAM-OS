@@ -31,16 +31,17 @@ from ezcam.web import create_app  # noqa: E402
 port, codec = int(sys.argv[1]), sys.argv[2]
 tmp = Path(tempfile.mkdtemp())
 cfg = Config(wifi_ssid="Home", web_password="page-pw", stream_password="Stream-pw&1", stream_encryption=True,
-             video_codec=codec)
+             video_codec=codec if codec == "hevc" else "h264")
 key, cert = ensure_certificate(tmp / "tls", "ezcam", [])
 make = tmp / "preview.sh"
 make.write_text("#!/bin/sh\nexec " + shlex.join(build_preview_command(cfg)) + "\n")
 make.chmod(0o755)
 (tmp / "mediamtx.yml").write_text(render_config(cfg, key, cert).replace("/usr/bin/python3 -m ezcam.preview", str(make)))
-video = (["-c:v", "libx265", "-x265-params", "log-level=error:keyint=30:bframes=0"] if codec == "hevc"
+video = (["-c:v", "libvpx", "-deadline", "realtime", "-g", "30", "-b:v", "2M"] if codec == "vp8" else      # a Firefox without H.264
+         ["-c:v", "libx265", "-x265-params", "log-level=error:keyint=30:bframes=0"] if codec == "hevc"
          else ["-c:v", "libx264", "-tune", "zerolatency", "-profile:v", "high", "-bf", "0", "-g", "30"])
 CAMERA = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30",
-          "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", *video, "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+          "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", *video, *([] if codec == "vp8" else ["-preset", "ultrafast"]), "-pix_fmt", "yuv420p",
           "-c:a", "aac", "-ac", "2", "-f", "rtsp", "-rtsp_transport", "tcp", publish_url(cfg)]
 running = []
 killswitch.STREAM_OFF = tmp / "stream-off.json"

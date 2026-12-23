@@ -13,7 +13,7 @@ def test_preview_copies_the_picture_and_makes_opus_sound():
 
 def test_preview_reads_and_publishes_over_tls_when_encrypted():
     cmd = build_preview_command(Config(stream_password="Pw-123456789", stream_encryption=True))
-    assert cmd[cmd.index("-i") + 1] == "rtsps://ezcam:Pw-123456789@127.0.0.1:8322/camera"
+    assert cmd[cmd.index("-i") + 1] == "rtsps://127.0.0.1:8322/camera"
     assert cmd[-1] == preview_publish_url(Config(stream_encryption=True)) == "rtsps://127.0.0.1:8322/preview"
 
 
@@ -125,3 +125,18 @@ def test_a_failed_preview_is_an_answer_the_page_can_show(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "webrtc_answer", fail)
     r = create_app(FakeSystem(tmp_path)).test_client().post("/api/preview", json={"sdp": OFFER}, headers={"Host": "192.168.1.50"})
     assert r.status_code == 503 and r.get_json() == {"ok": False, "error": "The stream server isn't ready. Trying again."}
+
+
+def test_the_helper_reads_from_the_running_server_not_the_next_settings(monkeypatch):
+    """Two saves in a row on a real box: the helper asked at the new settings' port while the server
+    still ran with the old ones, and the server waited for it instead of stopping."""
+    import re
+    from ezcam import preview
+    from ezcam.mediamtx import render_config
+    ran = []
+    monkeypatch.setattr(preview.os, "execvp", lambda name, cmd: ran.append(cmd))
+    for cfg in (Config(stream_password="Pw-123456789"), Config(stream_password="Pw-123456789", stream_encryption=True)):
+        line = re.search(r"runOnDemand: (.+)", render_config(cfg, "k", "c")).group(1)
+        assert "Pw-123456789" not in line
+        preview.main(line.split("ezcam.preview")[1].split())
+        assert ran[-1] == build_preview_command(cfg)

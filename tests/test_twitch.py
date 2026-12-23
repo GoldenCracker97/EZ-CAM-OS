@@ -24,7 +24,7 @@ def test_settings():
 def test_reads_the_boxs_own_stream():
     assert source_url(Config()) == "rtsp://127.0.0.1:8554/camera"
     assert source_url(Config(stream_password="Stream-Pass_1", stream_encryption=True)) == \
-        "rtsps://ezcam:Stream-Pass_1@127.0.0.1:8322/camera"
+        "rtsps://127.0.0.1:8322/camera"
 
 
 def test_command_re_encodes_on_the_graphics_chip_at_twitchs_bitrate():

@@ -1538,7 +1538,7 @@ for (const b of killButtons) b.addEventListener("click", pressKill);
 
 // ---------- the live preview: plays the stream here, with the page's own login ----------
 // The page gets the box to connect this browser to the stream; no stream password is needed.
-const preview = {pc: null, busy: false, nextTry: 0, fails: 0, unwantedSince: 0, seen: 0, seenAt: 0, moved: false};
+const preview = {pc: null, busy: false, nextTry: 0, fails: 0, unwantedSince: 0, seen: 0, seenAt: 0, frames: 0, moved: false};
 
 function previewWanted(s) {
   const v = $("preview_video");
@@ -1549,10 +1549,15 @@ function previewWanted(s) {
   return document.body.dataset.tab === "live" || v.closest("#camera_preview") !== null && document.body.dataset.tab === "settings";
 }
 
-// Pictures shown so far. The playback clock is no use here: it runs on when the picture is frozen.
-function previewFrames(v) {
-  const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
-  return q ? q.totalVideoFrames : v.currentTime;
+// Pictures decoded so far, as the connection counts them. The player's own numbers are no use: its
+// clock runs on when the picture is frozen, and Firefox counts no frames for a live connection.
+async function countFrames() {
+  const pc = preview.pc;
+  try {
+    for (const r of (await pc.getStats()).values()) {
+      if (r.type === "inbound-rtp" && r.kind === "video" && preview.pc === pc) preview.frames = r.framesDecoded || 0;
+    }
+  } catch (e) { /* closed meanwhile */ }
 }
 
 function previewSay(text) {
@@ -1582,6 +1587,7 @@ async function previewStart() {
   const v = $("preview_video"), pc = new RTCPeerConnection(), media = new MediaStream();
   preview.pc = pc;
   preview.busy = true;
+  preview.frames = 0;
   v.controls = true;                                         // a phone may need a tap on play
   previewSay("Connecting…");
   pc.addTransceiver("video", {direction: "recvonly"});
@@ -1608,7 +1614,7 @@ async function previewStart() {
     await pc.setRemoteDescription({type: "answer", sdp: d.sdp});
     previewSay("Starting the preview. This takes a few seconds.");
     preview.moved = false;
-    preview.seen = previewFrames(v);
+    preview.seen = 0;
     preview.seenAt = Date.now();
   } catch (e) {
     if (preview.pc === pc) previewRetry("No picture yet. Trying again.");
@@ -1638,7 +1644,8 @@ function previewTick() {
   preview.unwantedSince = 0;
   if (!preview.pc) { if (!preview.busy && now >= preview.nextTry) previewStart(); return; }
   if (preview.busy) return;
-  const frames = previewFrames(v);
+  countFrames();                                           // for the next look, a second from now
+  const frames = preview.frames;
   if (frames < preview.seen) preview.seen = frames;        // a new connection counts from zero
   if (frames > preview.seen) {                             // the picture moves
     preview.seen = frames;

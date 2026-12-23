@@ -209,7 +209,7 @@ def test_stream_server_keeps_the_senders_timing_for_lip_sync():
 def test_preview_path_is_made_on_demand_by_the_box():
     t = render_config(Config(), "/k", "/c")
     preview = t[t.index("  preview:\n"):]
-    assert "    runOnDemand: /usr/bin/python3 -m ezcam.preview\n" in preview
+    assert "    runOnDemand: /usr/bin/python3 -m ezcam.preview plain\n" in preview
     assert "    runOnDemandCloseAfter: 15s\n" in preview
     assert "record" not in preview                   # recordings stay the stream's own
 

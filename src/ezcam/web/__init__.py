@@ -32,6 +32,7 @@ from ..hwreport import span_of, span_title
 from ..preview import PreviewError, webrtc_answer
 from ..recordings import estimate, group_streams, recording_light, recording_since
 from .. import workspace as ws
+from ..redact import redact_chunks, redactor
 from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
@@ -1037,11 +1038,14 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         rows = [[label, show(report["day"]), show(report["week"])] for label, show in REPORT_ROWS]
         return jsonify(dict(report, rows=rows))
 
+    def hide_secrets():
+        cfg = config()
+        return redactor(cfg, system.hotspot_password(cfg))
+
     @app.get("/api/logs")
     def api_logs():
-        if request.args.get("view") == "timeline":
-            return Response(system.timeline(300), mimetype="text/plain")
-        return Response(system.logs(200), mimetype="text/plain")
+        text = system.timeline(300) if request.args.get("view") == "timeline" else system.logs(200)
+        return Response(hide_secrets()(text), mimetype="text/plain")
 
     @app.get("/api/logs/download")
     def api_logs_download():
@@ -1064,9 +1068,11 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             f"\n== Logs: {span_title(span)} ==\n"
         )
 
+        hide = hide_secrets()
+
         def body():
-            yield head.encode()
-            yield from system.log_chunks(span)
+            yield hide(head).encode()
+            yield from redact_chunks(system.log_chunks(span), hide)
 
         return Response(body(), mimetype="text/plain", headers={
             "Content-Disposition": f'attachment; filename="ezcam-logs-{cfg.hostname}-{stamp}.txt"'})

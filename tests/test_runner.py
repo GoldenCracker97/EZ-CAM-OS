@@ -45,7 +45,7 @@ def test_full_plan():
     cam = p.state["camera"]
     assert cam["kind"] == "camlink" and (cam["width"], cam["height"], cam["fps"]) == (1920, 1080, 59.94)
     assert cam["interlaced"] is True and cam["pixfmt"] == "NV12"
-    assert p.state["audio"] == {"kind": "usb-mic", "name": "Yeti"}
+    assert p.state["audio"].items() >= {"kind": "usb-mic", "name": "Yeti"}.items()
     assert p.state["encoder"] == "vaapi" and p.state["status"] == "starting"
     assert p.state["camera_fallback"] is False and p.state["camera_setting"] == "auto"
 
@@ -154,7 +154,7 @@ WEBCAM_MIC = Mic("C920", "HD Pro Webcam C920", "plughw:CARD=C920,DEV=0", "1-2", 
 
 def test_plan_uses_chosen_mic_over_automatic():
     p = plan_pipeline(Config(mic="HD Pro Webcam C920"), [WEBCAM], [USBMIC, WEBCAM_MIC], qm_webcam, SW)
-    assert p.state["audio"] == {"kind": "webcam-mic", "name": "HD Pro Webcam C920"}
+    assert p.state["audio"].items() >= {"kind": "webcam-mic", "name": "HD Pro Webcam C920"}.items()
     assert "plughw:CARD=C920,DEV=0" in p.command
     assert p.state["audio_fallback"] is False and p.state["audio_setting"] == "HD Pro Webcam C920"
 

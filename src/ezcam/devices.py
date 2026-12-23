@@ -140,6 +140,11 @@ def select_camera(cameras: list[Camera], setting: str) -> tuple[Camera | None, b
     return auto(), True
 
 
+def mic_id(mic: Mic | None) -> str | None:
+    """Which microphone, on which USB port and sound card: a replugged one may get another card."""
+    return f"{mic.vid}:{mic.pid}@{mic.usb_path}#{mic.card_id}" if mic else None
+
+
 def mic_kind(mic: Mic, cameras: list[Camera]) -> Literal["usb-mic", "webcam-mic", "camera-audio"]:
     if (mic.vid, mic.pid) in CAMLINK_IDS or mic.usb_path in {c.usb_path for c in cameras if c.kind == "camlink"}:
         return "camera-audio"  # the camera's own sound, carried over HDMI

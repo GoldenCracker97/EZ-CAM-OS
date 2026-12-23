@@ -106,12 +106,14 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "\n"
         "authMethod: internal\n"
         "authInternalUsers:\n"
-        "  # Only the box itself may publish the stream or use the API.\n"
+        "  # Only the box itself may publish the stream or use the API. It may also read without the\n"
+        "  # password (preview, Twitch, lip-sync test), so that never stands in a command or a log.\n"
         "  - user: any\n"
         "    pass:\n"
         '    ips: ["127.0.0.1", "::1"]\n'
         "    permissions:\n"
         "      - action: publish\n"
+        "      - action: read\n"
         "      - action: api\n"
         "      - action: playback\n"    # clips from the recordings, asked for by the status page
         "  # Who may watch.\n"
@@ -164,7 +166,9 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         # The status page's preview: the same picture with the sound in Opus, which browsers can
         # play over WebRTC. Made by ezcam.preview only while someone watches the preview.
         + "  preview:\n"
-        "    runOnDemand: /usr/bin/python3 -m ezcam.preview\n"
+        # It is told how this server is reached. The saved settings may already be the next ones: it
+        # then asked at the wrong port, and the server waits for it before it stops.
+        + f"    runOnDemand: /usr/bin/python3 -m ezcam.preview {'encrypted' if cfg.stream_encryption else 'plain'}\n"
         "    runOnDemandRestart: true\n"
         "    runOnDemandStartTimeout: 15s\n"
         "    runOnDemandCloseAfter: 15s\n"

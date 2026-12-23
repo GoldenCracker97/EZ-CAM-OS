@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import Config, load_saved
-from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, select_camera
+from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, mic_id, select_camera
 from .audio import audio_filter
 from .camctl import apply_saved, camera_key, hold_frame_rate, saved_audio_delay, saved_framerate
 from .graph import DEFAULT_BRB, Extras, png_size
@@ -61,7 +61,8 @@ def plan_pipeline(
         "camera": None,
         "camera_fallback": fallback,
         "camera_setting": cfg.camera,
-        "audio": {"kind": audio.kind, "name": audio.mic.name if audio.mic else None},
+        "audio": {"kind": audio.kind, "name": audio.mic.name if audio.mic else None,
+                  "id": mic_id(audio.mic)},
         "audio_fallback": audio_fallback,
         "audio_setting": cfg.mic,
         "encoder": enc.kind,

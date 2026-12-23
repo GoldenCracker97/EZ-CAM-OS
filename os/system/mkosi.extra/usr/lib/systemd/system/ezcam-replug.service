@@ -1,0 +1,11 @@
+[Unit]
+Description=EZCam: see whether a plugged or unplugged device concerns the stream
+After=ezcam-config.service
+StartLimitIntervalSec=0
+
+[Service]
+# Not sandboxed: looks at the devices and restarts the stream service.
+Type=oneshot
+# One plug makes several events, each restarting this unit: only the last one, a second later, looks.
+ExecStartPre=/usr/bin/sleep 1
+ExecStart=/usr/bin/python3 -m ezcam.replug
