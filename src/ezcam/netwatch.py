@@ -53,7 +53,7 @@ def own_hotspot_password(cfg, path: Path = HOTSPOT_PASSWORD_FILE, nm_dir: Path =
     if Path(path).exists() and write_keyfile(Path(nm_dir) / f"{HOTSPOT_ID}.nmconnection",
                                              render_hotspot_keyfile(cfg, pw)):
         run(["nmcli", "connection", "reload"])
-        event("The setup hotspot now has this box's own password: see System, Passwords on the status page")
+        event("The setup hotspot now has this box's own password: see Settings, Passwords on the status page")
 
 
 def main() -> int:

@@ -115,9 +115,9 @@ def security_notes(cfg: Config) -> list[str]:
     """What is still open, in plain words. Empty when every protection is on."""
     notes = []
     if not cfg.stream_password:
-        notes.append("Anyone on your network can watch the stream. Set a stream password below.")
+        notes.append("Anyone on your network can watch the stream. Set a stream password under Settings, Stream.")
     if not cfg.stream_encryption:
-        notes.append("The stream is not encrypted on your network. Turn on encryption below.")
+        notes.append("The stream is not encrypted on your network. Turn on encryption under Settings, Stream.")
     if not cfg.web_password:
         notes.append("Anyone on your network can change settings on this page. Set a page password below.")
     if cfg.setup_hotspot_password == OLD_HOTSPOT_DEFAULT:          # set before v0.2.6, still the shared one
@@ -169,7 +169,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         warnings.append("HEVC is not supported by this graphics chip, so the stream uses H.264.")
     if pipeline.get("codec_slow"):
         warnings.append("HEVC could not keep up at this frame rate on this graphics chip, so the stream switched to "
-                        "H.264. Choose H.264 under Camera, Video, or HEVC at 30 fps.")
+                        "H.264. Choose H.264 under Settings, Stream, or HEVC at 30 fps.")
     if ((health or {}).get("mic_silent_s") or 0) >= 60 and not cfg.mic_muted and kind in ("usb-mic", "webcam-mic",
                                                                                               "camera-audio"):
         warnings.append("The microphone has been silent for over a minute. Is it muted on the mic itself, turned "
@@ -181,7 +181,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     limit = pipeline.get("fps_limit")
     if limit:
         warnings.append(f"Frame rate lowered to {limit['limit']} fps because the box could not keep up at "
-                        f"{limit['from']:g} fps. Choose a frame rate under Camera, Video to change this.")
+                        f"{limit['from']:g} fps. Choose a frame rate under Settings, Camera and picture to change this.")
     restarts = (health or {}).get("restarts_last_hour") or 0
     if restarts >= 4:
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "

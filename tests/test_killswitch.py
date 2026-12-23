@@ -160,7 +160,7 @@ def test_the_button_is_on_every_tab_and_explains_itself(client_pages):
     desktop, phone = client_pages
     header = desktop[desktop.index("<header>"):desktop.index("</header>")]
     assert 'id="kill"' in header and "until you press the button again or the box restarts" in header
-    assert phone.index('id="panel-live"') < phone.index('id="ph_kill"') < phone.index('id="panel-camera"')
+    assert phone.index('id="panel-live"') < phone.index('id="ph_kill"') < phone.index('id="panel-recordings"')
 
 
 @pytest.fixture

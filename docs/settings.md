@@ -16,7 +16,7 @@
 | `mic` | `auto` | `auto`, `none` (silent), or a microphone name as shown on the status page. |
 | `framerate` | `auto` | `auto`, or a number up to 60. |
 | `audio_delay_ms` | `0` | Holds the sound back by this many milliseconds (0–2000) when it comes before the picture in Streamlabs or OBS. Start around 100 and adjust. |
-| `setup_hotspot_password` | (the box's own) | Password of the `EZCam-Setup` hotspot (8+ characters). Empty: the box makes its own once it has settings, writes it on the stick and shows it under **System → Passwords**. |
+| `setup_hotspot_password` | (the box's own) | Password of the `EZCam-Setup` hotspot (8+ characters). Empty: the box makes its own once it has settings, writes it on the stick and shows it under **Settings → Passwords**. |
 | `web_password` | (none) | Password for the status page. Any user name works. |
 | `remove_web_password` | — | `yes` turns the page password off (for a forgotten one). An instruction to the box, not a kept setting. |
 | `stream_password` | (none) | Password for watching the stream (user name `ezcam`): 8 to 64 characters, letters, numbers and `! $ ( ) * + . ; < = > [ ] ^ _ - , @ # &` (the stream server's own limit). |
@@ -36,7 +36,7 @@
 | `twitch_server` | `rtmps://live.twitch.tv/app` | Twitch's ingest address (leave as is unless Twitch tells you otherwise). |
 | `srt_latency_ms` | `300` | How long SRT may resend lost packets, 120–2000 ms. Raise it if the timeline says an SRT viewer lost packets; it adds that much delay. |
 | `stream_encryption` | `false` | `true` encrypts the stream; the address becomes `rtsps://…:8322/camera`. |
-| `theme` | `default` | Look of the status page: `default` (light or dark, like your device), `christmas`, `purple-green` or `orange-black`. Also under **System → Box → Page theme**, where picking one previews it before you save. |
+| `theme` | `default` | Look of the status page: `default` (light or dark, like your device), `christmas`, `purple-green` or `orange-black`. Also under **Settings → This box → Page theme**, where picking one previews it before you save. |
 | `live_detection` | `off` | How the box learns you're live: `off`, `twitch` (checked about once a minute) or `streamlabs` (instant). |
 | `twitch_channel`, `twitch_client_id`, `twitch_client_secret` | empty | For `twitch`: your channel and a free app's keys from dev.twitch.tv. The secret is never shown on the page. |
 | `streamlabs_token`, `streamlabs_address` | empty | For `streamlabs`: the Remote Control token, and its computer (empty = the computer watching the stream). |

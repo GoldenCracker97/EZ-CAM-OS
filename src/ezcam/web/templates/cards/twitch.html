@@ -1,26 +1,61 @@
-<section class="card" id="card-twitch" data-tab="system" data-title="Twitch">
-  <h2>Straight to Twitch</h2>
-  <form class="settings" data-card="twitch">
-    <label>Mode
+<section class="card topic" id="card-twitch" data-tab="settings" data-title="Twitch">
+  <h2>Twitch</h2>
+  <form class="settings">
+    <label>Stream to Twitch from the box
       <select name="twitch_mode">
         <option value="off">Off</option>
-        <option value="manual">Manual: Go live button on the Live tab</option>
-        <option value="backup">Backup: take over if Streamlabs or OBS drops out</option>
+        <option value="manual">With the Go live button on the Live tab</option>
+        <option value="backup">As a backup if Streamlabs or OBS drops out</option>
         <option value="always">Always: the box is the streamer</option>
       </select>
     </label>
     <div class="when-on">
       <label>Stream key <input name="twitch_stream_key" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
       <label class="check"><input type="checkbox" name="remove_twitch_key" data-clears="twitch_stream_key"> Remove the stream key</label>
-      <div class="row2">
-        <label>Bitrate (Mbps, 1–10) <input name="twitch_bitrate_mbps" type="number" min="1" max="10"></label>
-        <label>Backup lasts (min, 1–120) <input name="twitch_backup_minutes" type="number" min="1" max="120"></label>
-      </div>
-      <label>Server <input name="twitch_server" autocomplete="off" placeholder="rtmps://live.twitch.tv/app"></label>
-      <p class="hint more">The key is on Twitch under Creator Dashboard, Settings, Stream. It is never shown here.
-        Backup only takes over after Streamlabs or OBS had been connected for 5 minutes, so closing it at the end of a
-        stream starts the box for at most the time above. Use Stop on the Live tab to end it.</p>
     </div>
-    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+  </form>
+  <form class="settings">
+    <label>Find out when I'm live from
+      <select name="live_detection">
+        <option value="off">Off: the box doesn't check</option>
+        <option value="twitch">Twitch</option>
+        <option value="streamlabs">Streamlabs</option>
+      </select>
+    </label>
+    <div class="when-twitch">
+      <label>Twitch channel <input name="twitch_channel" autocomplete="off"></label>
+      <div class="row2">
+        <label>Client ID <input name="twitch_client_id" autocomplete="off"></label>
+        <label>Client secret <input name="twitch_client_secret" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+      </div>
+      <p class="hint">Twitch is checked about once a minute, so the first minute of a stream may not be recorded.</p>
+    </div>
+    <div class="when-streamlabs">
+      <label>Token <input name="streamlabs_token" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+      <p id="live_streamlabs_computer" class="hint"></p>
+      <label>Streamlabs computer (empty = automatic) <input name="streamlabs_address" autocomplete="off" data-empty-ok></label>
+    </div>
+    <p id="live_status" class="hint"></p>
+    <div class="when-on">
+      <label class="check"><input type="checkbox" name="live_badge"> Show a LIVE badge and timer on every page</label>
+      <label class="check"><input type="checkbox" name="live_confirm"> Ask first while I'm live, before anything marked ⚠</label>
+    </div>
+    <details class="about"><summary>More about this</summary>
+      <p class="hint">Stream key: on Twitch under Creator Dashboard, Settings, Stream. It is never shown here.</p>
+      <p class="hint">Backup takes over only after Streamlabs or OBS had been connected for 5 minutes. Closing it at the end
+        of a stream starts the box too, for at most the backup minutes; press Stop on the Live tab to end it.</p>
+      <p class="hint">Client ID and secret (2 minutes): on dev.twitch.tv open Your Console, Applications, Register Your
+        Application. Any name, OAuth Redirect URL <b>http://localhost</b>, category Other. Copy the Client ID, then press
+        New Secret and copy that.</p>
+      <p class="hint">Streamlabs token: in Streamlabs under Settings, Remote Control, tick Allow third party connections, then
+        show the details.</p></details>
+    <details class="adv"><summary>Advanced</summary>
+      <div class="row2">
+        <label>Bitrate (1–10 Mbps) <input name="twitch_bitrate_mbps" type="number" min="1" max="10"></label>
+        <label>Backup minutes (1–120) <input name="twitch_backup_minutes" type="number" min="1" max="120"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="live_backup_guard"> Backup only takes over if I was live</label>
+      <label>Twitch server <input name="twitch_server" autocomplete="off" placeholder="rtmps://live.twitch.tv/app"></label>
+    </details>
   </form>
 </section>

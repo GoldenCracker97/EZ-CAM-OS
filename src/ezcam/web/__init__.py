@@ -22,7 +22,7 @@ from flask import Flask, Response, jsonify, make_response, redirect, render_temp
 
 from markupsafe import Markup, escape
 
-from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect
+from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect, disruption_kinds
 from ..backup import MAX_BYTES as MAX_BACKUP, BackupError, make_backup, merge_backup, read_backup
 from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, changed_keys, load_saved, make_password, parse, to_text
 from ..state import write_bytes_atomic
@@ -60,20 +60,21 @@ def page_view(user_agent: str, chosen: str | None = None, device: str | None = N
 
 # The status page's tabs and the cards on each (templates/cards/<name>.html), in order.
 TAB_CARDS = {
-    "live": ["preview", "status", "address", "mic", "brb", "twitch-live", "health"],
-    "camera": ["devices", "video", "picture", "extras"],
-    "recordings": ["storage", "clip", "recording"],
-    "workspace": ["workspace", "saved"],          # desktop only: the phone page has no room for it
-    "system": ["update", "wifi", "protection", "box", "twitch", "live", "restart", "stability", "logs"],
+    "live": ["preview", "setup", "status", "address", "mic", "brb", "twitch-live", "health"],
+    "recordings": ["storage", "clip", "workspace", "saved"],
+    "settings": ["camera", "sound", "stream", "extras", "recording", "twitch", "wifi", "passwords", "box"],   # the topics
+    "system": ["update", "restart", "stability", "logs"],
 }
-TAB_TITLES = {"live": "Live", "camera": "Camera", "recordings": "Recordings", "workspace": "Workspace", "system": "System"}
-DESKTOP_ONLY_TABS = {"workspace"}
-CARD_TITLES = {"preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
+TAB_TITLES = {"live": "Live", "recordings": "Recordings", "settings": "Settings", "system": "System"}
+DESKTOP_ONLY_CARDS = {"workspace", "saved"}       # the phone page has no room for them
+CARD_TITLES = {"setup": "Finish setting up", "preview": "Preview", "status": "Status", "address": "Stream address", "mic": "Microphone",
                "brb": "Be right back", "twitch-live": "Twitch", "health": "Box health",
-               "devices": "Camera and mic", "video": "Video", "picture": "Picture", "extras": "Extras",
-               "storage": "Recordings", "clip": "Clips", "recording": "Settings", "workspace": "Workspace", "saved": "Saved videos",
-               "update": "Update", "wifi": "WiFi", "protection": "Passwords", "box": "Box", "twitch": "Twitch", "live": "When live",
-               "restart": "Restart", "stability": "Stability", "logs": "Logs"}
+               "storage": "Recordings", "clip": "Clips", "workspace": "Shrink and join", "saved": "Saved videos",
+               "camera": "Camera and picture", "sound": "Sound", "stream": "Stream", "extras": "Extras", "recording": "Recording",
+               "twitch": "Twitch", "wifi": "WiFi", "passwords": "Passwords", "box": "This box",
+               "update": "Update", "restart": "Restart", "stability": "Stability", "logs": "Logs"}
+# The page counts how many settings under Advanced aren't at these values.
+DEFAULTS = {k: "auto" if v is None else v for k, v in dataclasses.asdict(Config()).items()}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled",
              "live_record_only", "live_badge", "live_confirm", "live_backup_guard"}
@@ -237,9 +238,11 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
         view, by_hand = page_view(request.headers.get("User-Agent", ""), request.args.get("view"), request.args.get("device"))
-        tabs = TAB_CARDS if view == "desktop" else {t: c for t, c in TAB_CARDS.items() if t not in DESKTOP_ONLY_TABS}
+        tabs = {t: [c for c in cards if view == "desktop" or c not in DESKTOP_ONLY_CARDS] for t, cards in TAB_CARDS.items()}
         r = make_response(render_template(
                                f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view, by_hand=by_hand,
+                               effects=json.dumps(disruption_kinds()),
+                               defaults=json.dumps({k: v for k, v in DEFAULTS.items() if k in SETTINGS_KEYS}),
                                posing=request.args.get("device") == "phone",
                                tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
@@ -288,6 +291,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                        "live_for_s": round(time.time() - live["since"]) if on and live.get("since") else None,
                        "source": cfg.live_detection, "problem": live.get("problem") if cfg.live_detection != "off" else None,
                        "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
+        out["setup"] = {"camera": bool(out["camera_name"]), "network": bool(out["wifi"] or system.wired_status()),
+                        "viewer": bool(outside) or system.viewer_seen(), "password": bool(cfg.web_password)}
         out["stream_off"] = system.stream_off()
         if out["stream_off"] and out["camera_status"] != "streaming":     # before the stream service says so itself
             out.update(camera_status="off", camera_label="Stream stopped")
@@ -714,7 +719,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             return jsonify({"ok": False, "error": WORKSPACE_BUSY_TEXT}), 409
         cfg = config()
         if action == "start" and not cfg.twitch_stream_key:
-            return jsonify({"ok": False, "error": "Add your Twitch stream key under System, Twitch first."}), 409
+            return jsonify({"ok": False, "error": "Add your Twitch stream key under Settings, Twitch first."}), 409
         control = dict(system.twitch_control())
         if action == "start":
             control["manual"] = True
@@ -804,7 +809,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if not isinstance(on, bool):
             return jsonify({"ok": False, "error": "on must be true or false"}), 400
         if not config().brb_enabled:
-            return jsonify({"ok": False, "error": "Turn on the Be right back button under Camera, Extras first."}), 409
+            return jsonify({"ok": False, "error": "Turn on the Be right back button under Settings, Extras first."}), 409
         system.set_brb_state({"on": on})             # kept for the next stream start
         live = system.send_video_command(f"streamselect map {1 if on else 0}")
         event("Be Right Back card shown" if on else "Be Right Back card hidden")

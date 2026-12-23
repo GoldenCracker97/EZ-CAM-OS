@@ -6,7 +6,7 @@
   <title>EZCam · {{ hostname }}</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body data-view="{{ view }}">
+<body data-view="{{ view }}" data-effects="{{ effects }}" data-defaults="{{ defaults }}">
   <header>
     <h1>EZCam</h1>
     <span class="version" id="header_version" title="Installed version">{{ version }}</span>
@@ -21,7 +21,7 @@
   <p id="kill_error" class="kill-error" role="alert" hidden></p>
   {% if not page_protected %}
   <div id="nudge" class="nudge" role="note">
-    <span>Anyone on your network can change this box's settings. <a href="#system/protection">Set a page password</a></span>
+    <span>Anyone on your network can change this box's settings. <a href="#settings/passwords">Set a page password</a></span>
     <button type="button" id="nudge_later" class="quiet small">Not now</button>
   </div>
   {% endif %}
@@ -30,6 +30,11 @@
     <button type="button" id="busy_cancel" class="quiet small">Cancel</button>
   </div>
   {% block body %}{% endblock %}
+  <div id="savebar" role="status" hidden>
+    <span id="savebar_text"></span>
+    <button type="button" id="savebar_discard" class="quiet">Discard</button>
+    <button type="button" id="savebar_save">Save</button>
+  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>

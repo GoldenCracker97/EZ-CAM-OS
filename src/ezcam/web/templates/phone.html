@@ -7,7 +7,8 @@
     {% include "cards/preview.html" %}
     <div class="phone-live">
       <p id="ph_status" class="ph-line">–</p>
-      <button type="button" id="ph_warn" class="ph-warn" data-open="status" hidden></button>
+      <div class="ph-notes"><button type="button" id="ph_warn" class="ph-warn" data-open="status" hidden></button>
+        <button type="button" id="ph_setup" class="ph-warn" data-open="setup" hidden></button></div>
       <div class="big">
         <button type="button" id="ph_mute" class="quiet">Mute</button>
         <button type="button" id="ph_brb" class="quiet" hidden>Be right back</button>
@@ -18,11 +19,13 @@
       <p id="ph_health" class="ph-line hint">–</p>
     </div>
     {% endif %}
+    {% if tab == "settings" %}{% include "topics.html" %}{% else %}
     <div class="tiles">
-      {% for card in cards if not (tab == "live" and card in ("preview", "brb", "twitch-live")) %}
+      {% for card in cards if not (tab == "live" and card in ("setup", "preview", "brb", "twitch-live")) %}
       <button type="button" class="tile" data-open="{{ card }}" id="tile-{{ card }}">{{ card_titles[card] }}</button>
       {% endfor %}
     </div>
+    {% endif %}
     {% for card in cards if not (tab == "live" and card == "preview") %}{% include "cards/" ~ card ~ ".html" %}
     {% endfor %}
   </div>
@@ -30,7 +33,7 @@
   <div id="sheet_bar" class="sheet-bar" hidden>
     <button type="button" id="sheet_back" class="quiet">‹ Back</button>
     <span id="sheet_title"></span>
-    <button type="button" id="sheet_save">Save</button>
+    <span class="sheet-end"></span>
   </div>
   <div id="sheet_pager" class="sheet-pager" hidden>
     <button type="button" id="sheet_prev" class="quiet" aria-label="Previous page">‹</button>

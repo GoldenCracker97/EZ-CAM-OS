@@ -1,6 +1,8 @@
 import io
 import base64
 import struct
+import html
+import json
 import re
 import time
 from pathlib import Path
@@ -52,6 +54,11 @@ class FakeSystem:
 
     def wired_status(self):
         return getattr(self, "wired", None)
+
+    seen = False
+
+    def viewer_seen(self):
+        return self.seen
 
     off = False
     cuts = 0
@@ -748,16 +755,17 @@ def test_page_has_a_box_health_card(client, fake):
 def test_page_is_split_into_four_tabs(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
     assert 'role="tablist"' in page
-    for name in ("live", "camera", "recordings", "system"):
+    for name in ("live", "recordings", "settings", "system"):
         assert f'id="tab-{name}"' in page and f'aria-controls="panel-{name}"' in page
         assert f'id="panel-{name}" role="tabpanel" aria-labelledby="tab-{name}"' in page
     # what lives on which tab, in page order
     order = [page.index(x) for x in (
         'id="panel-live"', 'id="camera"', 'id="stream_url"', 'id="mic_meter"', 'id="health_frames"',
-        'id="panel-camera"', 'id="camera_select"', 'name="video_codec"', 'id="camera_controls"', 'name="pip_camera"',
-        'id="panel-recordings"', 'id="recordings"', 'name="recording_keep_hours"',
-        'id="panel-system"', 'id="update_check"', 'name="wifi_ssid"', 'id="security"', 'name="hostname"',
-        'name="twitch_mode"', 'id="reboot"', 'id="logs_box"')]
+        'id="panel-recordings"', 'id="recordings"', 'id="card-clip"', 'id="card-workspace"',
+        'id="panel-settings"', 'id="find"', 'id="camera_select"', 'id="camera_controls"', 'id="mic_select"', 'name="video_codec"',
+        'name="stream_password"', 'name="pip_camera"', 'name="recording_keep_hours"', 'name="twitch_mode"', 'name="wifi_ssid"',
+        'id="security"', 'name="hostname"',
+        'id="panel-system"', 'id="update_check"', 'id="reboot"', 'id="logs_box"')]
     assert order == sorted(order)
 
 
@@ -918,7 +926,7 @@ def test_page_shows_the_srt_address_and_offers_hevc(client):
 
 def test_srt_delay_and_hevc_preview_note_on_the_page(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'name="srt_latency_ms"' in page and "preview on this page may not" in page
+    assert 'name="srt_latency_ms"' in page and "the preview may not show it" in page
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"srt_latency_ms": "800"}).json["ok"]
     assert client.get("/api/status").json["settings"]["srt_latency_ms"] == 800
@@ -983,7 +991,7 @@ def test_audio_level_api(client, fake):
 
 def test_mute_and_gain_from_the_live_tab(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    live = page[page.index('id="panel-live"'):page.index('id="panel-camera"')]
+    live = page[page.index('id="panel-live"'):page.index('id="panel-recordings"')]
     assert 'id="mic_meter"' in live and 'id="mic_mute"' in live and 'id="mic_gain"' in live
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
     assert client.post("/api/settings", json={"mic_muted": True}).json["ok"]
@@ -1067,9 +1075,9 @@ def test_lighting_preset_sets_controls_and_this_cameras_frame_rate(client, cam, 
     assert client.post("/api/camera/preset", json={"preset": "disco"}).status_code == 400
 
 
-def test_camera_picture_card_on_the_camera_tab(client):
+def test_camera_picture_controls_are_a_settings_topic(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    settings = page[page.index('id="panel-camera"'):page.index('id="panel-recordings"')]
+    settings = page[page.index('id="card-camera"'):page.index('id="card-sound"')]
     assert 'id="camera_controls"' in settings and 'data-preset="dim"' in settings and 'id="camera_reset"' in settings
 
 
@@ -1281,15 +1289,36 @@ def test_desktop_page_has_every_setting_once(client):
         assert page.count(f'name="{name}"') == 1, name
 
 
-def test_recording_settings_sit_with_the_recordings(client):
+def test_one_save_bar_for_every_topic(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
-    panel = page[page.index('id="panel-recordings"'):page.index('id="panel-system"')]
-    assert 'id="recordings"' in panel and 'name="recording_keep_hours"' in panel
+    assert page.count('id="savebar"') == 1 and 'type="submit"' not in page
+    body = html.unescape(page[page.index("<body"):page.index(">", page.index("<body"))])
+    effects = json.loads(re.search(r'data-effects="(\{.*?\})"', body).group(1))
+    assert effects["video_bitrate_mbps"] == "pipeline" and effects["wifi_ssid"] == "network" and effects["hostname"] == "hostname"
+    assert effects["stream_password"] == "stream" and "theme" not in effects and "recording_max_gb" not in effects
 
 
-def test_each_settings_card_has_its_own_save(client):
-    page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
-    assert page.count('class="settings"') == page.count("save-result") == 8          # the When live card is the eighth
+def test_places_named_in_messages_exist(client):
+    """Every "under Settings, X" and "see Settings, X" names a topic; no message names an old place."""
+    from ezcam.web import CARD_TITLES, TAB_CARDS
+    topics = {CARD_TITLES[c] for c in TAB_CARDS["settings"]}
+    root = Path(__file__).resolve().parent.parent / "src/ezcam"
+    for f in [*root.rglob("*.py"), *root.rglob("*.html"), *root.rglob("*.js")]:
+        text = f.read_text()
+        for m in re.finditer(r"\bSettings, ([A-Z][A-Za-z ]+?)(?=[.,;<\"']| first| on the| to change)", text):
+            if "Creator Dashboard" not in text[max(0, m.start() - 60):m.start()] and "In Streamlabs" not in text[max(0, m.start() - 60):m.start()] \
+                    and "in Streamlabs" not in text[max(0, m.start() - 60):m.start()]:
+                assert m.group(1) in topics, f"{f.name}: Settings, {m.group(1)}"
+        assert not re.search(r"\b(Camera, (Video|Extras|Picture)|System, (Passwords|WiFi|Twitch|Box|When live))\b", text), f.name
+
+
+def test_setup_checklist_follows_the_box(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    ask = lambda: client.get("/api/status", headers={"Host": "192.168.1.50"}).get_json()["setup"]  # noqa: E731
+    assert ask() == {"camera": False, "network": True, "viewer": False, "password": False}
+    fake.seen = True
+    fake.pipeline_state = lambda: {"camera": {"name": "Cam"}, "audio": {}}
+    assert ask() == {"camera": True, "network": True, "viewer": True, "password": False}
 
 
 # ---------- phone page, chosen by device (v0.2.0) ----------
@@ -1317,7 +1346,7 @@ def test_phone_gets_the_phone_page_with_every_setting_once(client):
     assert 'data-view="phone"' in page and 'href="/?view=desktop"' in page
     for name in SETTING_INPUTS:
         assert page.count(f'name="{name}"') == 1, name
-    for tab in ("live", "camera", "recordings", "system"):
+    for tab in ("live", "recordings", "settings", "system"):
         assert f'id="tab-{tab}"' in page and f'id="panel-{tab}"' in page
 
 
@@ -1525,11 +1554,11 @@ def test_recordings_flag_pieces_in_saved_videos(client, fake):
     assert job["id"]
 
 
-def test_workspace_tab_on_desktop_not_on_phone(client):
+def test_workspace_with_the_recordings_on_desktop_not_on_phone(client):
     desk = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'id="tab-workspace"' in desk and 'id="card-workspace"' in desk and 'id="card-saved"' in desk
+    assert 'id="card-workspace"' in desk and 'id="card-saved"' in desk
     phone = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"}).get_data(as_text=True)
-    assert 'id="tab-workspace"' not in phone and 'id="card-workspace"' not in phone
+    assert 'id="card-workspace"' not in phone
 
 
 def test_banner_element_on_every_page(client):
@@ -1568,9 +1597,8 @@ def test_live_settings_can_be_saved_from_the_page(client, fake):
 
 def test_when_live_card_shows_the_required_twitch_notes(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'id="card-live"' in page and 'name="live_detection"' in page and 'id="live_badge"' in page
-    assert "Twitch is checked about once a minute, so the box can learn you're live up to a minute late." in page
-    assert "The first minute of a stream may not be recorded. Streamlabs reports live instantly." in page
+    assert 'name="live_detection"' in page and 'id="live_badge"' in page
+    assert "Twitch is checked about once a minute, so the first minute of a stream may not be recorded." in page
 
 
 def test_status_reports_live(client, fake):
@@ -1831,7 +1859,7 @@ NUDGE = "Anyone on your network can change this box's settings."
 
 def test_nudge_shown_without_page_password(client, fake):
     page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert NUDGE in page and 'href="#system/protection"' in page and 'id="nudge_later"' in page
+    assert NUDGE in page and 'href="#settings/passwords"' in page and 'id="nudge_later"' in page
     save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="pagepw")))
     page = client.get("/", headers={"Host": "192.168.1.50", **auth("pagepw")}).get_data(as_text=True)
     assert NUDGE not in page
@@ -1981,7 +2009,7 @@ def test_the_light_is_in_the_header_and_on_the_live_tab_of_both_pages(client):
         assert f'data-view="{view}"' in page
         header = page[page.index("<header>"):page.index("</header>")]
         assert header.index('id="header_version"') < header.index('id="rec_badge"') < header.index('id="live"')
-        assert page.count('id="rec_line"') == 1 and page.index('id="panel-live"') < page.index('id="rec_line"') < page.index('id="panel-camera"')
+        assert page.count('id="rec_line"') == 1 and page.index('id="panel-live"') < page.index('id="rec_line"') < page.index('id="panel-recordings"')
 
 
 # ---------- odd requests never crash the page (v0.2.8) ----------

@@ -1,18 +1,22 @@
-<section class="card" id="card-recording" data-tab="recordings" data-title="Recording settings">
-  <h2>Recording settings</h2>
-  <form class="settings" data-card="recording">
+<section class="card topic" id="card-recording" data-tab="settings" data-title="Recording">
+  <h2>Recording</h2>
+  <form class="settings">
     <label class="check"><input type="checkbox" name="recording"> Keep the stream on the box's drive {{ warn("recording") }}</label>
-    <label>When
-      {{ warn("recording_mode") }} <select name="recording_mode">
+    <label>When to record {{ warn("recording_mode") }}
+      <select name="recording_mode">
         <option value="streaming">While Streamlabs or OBS is connected</option>
         <option value="always">Always, whenever the camera is on</option>
       </select>
     </label>
-    <label>Keep the last (hours, 1–168) {{ warn("recording_keep_hours") }} <input name="recording_keep_hours" type="number" min="1" max="168"></label>
-    <label>Each file covers (minutes, 1–240) {{ warn("recording_file_minutes") }} <input name="recording_file_minutes" type="number" min="1" max="240"></label>
-    <label>Space for recordings (GB, 0 = no limit) <input name="recording_max_gb" type="number" min="0" max="2000"></label>
-    <p class="hint more">A tenth of the drive is always kept free; the oldest recordings go first.</p>
-    <p id="recording_estimate" class="hint more"></p>
-    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+    <label class="check"><input type="checkbox" name="live_record_only"> Only while I'm live</label>
+    <p class="hint">Needs the box to know when you're live: see <a href="#settings/twitch">Twitch</a>.</p>
+    <label>Hours to keep (1–168) {{ warn("recording_keep_hours") }} <input name="recording_keep_hours" type="number" min="1" max="168"></label>
+    <p id="recording_estimate" class="hint"></p>
+    <details class="adv"><summary>Advanced</summary>
+      <label>Minutes per file (1–240) {{ warn("recording_file_minutes") }} <input name="recording_file_minutes" type="number" min="1" max="240"></label>
+      <label>Space for recordings (GB, 0 = no limit) <input name="recording_max_gb" type="number" min="0" max="2000"></label>
+      <p class="hint">A tenth of the drive is always kept free; the oldest recordings go first.</p>
+      <label>Days to keep live recordings (1–90) <input name="live_keep_days" type="number" min="1" max="90"></label>
+    </details>
   </form>
 </section>

@@ -335,7 +335,7 @@ def test_srt_drop_line_only_when_packets_arrived_too_late():
     assert srt_drop_line({"viewers": 1, "resent": 30, "lost": 31, "dropped": 0, "rtt_ms": 10}, 300) is None
     assert srt_drop_line({"viewers": 1, "resent": 30, "lost": 40, "dropped": 7, "rtt_ms": 120}, 300) == (
         "An SRT viewer lost 7 packets that could not be resent in time (300 ms allowed, 120 ms round trip). "
-        "Raise the SRT delay under Camera, Video, or improve the WiFi")
+        "Raise the SRT delay under Settings, Stream, or improve the WiFi")
 
 
 def test_health_line_includes_the_srt_link():
@@ -631,8 +631,14 @@ def test_watchdog_does_not_restart_the_stream_for_the_workspace(monkeypatch, tmp
     one_pass()
     assert restart not in runs
     monkeypatch.setattr(wd, "stream_is_off", lambda: False)
+    seen = tmp_path / "viewer-seen"
+    monkeypatch.setattr(wd, "VIEWER_SEEN", seen)
     one_pass()
     assert restart in runs                   # without the mark the same stall restarts the stream
+    assert not seen.exists()
+    monkeypatch.setattr(wd, "outside_readers", lambda: [{"kind": "rtsp", "address": "192.168.1.20"}])
+    one_pass()
+    assert seen.exists()                     # the setup checklist: Streamlabs or OBS opened the stream once
 
 
 # ---------- live detection in the watchdog (v0.2.5) ----------

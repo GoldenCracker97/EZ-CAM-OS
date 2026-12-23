@@ -106,13 +106,12 @@ def test_security_notes():
     assert summary(cfg=locked)["security_notes"] == []
 
 
-def test_security_notes_point_at_the_settings_right_below_them():
+def test_security_notes_say_where_the_setting_is():
     from ezcam.status import security_notes
 
     notes = security_notes(Config(setup_hotspot_password="ezcamsetup"))
     assert len(notes) == 4
-    # They are only shown on the Passwords card, above the settings they mean.
-    assert all(n.endswith(" below.") and "_" not in n for n in notes)
+    assert all((n.endswith(" below.") or n.endswith(" under Settings, Stream.")) and "_" not in n for n in notes)
 
 
 # ---------- box health ----------

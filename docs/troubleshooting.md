@@ -7,13 +7,13 @@
 About 90 seconds after starting without a network, the box creates its own WiFi network:
 
 - **Network:** `EZCam-Setup`
-- **Password:** the box's own, written at the top of the settings file it left on your USB stick or SD card (`# This box's setup WiFi password (EZCam-Setup): …`) and shown under **System → Passwords**. A new box that hasn't read a stick or joined a network yet uses `ezcamsetup`, so after a typo in the WiFi details you can join again with the same password. You can set your own with `setup_hotspot_password`.
+- **Password:** the box's own, written at the top of the settings file it left on your USB stick or SD card (`# This box's setup WiFi password (EZCam-Setup): …`) and shown under **Settings → Passwords**. A new box that hasn't read a stick or joined a network yet uses `ezcamsetup`, so after a typo in the WiFi details you can join again with the same password. You can set your own with `setup_hotspot_password`.
 
 Join it with your phone. A setup page should open by itself; if not, go to **http://10.42.0.1**. Enter your WiFi details, and the box restarts and joins your WiFi. While the hotspot is on and nobody is connected to it, the box keeps retrying your WiFi every few minutes.
 
 You can also just fix `ezcam.conf` on the stick and plug it in. A network cable works too: wired Ethernet is used automatically.
 
-If your router is set to **WPA3 only**, the box needs to know: set **System → WiFi → Security** to **WPA3 only** (or `wifi_security = wpa3` in `ezcam.conf`). Mixed WPA2/WPA3 routers work with the default.
+If your router is set to **WPA3 only**, the box needs to know: set **Settings → WiFi → Advanced → Security** to **WPA3 only** (or `wifi_security = wpa3` in `ezcam.conf`). Mixed WPA2/WPA3 routers work with the default.
 
 ## Forgot the page password
 
@@ -23,7 +23,7 @@ Put a settings file on a USB stick or SD card with just this line, and plug it i
 remove_web_password = yes
 ```
 
-About 30 seconds later the page opens without a password; set a new one under **System → Passwords**. (Or write `web_password = YourNewPassword` instead, to set a new one straight away.)
+About 30 seconds later the page opens without a password; set a new one under **Settings → Passwords**. (Or write `web_password = YourNewPassword` instead, to set a new one straight away.)
 
 ## Other problems
 
@@ -36,7 +36,7 @@ Open **https://ezcam.local**:
 | Settings from: Not set up yet | Plug in a USB stick or SD card with `ezcam.conf` on it. |
 | The picture is stuttering | See the line under it: the camera, the box or uneven frames. Check **Box health** and the timeline. |
 | No hardware video encoder was found | The PC has no usable Intel or AMD graphics chip; see [Hardware](hardware.md#hardware). |
-| Frame rate lowered to 30 fps | The box couldn't keep up at 60 fps. Choose a frame rate under **Camera → Video** to change it. |
+| Frame rate lowered to 30 fps | The box couldn't keep up at 60 fps. Choose a frame rate under **Settings → Camera and picture** to change it. |
 | The stream restarted N times in the last hour | The timeline shows the reason before each restart. |
 | Streamlabs: Not connected | Check the address in your Media Source (see [step 5](install.md#5-add-it-to-streamlabs-or-obs)). |
 | Warnings under Status | A setting in `ezcam.conf` was wrong and its default was used instead; the message says which. |

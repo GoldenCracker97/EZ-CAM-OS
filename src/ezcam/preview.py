@@ -59,7 +59,7 @@ def webrtc_answer(cfg: Config, offer: str, opener=urllib.request.urlopen) -> str
         raise PreviewError("The stream server isn't ready. Trying again.")
     if re.search(r"^m=video 0 ", answer, re.M):         # the server leaves out what the browser can't play
         raise PreviewError("This browser can't show HEVC video. The stream itself is fine. For a preview, use "
-                           "another browser, or choose H.264 under Camera, Video." if cfg.video_codec == "hevc" else
+                           "another browser, or choose H.264 under Settings, Stream." if cfg.video_codec == "hevc" else
                            "This browser can't show H.264 video. The stream itself is fine. For a preview, use "
                            "another browser.", final=True)
     return answer

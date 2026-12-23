@@ -280,7 +280,7 @@ def main() -> int:
     if HOTSPOT_PASSWORD_SHOWN:
         print(f"\nSetup WiFi password: {HOTSPOT_PASSWORD_SHOWN}", flush=True)
         print("For the box's EZCam-Setup hotspot, if it can't join your WiFi. Once the box is set up it makes "
-              "its own: see the settings stick, or System, Passwords on the status page.", flush=True)
+              "its own: see the settings stick, or Settings, Passwords on the status page.", flush=True)
     if notice:
         print("\n" + notice, flush=True)
     print("Switching off in 10 seconds...", flush=True)

@@ -56,7 +56,7 @@ async function desktop(b, server) {
   const back = await p.evaluate(() => preview.pc !== window.before) && await plays(p, 40);
   check('it comes back by itself after the stream restarts', Boolean(back), `noticed after ${noticed} s, back after ${((Date.now() - from) / 1000).toFixed(1)} s`);
 
-  await p.click('#tab-camera'); await p.waitForTimeout(3000);
+  await p.click('#tab-recordings'); await p.waitForTimeout(3000);
   check('a quick look at another tab keeps it connected', await p.evaluate(() => Boolean(preview.pc)));
   await p.waitForTimeout(10500);
   check('it pauses on other tabs', await p.evaluate(() => !preview.pc));

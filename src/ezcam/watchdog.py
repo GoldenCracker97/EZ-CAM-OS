@@ -28,7 +28,7 @@ from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
 from .graph import PIP_FRAMES_PORT
 from .apply import mark_restart_asked
-from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG
+from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG, VIEWER_SEEN
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
 from .killswitch import is_off as stream_is_off
@@ -459,7 +459,7 @@ def srt_drop_line(srt: dict | None, latency_ms: int) -> str | None:
     if not srt or not srt["dropped"]:
         return None
     return (f"An SRT viewer lost {srt['dropped']} packets that could not be resent in time ({latency_ms} ms allowed, "
-            f"{srt['rtt_ms']} ms round trip). Raise the SRT delay under Camera, Video, or improve the WiFi")
+            f"{srt['rtt_ms']} ms round trip). Raise the SRT delay under Settings, Stream, or improve the WiFi")
 
 
 def fetch_srt_conns(api: str = MEDIAMTX_API, timeout: float = 2) -> list[dict]:
@@ -699,6 +699,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     change = safe.run("viewers", lambda: viewers.update(outside_readers()))
     if change:
         event(change)
+    if viewers.connected and not VIEWER_SEEN.exists():
+        safe.run("setup checklist", VIEWER_SEEN.touch)       # a step of the page's setup checklist
     for line in safe.run("devices", lambda: devices.update([c.name for c in list_cameras()],
                                                             [m.name for m in list_mics()]), default=[]):
         event(line)
