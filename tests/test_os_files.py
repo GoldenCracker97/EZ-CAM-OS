@@ -485,3 +485,14 @@ def test_the_stream_servers_one_noisy_line_stays_out_of_the_log():
     unit = (UNITS / "mediamtx.service").read_text()
     # "~" drops lines that match; without it, only matching lines would be kept.
     assert "\nLogFilterPatterns=~received RTP packet without absolute time\n" in unit
+
+
+def test_the_license_is_complete_and_goes_into_the_image():
+    import hashlib
+
+    text = (ROOT / "LICENSE").read_bytes()
+    assert hashlib.sha256(text).hexdigest() == "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"    # gnu.org's GPL-3.0
+    assert 'license = "GPL-3.0-only"' in (ROOT / "pyproject.toml").read_text()
+    assert "usr/share/doc/ezcam/LICENSE" in (ROOT / "scripts/build.sh").read_text()
+    assert "usr/share/doc/mediamtx/LICENSE" in (ROOT / "scripts/fetch-mediamtx.sh").read_text()
+    assert "WithDocs=no" not in (SYS / "mkosi.conf").read_text()              # each package's own license stays in

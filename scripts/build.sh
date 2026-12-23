@@ -13,6 +13,7 @@ if [[ "${EZCAM_IN_CONTAINER:-}" != 1 ]]; then
   if [[ ! "$version" =~ ^[A-Za-z0-9._-]{1,22}$ ]]; then version=$(git rev-parse --short HEAD 2>/dev/null || echo dev); fi
   repo=${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}
   scripts/fetch-mediamtx.sh
+  install -D -m 0644 LICENSE os/system/mkosi.extra/usr/share/doc/ezcam/LICENSE
   run_args=(); build_args=(); proxy=0
   rm -f docker/extra-ca/*.crt
   if [[ -n "${EZCAM_BUILD_CA:-}" ]]; then
