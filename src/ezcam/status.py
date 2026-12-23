@@ -155,6 +155,9 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     else:
         audio_label = "No mic (silent audio)"
 
+    stopped = camera_status in ("off", "workspace")          # nothing is encoding or listening right now
+    if stopped:
+        audio_label = "Stopped with the stream"
     if cfg.mic_muted and kind in ("usb-mic", "webcam-mic", "camera-audio"):
         audio_label += " (muted)"
     readers = (path_info or {}).get("readers") or []
@@ -213,7 +216,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "audio_label": audio_label,
         "audio_fallback_note": "Chosen microphone not found, using automatic choice"
         if pipeline.get("audio_fallback") else None,
-        "encoder_label": f"Hardware ({chip})" + (", HEVC" if pipeline.get("codec") == "hevc" else "")
+        "encoder_label": "Stopped with the stream" if stopped else f"Hardware ({chip})" + (", HEVC" if pipeline.get("codec") == "hevc" else "")
         if pipeline.get("encoder") == "vaapi" else (
             "Software (emergency mode)" if pipeline.get("emergency") else "Software"),
         "decode_label": {"hardware": f"Hardware ({chip})", "processor": "Processor"}.get(

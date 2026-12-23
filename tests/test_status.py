@@ -1,3 +1,5 @@
+import pytest
+
 from ezcam.config import Config
 from ezcam.status import bitrate_mbps, health_summary, summarize
 
@@ -307,3 +309,11 @@ def test_a_stream_stopped_on_purpose_is_not_a_missing_camera():
     for status, label in (("off", "Stream stopped"), ("workspace", "Stream off: the workspace is shrinking videos")):
         s = summary(pipeline={"status": status, "camera": None}, path_info={"ready": False}, bitrate=None)
         assert s["camera_status"] == status and s["camera_label"] == label
+
+
+@pytest.mark.parametrize("status", ["off", "workspace"])
+def test_a_stopped_stream_does_not_claim_a_software_encoder_or_no_mic(status):
+    """Seen on a real box: after Stop stream the page said "Software" and "No mic", with both in place."""
+    s = summary({"status": status, "camera": None})
+    assert s["encoder_label"] == s["audio_label"] == "Stopped with the stream"
+    assert summary(PIPE_CAMLINK)["encoder_label"] == "Hardware (Intel)"          # back as soon as it streams
