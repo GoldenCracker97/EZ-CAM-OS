@@ -82,3 +82,9 @@ These are examples, not requirements. Any PC that boots in UEFI mode and has an 
 | 📷 [Camera tips](docs/camera-tips.md) | Getting a clean HDMI picture from a DSLR |
 | 🖥️ [Hardware](docs/hardware.md) | What the box needs, and what has been tested |
 | 🛠️ [For developers](docs/developers.md) | Building the image, tests, project layout |
+
+## License
+
+EZ-RTSP-OS is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it; if you share a changed version, share its code under the same license. It comes without any warranty.
+
+The system image also contains other software under its own licenses: see [what's inside](docs/licenses.md).
