@@ -596,7 +596,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         version = data.get("version")
         if state["phase"] in UPDATE_BUSY_PHASES:
             return jsonify({"ok": False, "error": "An update is being installed."}), 409
-        if version != state["previous"] and version not in (state["older"] or []):
+        if not isinstance(version, str) or version not in [state["previous"], *(state["older"] or [])]:
             return jsonify({"ok": False, "error": "That version is not offered. Press Check now and try again."}), 409
         if state["booted"] and state["accepted"] != state["booted"]:
             return jsonify({"ok": False, "error": ON_TRIAL}), 409
@@ -621,7 +621,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         value = data.get("value") if isinstance(data, dict) else None
         if value == "auto":
             fps = None
-        elif isinstance(value, str) and value.isascii() and value.isdigit() and 24 <= int(value) <= 60:
+        elif isinstance(value, str) and re.fullmatch(r"[0-9]{2}", value) and 24 <= int(value) <= 60:
             fps = int(value)
         else:
             return jsonify({"ok": False, "error": "Choose Automatic or 24 to 60"}), 400
@@ -639,7 +639,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         data = request.get_json(silent=True)
         data = data if isinstance(data, dict) else {}
         name, value = data.get("name"), data.get("value")
-        if name not in CAMERA_LABELS or isinstance(value, bool) or not re.fullmatch(r"-?\d+", str(value)):
+        if not isinstance(name, str) or name not in CAMERA_LABELS or isinstance(value, bool) \
+                or not re.fullmatch(r"-?[0-9]{1,9}", str(value)[:20]):
             return jsonify({"ok": False, "error": "Unknown control or value"}), 400
         if not system.set_camera_control(name, int(value)):
             return jsonify({"ok": False, "error": "The camera did not take that value"}), 409
@@ -656,7 +657,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     def api_camera_preset():
         data = request.get_json(silent=True)
         preset = data.get("preset") if isinstance(data, dict) else None
-        if preset not in PRESET_NAMES:
+        if not isinstance(preset, str) or preset not in PRESET_NAMES:
             return jsonify({"ok": False, "error": "Unknown preset"}), 400
         _name, controls = system.camera_controls()
         for name, value in preset_values(preset, controls).items():

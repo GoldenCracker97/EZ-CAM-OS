@@ -1,0 +1,16 @@
+// Random clicking for 40 s: no page error, and on the phone nothing scrolls and no setting gets lost.
+// Run from the repository root: node tests/ui/monkey.js desktop|phone [seed]
+const { chromium, devices } = require('playwright'); const { spawn } = require('child_process'); const phone = process.argv[2] === 'phone', PORT = phone ? '8071' : '8072';
+let seed = Number(process.argv[3] || 5); const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+(async () => { const s = spawn('python3', ['tests/ui/sample_server.py', PORT], {stdio: 'ignore'}); await new Promise((r) => setTimeout(r, 2500)); const b = await chromium.launch();
+  const p = await b.newPage(phone ? {...devices['iPhone 16'], defaultBrowserType: undefined} : {viewport: {width: 1280, height: 850}}); const errs = {}, bad = {}; let last = '', n = 0;
+  p.on('pageerror', (e) => { errs[String(e).slice(0, 160)] ||= last; }); p.on('console', (m) => { if (m.type() === 'error' && !/50[23]|409|400|415|404/.test(m.text())) errs[m.text().slice(0, 160)] ||= last; });
+  p.on('response', (r) => { if (r.status() >= 500 && ![502, 503].includes(r.status())) bad[r.status() + ' ' + r.url().split('?')[0]] ||= last; }); p.on('dialog', (d) => (rnd() < .6 ? d.accept() : d.dismiss()).catch(() => {})); p.on('filechooser', () => {}); p.on('download', (d) => d.cancel().catch(() => {}));
+  const URL = `http://127.0.0.1:${PORT}/`; const home = () => p.goto(URL).catch(() => p.waitForTimeout(400)); await home(); const t0 = Date.now();
+  while (Date.now() - t0 < 42000) { n++; const els = await p.$$('button:visible, input:visible, select:visible, .warn:visible, a:visible, summary:visible').catch(() => []); if (!els.length) { await home(); continue; }
+    const e = els[Math.floor(rnd() * els.length)]; try { last = await e.evaluate((x) => x.id || x.name || x.textContent.trim().slice(0, 30)); const tag = await e.evaluate((x) => x.tagName + (x.type || ''));
+      if (/^SELECT/.test(tag)) await e.evaluate((x, r) => { if (x.options.length) { x.selectedIndex = Math.floor(r * x.options.length); x.dispatchEvent(new Event('input', {bubbles: true})); x.dispatchEvent(new Event('change', {bubbles: true})); } }, rnd());
+      else if (/INPUT(number|text|password)/.test(tag)) await e.fill(['', '-1', '999999', '12', '1e5'][Math.floor(rnd() * 5)], {timeout: 400}).catch(() => {}); else if (!/file/.test(tag)) await e.click({timeout: 400, noWaitAfter: true}).catch(() => {}); } catch (x) {}
+    if (!p.url().startsWith(URL)) await home(); if (rnd() < .03) await p.waitForTimeout(700);
+    if (phone && n % 15 === 0) { const o = await p.evaluate(() => { const c = document.querySelector('.card.open'), g = document.querySelector('#sheet_pager'); return {scroll: document.scrollingElement.scrollHeight > innerHeight + 1, lost: Boolean(c && g.hidden && c.querySelector('.off-page'))}; }).catch(() => ({})); if (o.scroll) bad['page scrolls'] ||= last; if (o.lost) bad['hidden settings without arrows'] ||= last; } }
+  console.log(phone ? 'phone' : 'desktop', n, 'actions; errors:', JSON.stringify(errs, null, 1), 'bad:', JSON.stringify(bad)); await b.close(); s.kill(); process.exit(Object.keys(errs).length + Object.keys(bad).length ? 1 : 0); })();

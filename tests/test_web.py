@@ -1,6 +1,7 @@
 import io
 import base64
 import struct
+import re
 import time
 from pathlib import Path
 
@@ -247,6 +248,10 @@ class FakeSystem:
     def write_back(self, text):
         self.written.append(text)
         return None if self.stick is None else self.write_back_result
+
+    def start_go_back(self, version):
+        self.went_back_to = version
+        return True
 
     def reboot_soon(self):
         self.rebooted = True
@@ -1977,3 +1982,34 @@ def test_the_light_is_in_the_header_and_on_the_live_tab_of_both_pages(client):
         header = page[page.index("<header>"):page.index("</header>")]
         assert header.index('id="header_version"') < header.index('id="rec_badge"') < header.index('id="live"')
         assert page.count('id="rec_line"') == 1 and page.index('id="panel-live"') < page.index('id="rec_line"') < page.index('id="panel-camera"')
+
+
+# ---------- odd requests never crash the page (v0.2.8) ----------
+
+ODD = [None, True, 0, -1, 1e308, 10**30, "", "x", "\x00", "a\nb", "../../etc/passwd", "9" * 5000, [], [1], {}, {"a": 1}]
+
+
+def test_no_request_crashes_the_page(tmp_path):
+    fake = FakeSystem(tmp_path)
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    app = create_app(fake)
+    app.config["PROPAGATE_EXCEPTIONS"] = False                   # answer 500 like on the box
+    c, crashed = app.test_client(), set()
+    keys = ("confirm", "version", "value", "name", "names", "preset", "id", "off", "on", "action", "sdp", "pieces", "trim", "settings", "stream")
+    for rule in app.url_map.iter_rules():
+        path = re.sub(r"<[^>]+>", "x", rule.rule)
+        if "GET" in rule.methods and rule.endpoint != "static":
+            for q in ("", "?stream=%00&start=nan&end=1e999", "?span=x&start=-1", "?view[]=1&device=%F0%9F%98%80"):
+                if c.get(path + q, headers={"Host": "192.168.1.50"}).status_code == 500:
+                    crashed.add(f"GET {path}{q}")
+        if "POST" in rule.methods and path != "/api/stream":     # that one waits for a stream to end
+            for body in ODD + [{k: v} for k in keys for v in ODD] + [{"confirm": True, k: v} for k in keys[1:] for v in ODD]:
+                if c.post(path, json=body, headers={"Host": "192.168.1.50"}).status_code == 500:
+                    crashed.add(f"POST {path} {str(body)[:60]}")
+    assert not crashed, sorted(crashed)[:5]
+
+
+def test_go_back_needs_a_version_that_is_offered(client, fake):
+    fake.update = {"previous": None, "older": [], "booted": "v0.2.7", "accepted": "v0.2.7", "phase": "idle"}
+    r = client.post("/api/update/go-back", json={"confirm": True}, headers={"Host": "192.168.1.50"})
+    assert r.status_code == 409 and "not offered" in r.get_json()["error"]
