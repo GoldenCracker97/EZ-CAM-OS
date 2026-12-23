@@ -1,6 +1,6 @@
 # v0.2.8: settings that are easy to find and change
 
-Date: 2026-12-22. Status: Draft for approval.
+Date: 2026-12-22. Status: Approved 2026-12-23, for v0.2.8 together with bug fixes. v0.2.9 and v0.3.0 are for bug fixes only.
 
 ## Why
 
@@ -117,4 +117,4 @@ done, or with **Hide this**. While it shows, it replaces the yellow page-passwor
 
 ## When
 
-After v0.2.7 has been released and has run without trouble. Not before Christmas Eve.
+In v0.2.8, after Christmas Eve, so that v0.2.9 and v0.3.0 can iron out what it brings.

@@ -69,6 +69,12 @@ def _kind(key: str) -> str | None:
     return None
 
 
+def disruption_kinds() -> dict[str, str]:
+    """Every setting that disrupts something, and how: the page's save bar says it before saving."""
+    keys = NETWORK_KEYS | STREAM_KEYS | PIPELINE_KEYS
+    return {k: _kind(k) for k in sorted(keys) if _kind(k)}
+
+
 def disruption(key: str) -> str | None:
     """The ⚠ bubble's text for a setting, or None when saving it doesn't disrupt the stream."""
     kind = _kind(key)

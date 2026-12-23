@@ -14,7 +14,7 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
   const b = await chromium.launch();
   try {
     const p = await b.newPage({viewport: {width: 1280, height: 900}});
-    await p.goto(URL + '#system/live'); await p.waitForTimeout(2500);
+    await p.goto(URL + '#settings/twitch'); await p.waitForTimeout(2500);
     const badge = await p.textContent('#live_badge');
     check('the recording light is on next to the version', await p.isVisible('#rec_badge')
       && await p.$eval('#header_version', (e) => e.nextElementSibling.id) === 'rec_badge');
@@ -32,7 +32,7 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     check('the LIVE badge counts from going live', /^LIVE 1:12:(0[5-9]|[1-5]\d)$/.test(badge) && await p.isVisible('#live_badge'), badge);
     check('Twitch fields show, Streamlabs fields hide', await p.isVisible('[name=twitch_channel]') && await p.isHidden('[name=streamlabs_token]'));
     check('the Twitch delay notes show', (await p.isVisible("text=Twitch is checked about once a minute")) &&
-      (await p.isVisible("text=The first minute of a stream may not be recorded")));
+      (await p.isVisible("text=so the first minute of a stream may not be recorded")));
     check('the status line says how long', (await p.textContent('#live_status')).startsWith('Live for 1 h 12 m'), await p.textContent('#live_status'));
     await p.selectOption('[name=live_detection]', 'streamlabs'); await p.waitForTimeout(200);
     check('Streamlabs fields show after switching', await p.isVisible('[name=streamlabs_token]') && await p.isHidden('[name=twitch_channel]'));
@@ -43,7 +43,7 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     check('Off hides the live switches', await p.isHidden('[name=live_record_only]'));
     await p.goto(URL + '#recordings'); await p.waitForTimeout(2000);
     check('live recordings carry a Live badge', (await p.$$eval('#recordings .badge.live', (els) => els.length)) >= 1);
-    await p.goto(URL + '#workspace'); await p.waitForTimeout(2000);
+    await p.goto(URL + '#recordings/workspace'); await p.waitForTimeout(2000);
     check('the Workspace marks live streams', (await p.textContent('#ws_stream')).includes('· Live'), await p.textContent('#ws_stream'));
   } finally {
     await b.close(); server.kill();

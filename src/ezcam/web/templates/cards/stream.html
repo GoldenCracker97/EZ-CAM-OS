@@ -1,0 +1,36 @@
+<section class="card topic" id="card-stream" data-tab="settings" data-title="Stream">
+  <h2>Stream</h2>
+  <form class="settings">
+    <label>Picture quality (bitrate, 1–50 Mbps) {{ warn("video_bitrate_mbps") }} <input name="video_bitrate_mbps" type="number" min="1" max="50"></label>
+    <p class="hint">12 suits 1080p at 60 fps.</p>
+    <label>Video format {{ warn("video_codec") }}
+      <select name="video_codec">
+        <option value="h264">H.264 (works everywhere)</option>
+        <option value="hevc">HEVC / H.265 (better picture, same bitrate)</option>
+      </select>
+    </label>
+    <label>Stream password {{ warn("stream_password") }} <span id="stream_password_state" class="hint"></span>
+      <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+    <p><button type="button" id="make_stream_password" class="quiet">Make one for me</button>
+      <span id="make_stream_password_result" class="hint">You never need to type it: Copy on the Live tab puts it into the address.</span></p>
+    <label class="check"><input name="remove_stream_password" type="checkbox" data-clears="stream_password"> Remove the stream password</label>
+    <label class="check"><input name="stream_encryption" type="checkbox"> Encrypt the stream on the network {{ warn("stream_encryption") }}</label>
+    <details class="about"><summary>More about this</summary>
+      <p class="hint">With HEVC, Streamlabs or OBS must be able to play it, and the preview may not show it in every
+        browser. Older graphics chips (such as the Celeron J4005's) may not keep up with it at 60 fps; the box then
+        switches back to H.264 by itself.</p>
+      <p class="hint">The stream password needs 8 or more characters: letters, numbers and most symbols, no spaces. The
+        user name is ezcam. Changing the password or encryption changes the stream address: press Copy on the Live tab
+        and paste it into Streamlabs or OBS again.</p></details>
+    <details class="adv"><summary>Advanced</summary>
+      <label>Protocol {{ warn("protocol") }}
+        <select name="protocol">
+          <option value="both">RTSP and SRT</option>
+          <option value="rtsp">RTSP only</option>
+          <option value="srt">SRT only (copes better with WiFi)</option>
+        </select>
+      </label>
+      <label>SRT delay (ms, 120–2000) {{ warn("srt_latency_ms") }} <input name="srt_latency_ms" type="number" min="120" max="2000" step="10"></label>
+    </details>
+  </form>
+</section>

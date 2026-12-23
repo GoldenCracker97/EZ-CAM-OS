@@ -1,6 +1,6 @@
-<section class="card" id="card-box" data-tab="system" data-title="Box">
-  <h2>Box</h2>
-  <form class="settings" data-card="box">
+<section class="card topic" id="card-box" data-tab="settings" data-title="This box">
+  <h2>This box</h2>
+  <form class="settings">
     <label>Box name {{ warn("hostname") }} <input name="hostname" autocomplete="off"></label>
     <label>Page theme
       <select name="theme">
@@ -8,11 +8,10 @@
         {% endfor %}
       </select>
     </label>
-    <p class="hint more">Pick a theme to try it on this page; Save keeps it for everyone who opens the page.</p>
-    <p class="save"><button type="submit">Save</button> <span class="hint save-result"></span></p>
+    <p class="hint">Pick a theme to try it here; Save keeps it for everyone.</p>
   </form>
   <h3>Backup</h3>
-  <p><a id="backup_download" class="button" href="/api/backup">Download backup</a>
+  <p data-find="Download backup"><a id="backup_download" class="button" href="/api/backup" download>Download backup</a>
     <span class="hint">Settings, camera picture settings and overlay pictures. No passwords: restoring keeps this
     box's own, and its WiFi.</span></p>
   <p><label>Restore a backup <input id="restore_file" type="file" accept=".zip,application/zip"></label></p>
@@ -21,6 +20,6 @@
     <p><button type="button" id="restore_apply">Restore</button> <button type="button" id="restore_cancel" class="quiet">Cancel</button>
       {{ warn_button("restore") }} <span id="restore_result" class="hint"></span></p>
   </div>
-  <p class="hint more">Remote login (SSH) can only be turned on in the settings file.
-    <a href="/ezcam.conf.example">Download a blank settings file</a> to put on a USB stick or SD card.</p>
+  <details class="about"><summary>More about this</summary><p class="hint">Remote login (SSH) can only be turned on in the settings file.
+    <a href="/ezcam.conf.example" download>Download a blank settings file</a> to put on a USB stick or SD card.</p></details>
 </section>

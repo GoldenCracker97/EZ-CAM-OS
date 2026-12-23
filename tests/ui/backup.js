@@ -16,7 +16,7 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok' : 'FAIL'} ${n
     const ctx = await b.newContext({viewport: {width: 1280, height: 900}, acceptDownloads: true});
     const p = await ctx.newPage();
     p.on('dialog', (d) => d.accept());
-    await p.goto(URL + '#system/box'); await p.waitForTimeout(2000);
+    await p.goto(URL + '#settings/box'); await p.waitForTimeout(2000);
     const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#backup_download')]);
     const file = path.join(os.tmpdir(), 'ezcam-backup-check.zip');
     await dl.saveAs(file);

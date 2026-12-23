@@ -1,0 +1,13 @@
+<section class="card topic" id="card-sound" data-tab="settings" data-title="Sound">
+  <h2>Sound</h2>
+  <form class="settings">
+    <label>Microphone {{ warn("mic") }} <select id="mic_select" name="mic"></select></label>
+    <p class="hint">Level, mute and gain are on the <a href="#live/mic">Live tab</a>.</p>
+    <p data-find="Lip-sync test"><a class="button" href="/sync">Lip-sync test</a></p>
+    <p class="hint">Open it on a phone and hold the screen in front of the camera: the box measures the delay.</p>
+    <details class="adv"><summary>Advanced</summary>
+      <label>Sound delay (ms, 0–2000) {{ warn("audio_delay_ms") }} <input name="audio_delay_ms" type="number" min="0" max="2000" step="10"></label>
+      <p class="hint">If the sound comes before the picture in Streamlabs or OBS, hold it back by this much.</p>
+    </details>
+  </form>
+</section>

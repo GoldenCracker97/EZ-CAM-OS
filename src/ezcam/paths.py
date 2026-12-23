@@ -33,4 +33,5 @@ RESTART_ASKED = RUN_DIR / "restart-asked.json"
 # and the mark that the stream is stopped for a job.
 WORKSPACE_DIR = SAVED_CONFIG.parent / "workspace"
 SAVED_DIR = SAVED_CONFIG.parent / "saved"
+VIEWER_SEEN = SAVED_CONFIG.parent / "viewer-seen"   # Streamlabs or OBS has opened the stream at least once
 WORKSPACE_BUSY = RUN_DIR / "workspace-busy.json"

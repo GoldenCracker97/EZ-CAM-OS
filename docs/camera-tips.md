@@ -13,4 +13,4 @@
 
 - Light your face well: webcams look much better, and need no slow-down in dim light.
 - **Let it warm up:** a webcam that has been off for a while may deliver slightly fewer frames at first. The Logitech BRIO we test with needs about half an hour to settle, so start the stream 30 minutes before going live.
-- The **Logitech BRIO** sends uncompressed video at 1080p 30 fps (light work for the box) but only compressed video at 60 fps. Choose 30 under **Camera → Picture → Frame rate for this camera** if 60 fps stutters.
+- The **Logitech BRIO** sends uncompressed video at 1080p 30 fps (light work for the box) but only compressed video at 60 fps. Choose 30 under **Settings → Camera and picture → Frame rate for this camera** if 60 fps stutters.

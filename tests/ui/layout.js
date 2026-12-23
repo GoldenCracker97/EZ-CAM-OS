@@ -5,8 +5,8 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const PORT = 8093, URL = `http://127.0.0.1:${PORT}/`, SHOTS = process.argv[2];
-const TABS = {live: ['status', 'address', 'mic', 'brb', 'twitch-live', 'health'], camera: ['devices', 'video', 'picture', 'extras'],
-              recordings: ['storage', 'clip', 'recording'], system: ['update', 'wifi', 'protection', 'box', 'twitch', 'live', 'restart', 'stability', 'logs']};
+const TABS = {live: ['setup', 'status', 'address', 'mic', 'brb', 'twitch-live', 'health'], settings: ['camera', 'sound', 'stream', 'extras', 'recording', 'twitch', 'wifi', 'passwords', 'box'],
+              recordings: ['storage', 'clip'], system: ['update', 'restart', 'stability', 'logs']};
 let failed = false;
 function check(name, ok, detail = '') { console.log(`${ok ? 'fits' : 'FAIL'} ${name}${ok ? '' : ' ' + detail}`); if (!ok) failed = true; }
 
@@ -76,11 +76,12 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
       let o = await overflow(p, `#panel-${tab}`, tabbar);
       check(`phone ${tab}`, !o.scroll && !o.bad.length, JSON.stringify(o));
       if (SHOTS) await p.screenshot({path: path.join(SHOTS, `phone-${tab}.png`)});
-      let t = await p.evaluate(smallTargets, `#panel-${tab} > .tiles button, #panel-${tab} .phone-live button, .tabbar button`);
+      let t = await p.evaluate(smallTargets, `#panel-${tab} > .tiles button, #panel-${tab} .topic-row, #panel-${tab} #find, #panel-${tab} .phone-live button, .tabbar button`);
       check(`phone ${tab}: buttons are big enough to tap`, !t.length, t.join(', '));
       for (const card of cards) {
         if (!(await p.$(`#tile-${card}`)) || await p.$eval(`#card-${card}`, (e) => e.hidden)) continue;
-        await p.click(`#tile-${card}`); await p.waitForTimeout(700);
+        await p.click(`#tile-${card}`); await p.waitForTimeout(500);
+        await p.evaluate((c) => { for (const d of document.querySelectorAll(`#card-${c} details`)) d.open = true; }, card); await p.waitForTimeout(300);
         const limit = await p.evaluate(() => {
           const pg = document.getElementById('sheet_pager');
           return (pg.hidden ? document.querySelector('.tabbar') : pg).getBoundingClientRect().top;
@@ -107,10 +108,11 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
     const wide = async (w) => {
       const d = await b.newPage({viewport: {width: w, height: 900}}), f = [];
       await d.goto(URL + '#live'); await d.waitForTimeout(1500);
-      for (const tab of ['live', 'camera', 'recordings', 'workspace', 'system']) {
-        await d.click(`#tab-${tab}`); await d.waitForTimeout(tab === 'camera' || tab === 'system' ? 700 : 250);
+      for (const tab of ['live', 'recordings', 'system', ...TABS.settings.map((t) => 'settings/' + t)]) {
+        await d.evaluate((h) => { location.hash = h; }, tab); await d.waitForTimeout(tab.endsWith('camera') || tab === 'system' ? 600 : 200);
+        await d.evaluate(() => { for (const e of document.querySelectorAll('.topic:not([hidden]) details')) e.open = true; });
         f.push(...(await d.evaluate(faults)).map((x) => `${tab}: ${x}`));
-        if (SHOTS && w === 1440) await d.screenshot({path: path.join(SHOTS, `faults-${tab}.png`), fullPage: true});
+        if (SHOTS && w === 1440) await d.screenshot({path: path.join(SHOTS, `faults-${tab.replace('/', '-')}.png`), fullPage: true});
       }
       check(`desktop ${w} wide: fields and ⚠ in place on every tab`, !f.length, f.join('; '));
       await d.close();

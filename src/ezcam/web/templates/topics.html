@@ -1,0 +1,9 @@
+<div class="topics">
+  <input type="search" id="find" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off">
+  <div id="found" hidden></div>
+  <nav id="topic_list" aria-label="Settings topics">
+    {% for card in cards %}
+    <button type="button" class="topic-row" data-open="{{ card }}" id="tile-{{ card }}"><b>{{ card_titles[card] }}</b><span id="val-{{ card }}">&nbsp;</span></button>
+    {% endfor %}
+  </nav>
+</div>

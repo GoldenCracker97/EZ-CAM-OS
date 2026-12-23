@@ -11,16 +11,16 @@ import sys
 
 from .config import Config, load_saved
 from .encoder import EncoderChoice, from_dict, vaapi_encoder_args
-from .mediamtx import PLAIN_PORT, STREAM_USER, TLS_PORT
+from .mediamtx import PLAIN_PORT, TLS_PORT
 from .paths import ENCODER_CACHE, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG
 from .state import read_json
 
 
 def source_url(cfg: Config) -> str:
-    login = f"{STREAM_USER}:{cfg.stream_password}@" if cfg.stream_password else ""
+    """The stream as the box reads it itself. No password: from the box none is needed (mediamtx.py)."""
     if cfg.stream_encryption:
-        return f"rtsps://{login}127.0.0.1:{TLS_PORT}/camera"
-    return f"rtsp://{login}127.0.0.1:{PLAIN_PORT}/camera"
+        return f"rtsps://127.0.0.1:{TLS_PORT}/camera"
+    return f"rtsp://127.0.0.1:{PLAIN_PORT}/camera"
 
 
 def build_twitch_command(cfg: Config, enc: EncoderChoice, fps: float) -> list[str]:

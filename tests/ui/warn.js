@@ -18,8 +18,8 @@ const overlap = (a, b) => !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y 
   try {
     // Desktop: hover.
     let p = await b.newPage({viewport: {width: 1280, height: 900}});
-    await p.goto(URL + '#camera/video'); await p.waitForTimeout(2000);
-    const icon = p.locator('#card-video label:has([name=video_bitrate_mbps]) .warn');
+    await p.goto(URL + '#settings/stream'); await p.waitForTimeout(2000);
+    const icon = p.locator('#card-stream label:has([name=video_bitrate_mbps]) .warn');
     await icon.scrollIntoViewIfNeeded(); await icon.hover(); await p.waitForTimeout(200);
     const bubble = icon.locator('.bubble');
     const text = (await bubble.textContent()) || '';
@@ -36,15 +36,15 @@ const overlap = (a, b) => !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y 
     let asked = null;
     p.once('dialog', async (d) => { asked = d.message(); await d.dismiss(); });
     await p.fill('[name=video_bitrate_mbps]', '20');
-    await p.click('#card-video button[type=submit]'); await p.waitForTimeout(800);
+    await p.click('#savebar_save'); await p.waitForTimeout(800);
     check('a disruptive save asks while live', asked === "You're live. This will restart the stream (a few seconds without picture). Continue?", String(asked));
     check('Cancel sends no confirmed save', posts.length === 1 && !posts[0].confirm_live, JSON.stringify(posts));
     await p.close();
 
     // Phone: tap opens, tap elsewhere closes.
     p = await b.newPage({viewport: {width: 393, height: 659}, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', hasTouch: true});
-    await p.goto(URL + '#camera/video'); await p.waitForTimeout(2000);
-    const picon = p.locator('#card-video label:has([name=video_bitrate_mbps]) .warn');
+    await p.goto(URL + '#settings/stream'); await p.waitForTimeout(2000);
+    const picon = p.locator('#card-stream label:has([name=video_bitrate_mbps]) .warn');
     await picon.scrollIntoViewIfNeeded(); await picon.tap(); await p.waitForTimeout(200);
     const pb = picon.locator('.bubble');
     check('tapping opens the bubble (phone)', await pb.isVisible());
@@ -62,14 +62,14 @@ const overlap = (a, b) => !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y 
         w.classList.remove('open'); } return bad; });
       if (bad.length) failedOn.push(`${where}: ${bad.join(', ')}`); };
     const failedOn = [];
-    for (const card of ['camera/devices', 'camera/video', 'camera/extras', 'recordings/recording', 'system/wifi', 'system/protection', 'system/box']) {
+    for (const card of ['camera', 'sound', 'stream', 'extras', 'recording', 'wifi', 'passwords', 'box'].map((t) => 'settings/' + t)) {
       await p.goto(URL + '#' + card); await p.reload(); await p.waitForTimeout(900); await all(p, card);
     }
     const w2 = await b.newPage({viewport: {width: 1280, height: 900}}); await w2.goto(URL); await w2.waitForTimeout(1200);
-    for (const tab of ['live', 'camera', 'recordings', 'workspace', 'system']) { await w2.click(`#tab-${tab}`); await w2.waitForTimeout(500); await all(w2, `desktop ${tab}`); }
+    for (const tab of ['live', 'recordings', 'system', 'settings/camera', 'settings/sound', 'settings/stream', 'settings/extras', 'settings/recording', 'settings/wifi', 'settings/box']) { await w2.evaluate((h) => { location.hash = h; }, tab); await w2.waitForTimeout(300); await w2.evaluate(() => { for (const d of document.querySelectorAll('.topic details')) d.open = true; }); await all(w2, `desktop ${tab}`); }
     await w2.close();
     check('every ⚠ bubble stays on screen and off its field, on every settings screen', !failedOn.length, failedOn.join('; '));
-    await p.goto(URL + '#camera/video'); await p.reload(); await p.waitForTimeout(1500);
+    await p.goto(URL + '#settings/stream'); await p.reload(); await p.waitForTimeout(1500);
     await picon.tap(); await p.waitForTimeout(200);
     await p.touchscreen.tap(br.x + br.width / 2, Math.min(640, br.y + br.height + 120)); await p.waitForTimeout(200);
     check('tapping elsewhere closes it', !(await pb.isVisible()));

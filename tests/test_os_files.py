@@ -102,10 +102,11 @@ def test_ssh_keys_restored_before_sshd_config_test():
 
 def test_sound_rule_waits_for_complete_card_and_never_starts_the_service():
     lines = [l for l in (EXTRA / "usr/lib/udev/rules.d/90-ezcam.rules").read_text().splitlines()
-             if "ezcam-pipeline" in l]
+             if "ezcam-replug" in l and not l.startswith("#")]
     sound = next(l for l in lines if 'SUBSYSTEM=="sound"' in l)
     assert 'ACTION=="change|remove"' in sound
-    assert all("try-restart ezcam-pipeline.service" in l for l in lines)
+    assert len(lines) == 2 and all("restart ezcam-replug.service" in l for l in lines)
+    assert "try-restart" in (ROOT / "src/ezcam/replug.py").read_text()       # never starts a stream that is off
 
 
 def test_boot_partition_writers_are_masked():
@@ -471,14 +472,14 @@ def test_services_are_sandboxed():
             assert opt + "\n" in text or f"# Sandbox: no {name}" in text, f"{u.name}: {opt}"
     exempt = {u.name for u in units if "# Not sandboxed:" in u.read_text()}
     assert exempt == {"ezcam-bless.service", "ezcam-config-scan.service", "ezcam-config.service",
-                      "ezcam-go-back@.service", "ezcam-logstore.service", "ezcam-update-check.service",
+                      "ezcam-go-back@.service", "ezcam-logstore.service", "ezcam-replug.service", "ezcam-update-check.service",
                       "ezcam-update.service"}
 
 
 def test_a_stuck_service_cannot_keep_the_stream_away_for_long():
-    for name in ("mediamtx", "ezcam-pipeline"):
+    for name, limit in (("mediamtx", 4), ("ezcam-pipeline", 8)):
         unit = (ROOT / f"os/system/mkosi.extra/usr/lib/systemd/system/{name}.service").read_text()
-        assert "\nTimeoutStopSec=8\n" in unit, name
+        assert f"\nTimeoutStopSec={limit}\n" in unit, name
 
 
 def test_the_stream_servers_one_noisy_line_stays_out_of_the_log():

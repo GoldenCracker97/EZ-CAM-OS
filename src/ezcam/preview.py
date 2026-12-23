@@ -22,9 +22,8 @@ import sys
 import urllib.error
 import urllib.request
 
-from .config import Config, load_saved
+from .config import Config
 from .mediamtx import PLAIN_PORT, STREAM_USER, TLS_PORT
-from .paths import SAVED_CONFIG
 from .twitch import source_url
 
 PREVIEW_PATH = "preview"
@@ -59,7 +58,7 @@ def webrtc_answer(cfg: Config, offer: str, opener=urllib.request.urlopen) -> str
         raise PreviewError("The stream server isn't ready. Trying again.")
     if re.search(r"^m=video 0 ", answer, re.M):         # the server leaves out what the browser can't play
         raise PreviewError("This browser can't show HEVC video. The stream itself is fine. For a preview, use "
-                           "another browser, or choose H.264 under Camera, Video." if cfg.video_codec == "hevc" else
+                           "another browser, or choose H.264 under Settings, Stream." if cfg.video_codec == "hevc" else
                            "This browser can't show H.264 video. The stream itself is fine. For a preview, use "
                            "another browser.", final=True)
     return answer
@@ -80,13 +79,13 @@ def build_preview_command(cfg: Config) -> list[str]:
             "-f", "rtsp", "-rtsp_transport", "tcp", preview_publish_url(cfg)]
 
 
-def main() -> int:
-    cfg = load_saved(SAVED_CONFIG).config
-    cmd = build_preview_command(cfg)
+def main(args: list[str]) -> int:
+    """args: "encrypted" or "plain", how the running stream server is reached (see mediamtx.py)."""
+    cmd = build_preview_command(Config(stream_encryption=args[:1] == ["encrypted"]))
     sys.stdout.flush()
     os.execvp(cmd[0], cmd)                                    # FFmpeg gets the stop signal itself
     return 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

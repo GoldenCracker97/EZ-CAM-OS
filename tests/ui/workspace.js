@@ -16,7 +16,7 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     let p = await b.newPage({viewport: {width: 1280, height: 900}});
     const started = [];
     await p.route('**/api/workspace/start', async (r) => { started.push(1); await r.fulfill({json: {ok: true}}); });
-    await p.goto(URL + '#workspace'); await p.waitForTimeout(2000);
+    await p.goto(URL + '#recordings/workspace'); await p.waitForTimeout(2000);
     check('the 4-hour stream is offered', (await p.textContent('#ws_stream')).includes('4 h 00 m'), await p.textContent('#ws_stream'));
     await p.selectOption('#ws_preset', 'archive'); await p.waitForTimeout(200);
     check('Archive fills 720p30 and 2.5 Mbps', (await p.inputValue('#ws_resolution')) === '720p30' &&
@@ -62,7 +62,7 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
     // The phone page has no Workspace tab.
     p = await b.newPage({viewport: {width: 393, height: 659}, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'});
     await p.goto(URL); await p.waitForTimeout(1500);
-    check('no Workspace tab on the phone', (await p.$('#tab-workspace')) === null);
+    check('no Workspace on the phone', (await p.$('#card-workspace')) === null);
     await p.close();
   } finally {
     await b.close(); server.kill();

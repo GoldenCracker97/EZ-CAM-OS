@@ -2,8 +2,8 @@
 ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_TYPE}=="vfat|exfat|ntfs", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ezcam-config-scan.service"
 ACTION=="add", SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]*", ATTRS{type}=="SD", ENV{ID_FS_TYPE}=="vfat|exfat|ntfs", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ezcam-config-scan.service"
 
-# A camera or microphone was plugged in or out: restart the stream so it is picked up.
-# try-restart: only when the stream service is already running (never start it from here).
-ACTION=="add|remove", SUBSYSTEM=="video4linux", RUN+="/usr/bin/systemctl --no-block try-restart ezcam-pipeline.service"
+# A camera or microphone was plugged in or out: restart the stream, but only if it uses that device
+# or is to use it now (ezcam.replug). "restart": the last event of a plug is the one that counts.
+ACTION=="add|remove", SUBSYSTEM=="video4linux", RUN+="/usr/bin/systemctl --no-block restart ezcam-replug.service"
 # A sound card is only complete (capture device registered) at its "change" event, not at "add".
-ACTION=="change|remove", SUBSYSTEM=="sound", KERNEL=="card*", RUN+="/usr/bin/systemctl --no-block try-restart ezcam-pipeline.service"
+ACTION=="change|remove", SUBSYSTEM=="sound", KERNEL=="card*", RUN+="/usr/bin/systemctl --no-block restart ezcam-replug.service"
