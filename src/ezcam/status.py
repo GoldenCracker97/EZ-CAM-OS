@@ -42,7 +42,7 @@ def outside_readers(fetch=_fetch_list) -> list[dict] | None:
 
 CHIPS = {"iHD": "Intel", "i965": "Intel", "radeonsi": "AMD"}
 CAMERA_LABELS = {"streaming": "Streaming", "no_camera": "No camera connected", "no_signal": "No camera signal",
-                 "workspace": "Stream off: the workspace is shrinking videos"}
+                 "workspace": "Stream off: the workspace is shrinking videos", "off": "Stream stopped"}
 
 
 def fetch_path_info(api: str = MEDIAMTX_API, timeout: float = 2) -> dict | None:
@@ -115,13 +115,13 @@ def security_notes(cfg: Config) -> list[str]:
     """What is still open, in plain words. Empty when every protection is on."""
     notes = []
     if not cfg.stream_password:
-        notes.append("Anyone on your network can watch the stream. Add a stream password under System, Passwords.")
+        notes.append("Anyone on your network can watch the stream. Set a stream password below.")
     if not cfg.stream_encryption:
-        notes.append("The stream is not encrypted on your network. Turn on encryption under System, Passwords.")
+        notes.append("The stream is not encrypted on your network. Turn on encryption below.")
     if not cfg.web_password:
-        notes.append("Anyone on your network can change settings on this page. Add a page password under System, Passwords.")
+        notes.append("Anyone on your network can change settings on this page. Set a page password below.")
     if cfg.setup_hotspot_password == OLD_HOTSPOT_DEFAULT:          # set before v0.2.6, still the shared one
-        notes.append("The setup hotspot uses the default password. Change it under System, Passwords.")
+        notes.append("The setup hotspot uses the default password. Change it below.")
     return notes
 
 
@@ -131,6 +131,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     camera = pipeline.get("camera")
     if path_info and path_info.get("ready"):
         camera_status = "streaming"
+    elif pipeline.get("status") in ("off", "workspace"):         # stopped on purpose
+        camera_status = pipeline["status"]
     elif camera is None:
         camera_status = "no_camera"
     else:
@@ -201,7 +203,6 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         "srt_note": srt_off_reason(cfg),
         "stream_protected": bool(cfg.stream_password),
         "stream_encrypted": cfg.stream_encryption,
-        "preview_embedded": not (cfg.stream_password or cfg.stream_encryption),
         "security_notes": security_notes(cfg),
         "camera_status": camera_status,
         "camera_label": CAMERA_LABELS[camera_status],

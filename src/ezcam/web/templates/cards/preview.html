@@ -1,16 +1,11 @@
 <section class="card wide" id="card-preview" data-tab="live" data-title="Preview">
   <h2>Preview</h2>
-  <div id="preview_box" data-embedded="{{ 1 if preview_embedded else 0 }}" data-url="{{ preview_url }}">
-  {% if preview_embedded %}
-  <div class="preview"><iframe src="{{ preview_url }}" title="Live preview" allow="autoplay"></iframe></div>
-  <p class="hint">No picture? <a href="{{ preview_url }}" target="_blank" rel="noopener">Open the preview in its own
-    tab</a> once and accept the box's certificate.</p>
-  {% else %}
-  <p>The stream is protected, so the preview opens in its own tab:
-    <a href="{{ preview_url }}" target="_blank" rel="noopener">Open preview</a></p>
-  <p class="hint more">Your browser asks for a user name (<b>ezcam</b>) and your stream password, if one is set.</p>
-  {% endif %}
+  <div class="preview">
+    <video id="preview_video" autoplay muted playsinline aria-label="Live preview"></video>
+    <p id="preview_note" role="status">Connecting…</p>
   </div>
+  <p id="rec_line" class="rec-line"><span id="rec_light" class="light"></span> <span id="rec_text">–</span></p>
   <p class="hint">For sound, press the speaker on the preview<span class="more">: browsers start it muted. The
-    sound may take a few seconds to start, and Streamlabs and OBS still get the stream's own sound</span>.</p>
+    sound may take a few seconds to start, and Streamlabs and OBS still get the stream's own sound. The preview
+    pauses while this page is in the background, to keep the network free for the stream</span>.</p>
 </section>

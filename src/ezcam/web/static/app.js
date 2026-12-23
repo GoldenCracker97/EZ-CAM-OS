@@ -1,6 +1,17 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 
+// A phone set to "Request Desktop Website" tells the box it is a computer. Its screen gives it
+// away. Only when the page was picked automatically: a view picked by hand is left alone.
+if (document.body.dataset.view === "desktop" && !new URLSearchParams(location.search).has("view")
+    && Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches) {
+  location.replace("/?device=phone" + location.hash);
+}
+// Switching between the two pages keeps the tab you are on.
+for (const a of document.querySelectorAll(".switch-view a, .view-note a")) {
+  a.addEventListener("click", () => { a.href = a.getAttribute("href").split("#")[0] + location.hash; });
+}
+
 // While you're live the box refuses a disruptive change until the page has asked: it answers 409
 // with what the change would do; ask, and send it again with confirm_live.
 const rawFetch = window.fetch.bind(window);
@@ -38,6 +49,7 @@ function showTab(name, remember = true) {
     $("panel-" + t).hidden = t !== t0;
   }
   document.body.dataset.tab = t0;
+  if (typeof previewTick === "function" && window.lastStatus) previewTick();
   setTimeout(() => { if (window.placeAllBubbles) placeAllBubbles(); }, 50);
   if (t0 === "camera") loadCameraControls();
   if (window.EZ_VIEW_CARD) window.EZ_VIEW_CARD(t0, card);       // the phone page opens the card full-screen
@@ -155,7 +167,7 @@ async function refresh() {
     $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
     $("security_ok").hidden = notes.length > 0;
     $("tab-system").classList.toggle("attn", notes.length > 0);      // a dot: something is still open
-    updatePreview(s);
+    previewTick();
     if (!settingsLoaded && s.settings) {
       // Prefill from the saved settings, not from whatever network the radio is on right now.
       loadedSettings = s.settings;
@@ -173,8 +185,11 @@ async function refresh() {
       keepChoice($("mic_select"), s.settings.mic);
       settingsLoaded = true;
     }
+    showRecording(s.recording_now);
+    showKill(s);
     if (window.EZ_PHONE) window.EZ_PHONE(s);
   } catch (e) {
+    showRecording(null);                                     // unknown now: no light rather than old news
     $("live").textContent = "Can't reach the box";
     $("live").className = "pill pill-off";
   }
@@ -762,8 +777,8 @@ if (document.body.dataset.view === "phone") {
     const tops = units.map((u) => u.getBoundingClientRect().top);
     const sizes = units.map((u, i) => (i + 1 < units.length && tops[i + 1] > tops[i]
       ? tops[i + 1] - tops[i] : u.getBoundingClientRect().height + 12));
-    // Room: down to the pager (42 px) above the tab bar.
-    const room = innerHeight - $("tab-live").parentElement.offsetHeight - 42 - 6 - tops[0];
+    // Room: down to the pager (46 px) above the tab bar.
+    const room = innerHeight - $("tab-live").parentElement.offsetHeight - 46 - 6 - tops[0];
     pages = [[]];
     let used = 0;
     units.forEach((u, i) => {
@@ -829,7 +844,12 @@ if (document.body.dataset.view === "phone") {
   $("sheet_next").addEventListener("click", () => showPage(page + 1));
   // Lists that grow while a card is open (recordings, camera controls) are paged again. Only the
   // open card is watched: the pager's own text must not set it off.
-  const watcher = new MutationObserver(() => { if (open) { units = unitsOf(open); paginate(); } });
+  const watcher = new MutationObserver(() => {
+    if (!open) return;
+    units.forEach((u) => u.classList.remove("off-page"));      // hidden pages count too, or they would be lost
+    units = unitsOf(open);
+    paginate();
+  });
   addEventListener("resize", () => open && paginate());
 
   // The Live screen: one status line, big buttons, the mic meter, one health line.
@@ -1119,16 +1139,20 @@ function placeBubble(w) {
   if (!b || !w.getClientRects().length) return;      // not on screen right now
   const shown = getComputedStyle(b).display !== "none";
   if (!shown) Object.assign(b.style, {display: "block", visibility: "hidden"});   // measure it unseen
-  w.classList.remove("left", "below");
-  b.style.maxWidth = "";
+  w.classList.remove("below");
+  Object.assign(b.style, {left: "", top: ""});
   const icon = w.getBoundingClientRect(), width = b.getBoundingClientRect().width;
-  const roomRight = window.innerWidth - (icon.left - 10) - 6, roomLeft = icon.right + 10 - 6;
-  if (width > roomRight) {
-    if (width <= roomLeft || roomLeft > roomRight) w.classList.add("left");
-    const room = w.classList.contains("left") ? roomLeft : roomRight;
-    if (width > room) b.style.maxWidth = Math.max(140, room) + "px";     // narrower, taller: stays on screen
+  // Sideways: starts at the icon, moved left as far as it takes to stay on the screen.
+  b.style.left = Math.max(6, Math.min(icon.left - 10, window.innerWidth - width - 6)) - icon.left + "px";
+  // Above the icon; without room there, below. Never over the field it explains.
+  const card = w.closest(".card.open"), top = card ? card.getBoundingClientRect().top + 4 : 6;
+  if (b.getBoundingClientRect().top < top) {
+    w.classList.add("below");
+    const label = w.closest("label"), field = label && label.querySelector("input, select");
+    if (field && field.getBoundingClientRect().top >= icon.bottom - 4) {
+      b.style.top = field.getBoundingClientRect().bottom - icon.top + 6 + "px";
+    }
   }
-  if (b.getBoundingClientRect().top < 6) w.classList.add("below");
   if (!shown) Object.assign(b.style, {display: "", visibility: ""});
 }
 // Placed ahead of time too: a card can open right under a resting finger or pointer, with no
@@ -1284,27 +1308,162 @@ if ($("restore_file")) {
 }
 
 
-// ---------- the preview follows the stream's protection without reloading the page ----------
-function updatePreview(s) {
-  const box = $("preview_box");
-  if (!box || typeof s.preview_embedded !== "boolean") return;
-  const want = s.preview_embedded ? "1" : "0";
-  if (box.dataset.embedded === want) return;
-  box.dataset.embedded = want;
-  const url = box.dataset.url;
-  if (s.preview_embedded) {
-    const wrap = Object.assign(document.createElement("div"), {className: "preview"});
-    wrap.append(Object.assign(document.createElement("iframe"), {src: url, title: "Live preview", allow: "autoplay"}));
-    const p = Object.assign(document.createElement("p"), {className: "hint"});
-    p.append("No picture? ", Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener",
-      textContent: "Open the preview in its own tab"}), " once and accept the box's certificate.");
-    box.replaceChildren(wrap, p);
-  } else {
-    const p1 = document.createElement("p");
-    p1.append("The stream is protected, so the preview opens in its own tab: ",
-      Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener", textContent: "Open preview"}));
-    const p2 = Object.assign(document.createElement("p"), {className: "hint more",
-      textContent: "Your browser asks for a user name (ezcam) and your stream password, if one is set."});
-    box.replaceChildren(p1, p2);
+// ---------- the recording light: in the header on every tab, and with words on the Live tab ----------
+function showRecording(r) {
+  $("rec_badge").hidden = !(r && r.on);
+  $("rec_light").className = "light" + (r && r.on ? " on" : r && r.problem ? " problem" : "");
+  $("rec_text").textContent = !r ? "–" : r.on ? `Recording for ${fmtDur(r.for_s)}` : r.text;
+}
+
+// ---------- the kill switch: the stream off at once, until pressed again or the box restarts ----------
+const killButtons = ["kill", "ph_kill"].map($).filter(Boolean);
+let streamOff = false, killBusy = false;
+
+function showKill(s) {
+  if (killBusy) return;
+  streamOff = Boolean(s.stream_off);
+  for (const b of killButtons) {
+    b.disabled = false;
+    b.textContent = streamOff ? "Start stream" : "Stop stream";
+    b.classList.toggle("start", streamOff);
   }
 }
+
+async function pressKill() {
+  const off = !streamOff;
+  let error = "";
+  killBusy = true;
+  for (const b of killButtons) { b.disabled = true; b.textContent = off ? "Stopping…" : "Starting…"; }
+  if (off) { previewStop(); previewSay("Stopping the stream…"); }
+  try {
+    const r = await fetch("/api/stream", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({off})});
+    const d = await r.json();
+    if (!d.ok) error = d.error;
+  } catch (e) {
+    error = off ? "Can't reach the box, so the stream may still be running. Unplug the camera or the box to stop it now."
+      : "Can't reach the box. Try again.";
+  }
+  killBusy = false;
+  $("kill_error").textContent = error;
+  $("kill_error").hidden = !error;
+  await refresh();
+  for (const b of killButtons) b.disabled = false;              // also when the box didn't answer: press again
+}
+for (const b of killButtons) b.addEventListener("click", pressKill);
+
+// ---------- the live preview: plays the stream here, with the page's own login ----------
+// The page gets the box to connect this browser to the stream; no stream password is needed.
+const preview = {pc: null, busy: false, nextTry: 0, fails: 0, unwantedSince: 0, seen: 0, seenAt: 0, moved: false};
+
+function previewWanted(s) {
+  const v = $("preview_video");
+  if (!s || s.camera_status !== "streaming" || s.stream_off || killBusy) return false;
+  if (document.pictureInPictureElement === v) return true;
+  // In the background it would only take WiFi away from the stream; listening keeps it on.
+  if (document.hidden) return !v.muted && Boolean(preview.pc);
+  return document.body.dataset.tab === "live";
+}
+
+// Pictures shown so far. The playback clock is no use here: it runs on when the picture is frozen.
+function previewFrames(v) {
+  const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
+  return q ? q.totalVideoFrames : v.currentTime;
+}
+
+function previewSay(text) {
+  $("preview_note").textContent = text || "";
+  $("preview_note").hidden = !text;
+}
+
+function previewStop() {
+  if (preview.pc) {
+    preview.pc.onconnectionstatechange = preview.pc.ontrack = null;
+    preview.pc.close();
+  }
+  preview.pc = null;
+  $("preview_video").srcObject = null;
+  $("preview_video").controls = false;                       // nothing to play or unmute
+}
+
+function previewRetry(text, wait) {
+  previewStop();
+  preview.fails += 1;
+  preview.nextTry = Date.now() + (wait || Math.min(2000 * preview.fails, 10000));
+  previewSay(text);
+}
+
+async function previewStart() {
+  if (!window.RTCPeerConnection) { previewSay("This browser can't show the preview."); return; }
+  const v = $("preview_video"), pc = new RTCPeerConnection(), media = new MediaStream();
+  preview.pc = pc;
+  preview.busy = true;
+  v.controls = true;                                         // a phone may need a tap on play
+  previewSay("Connecting…");
+  pc.addTransceiver("video", {direction: "recvonly"});
+  pc.addTransceiver("audio", {direction: "recvonly"});
+  pc.ontrack = (e) => {
+    media.addTrack(e.track);
+    if (v.srcObject !== media) v.srcObject = media;
+    // Browsers may refuse to start with sound on by itself: then start without.
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+  };
+  pc.onconnectionstatechange = () => {
+    if (preview.pc === pc && ["failed", "closed"].includes(pc.connectionState)) previewRetry("Reconnecting…");
+  };
+  try {
+    const offer = await pc.createOffer();
+    // Ask for stereo: browsers otherwise mix the sound down to mono.
+    offer.sdp = offer.sdp.replace(/(a=fmtp:\d+ minptime=10;useinbandfec=1)/, "$1;stereo=1");
+    await pc.setLocalDescription(offer);
+    const r = await fetch("/api/preview", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({sdp: offer.sdp})});
+    const d = await r.json().catch(() => ({}));
+    if (preview.pc !== pc) return;                         // stopped meanwhile
+    if (!d.ok) { previewRetry(d.error || "No picture yet. Trying again.", r.status === 415 ? 60000 : 0); return; }
+    await pc.setRemoteDescription({type: "answer", sdp: d.sdp});
+    previewSay("Starting the preview. This takes a few seconds.");
+    preview.moved = false;
+    preview.seen = previewFrames(v);
+    preview.seenAt = Date.now();
+  } catch (e) {
+    if (preview.pc === pc) previewRetry("No picture yet. Trying again.");
+  } finally {
+    preview.busy = false;
+  }
+}
+
+// Called with every status, and when the tab or the page's visibility changes.
+function previewTick() {
+  const s = window.lastStatus, v = $("preview_video"), now = Date.now();
+  if (!v || !s) return;
+  if (!previewWanted(s)) {
+    preview.seenAt = now;
+    if (killBusy) return;
+    if (s.camera_status !== "streaming") {
+      if (preview.pc && !preview.busy) previewStop();
+      previewSay(s.stream_off ? "The stream is stopped. It stays off until you press Start stream or the box restarts."
+        : s.camera_label || "No picture");
+      preview.fails = preview.nextTry = 0;
+    } else if (preview.pc && !preview.busy) {              // a moment's grace: tabs are flipped back and forth
+      preview.unwantedSince = preview.unwantedSince || now;
+      if (now - preview.unwantedSince > 10000) { previewStop(); previewSay("Paused"); }
+    }
+    return;
+  }
+  preview.unwantedSince = 0;
+  if (!preview.pc) { if (!preview.busy && now >= preview.nextTry) previewStart(); return; }
+  if (preview.busy) return;
+  const frames = previewFrames(v);
+  if (frames < preview.seen) preview.seen = frames;        // a new connection counts from zero
+  if (frames > preview.seen) {                             // the picture moves
+    preview.seen = frames;
+    preview.seenAt = now;
+    preview.fails = 0;
+    preview.moved = true;
+    previewSay("");
+  } else if (v.paused || document.hidden) preview.seenAt = now;   // paused by hand, or nothing is drawn: leave it
+  else if (now - preview.seenAt > (preview.moved ? 4000 : 15000)) previewRetry("Reconnecting…");
+}
+document.addEventListener("visibilitychange", previewTick);
+const previewTimer = setInterval(previewTick, 1000);

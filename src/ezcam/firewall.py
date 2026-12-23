@@ -26,8 +26,8 @@ def _set(ports) -> str:
 
 def open_ports(cfg: Config, hotspot: bool) -> tuple[set[int], set[int]]:
     """(tcp, udp) ports the box serves with these settings."""
-    tcp = {80, 443, 8889}                       # status page (HTTP redirect + HTTPS), preview
-    udp = {68, 546, 5353, 8189}                 # DHCP/DHCPv6 client, mDNS, preview media
+    tcp = {80, 443}                             # status page (HTTP redirect + HTTPS)
+    udp = {68, 546, 5353, 8189}                 # DHCP/DHCPv6 client, mDNS, the preview's picture
     protocols = stream_protocols(cfg)
     if "rtsp" in protocols:
         if cfg.stream_encryption:

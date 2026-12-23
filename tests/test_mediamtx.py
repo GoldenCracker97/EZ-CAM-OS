@@ -12,10 +12,10 @@ KEY, CERT = "/data/tls/server.key", "/data/tls/server.crt"
 
 def test_default_config_is_open_plain_rtsp():
     y = render_config(Config(), KEY, CERT)
-    assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: true" in y   # the preview is HTTPS like the page
+    assert 'rtspEncryption: "no"' in y and "rtspAddress: :8554" in y and "webrtcEncryption: false" in y   # on the box only: the page asks for browsers
     assert "rtmp: false" in y and "hls: false" in y and "moq: false" in y
     assert "\nsrt: true\n" in y                        # SRT for viewers (v0.1.8)
-    assert "apiAddress: 127.0.0.1:9997" in y and "webrtcAddress: :8889" in y
+    assert "apiAddress: 127.0.0.1:9997" in y and "webrtcAddress: 127.0.0.1:8889" in y
     assert "paths:\n  camera:\n    source: publisher" in y
     # anyone may read, but only the box itself may publish or use the API
     box, viewers = y.split("  - user:")[1:3]
@@ -34,7 +34,8 @@ def test_encryption_is_strict_tls_on_8322():
     y = render_config(Config(stream_encryption=True), KEY, CERT)
     assert 'rtspEncryption: "strict"' in y and "rtspsAddress: :8322" in y
     assert f"rtspServerKey: {KEY}" in y and f"rtspServerCert: {CERT}" in y
-    assert "webrtcEncryption: true" in y and f"webrtcServerKey: {KEY}" in y
+    # The preview's address stays on the box: the status page (HTTPS) asks there for browsers.
+    assert "webrtcAddress: 127.0.0.1:8889" in y and "webrtcServerKey" not in y
 
 
 def test_publish_url():
@@ -95,7 +96,7 @@ def test_main_writes_private_config(monkeypatch, tmp_path):
     assert mediamtx.main() == 0
     assert 'pass: "My-Stream_Pass.1"' in out.read_text()
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
-    assert (tmp_path / "tls" / "server.crt").exists()      # always: the page and preview use HTTPS
+    assert (tmp_path / "tls" / "server.crt").exists()      # always: the page uses HTTPS
 
 
 def test_main_with_encryption_makes_certificate(monkeypatch, tmp_path):

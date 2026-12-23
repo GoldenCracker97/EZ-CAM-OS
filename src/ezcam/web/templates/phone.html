@@ -13,6 +13,7 @@
         <button type="button" id="ph_brb" class="quiet" hidden>Be right back</button>
         <button type="button" id="ph_go" hidden>Go live</button>
       </div>
+      <button type="button" id="ph_kill" class="kill" disabled>Stop stream</button>
       <div id="ph_meter" class="meter level" role="meter" aria-label="Microphone level"><span class="meter-level"></span></div>
       <p id="ph_health" class="ph-line hint">–</p>
     </div>
@@ -36,7 +37,7 @@
     <span id="sheet_page"></span>
     <button type="button" id="sheet_next" class="quiet" aria-label="Next page">›</button>
   </div>
-  <p class="switch-view"><a href="/view/desktop">Desktop view</a></p>
+  <p class="switch-view"><a href="/?view=desktop{{ "&device=phone" if posing }}">Desktop view</a></p>
 </main>
 <nav class="tabs tabbar" role="tablist" aria-label="Sections">
   {% for tab in tab_cards %}

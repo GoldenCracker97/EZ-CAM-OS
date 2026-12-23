@@ -46,7 +46,7 @@ def test_helper_runs_listed_actions(tmp_path):
     assert handle({"action": "go_back", "args": {"version": "v0.2.5"}}, e)["ok"]
     assert handle({"action": "workspace_start", "args": {}}, e)["ok"]
     assert handle({"action": "workspace_stop", "args": {}}, e)["ok"]
-    assert calls == [["systemd-run", "--on-active=3", "systemctl", "reboot"],
+    assert calls == [["systemd-run", "--on-active=3", "--timer-property=AccuracySec=100ms", "systemctl", "reboot"],
                      ["systemctl", "--no-block", "start", "ezcam-update-check.service"],
                      ["systemctl", "--no-block", "start", "ezcam-update.service"],
                      ["systemctl", "--no-block", "start", "ezcam-go-back@v0.2.5.service"],

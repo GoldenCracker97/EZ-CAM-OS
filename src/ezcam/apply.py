@@ -34,18 +34,22 @@ HOSTNAME_NOTE = ("Saving this renames the box on your network. The box's name is
 RESTART_NOTE = "The box restarts. The stream is off for about 30 seconds, then comes back by itself."
 WORKSPACE_NOTE = ("The stream stops until the queue finishes. Streamlabs or OBS loses the picture and the backup "
                   "recording pauses.")
+KILL_NOTE = ("Stops the picture and sound at once for everyone: Streamlabs, OBS, Twitch from the box, the preview "
+             "and the recording. The stream stays off until you press the button again or the box restarts.")
 EFFECTS = {"pipeline": "restart the stream (a few seconds without picture)",
            "stream": "restart the stream server (Streamlabs or OBS reconnects)",
            "network": "reconnect the box's WiFi (about 20 seconds off the network)",
            "hostname": "change the stream address",
            "restart": "restart the box (about 30 seconds without a stream)",
-           "workspace": "stop the stream until the queue finishes"}
+           "workspace": "stop the stream until the queue finishes",
+           "kill": "stop the stream until you start it again"}
 # Changing only the box's name or the hotspot password leaves a working WiFi link alone (apply_network).
 QUIET_NETWORK_KEYS = {"setup_hotspot_password"}
 DISRUPTIVE_BUTTONS = {
     "reboot": (RESTART_NOTE, EFFECTS["restart"]),
     "update": (RESTART_NOTE, EFFECTS["restart"]),
     "go_back": (RESTART_NOTE, EFFECTS["restart"]),
+    "kill": (KILL_NOTE, EFFECTS["kill"]),
     "workspace_start": (WORKSPACE_NOTE, EFFECTS["workspace"]),
     "sync_apply": (PIPELINE_NOTE, EFFECTS["pipeline"]),
     "camera_framerate": (PIPELINE_NOTE, EFFECTS["pipeline"]),

@@ -147,10 +147,10 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
         "moq: false\n"
         "\n"
         "webrtc: true\n"
-        "webrtcAddress: :8889\n"
-        "webrtcEncryption: true\n"     # the status page is HTTPS, so its preview must be too
-        f"webrtcServerKey: {key_path}\n"
-        f"webrtcServerCert: {cert_path}\n"
+        # Only the status page asks here, for the browsers logged in to it (ezcam.preview). The
+        # picture itself goes to the browser over UDP 8189, always encrypted.
+        "webrtcAddress: 127.0.0.1:8889\n"
+        "webrtcEncryption: false\n"
         "\n"
         "paths:\n"
         "  camera:\n"
@@ -181,7 +181,7 @@ def main() -> int:
     directory = tls_dir()
     key, cert = directory / "server.key", directory / "server.crt"
     try:
-        # Always: the preview is HTTPS like the status page, whatever the stream's own encryption.
+        # Always, whatever the stream's own encryption: the status page is HTTPS.
         key, cert = ensure_certificate(directory, cfg.hostname, box_addresses())
         text = render_config(cfg, key, cert, data_ok=os.path.ismount(SAVED_CONFIG.parent))
         MEDIAMTX_CONFIG.parent.mkdir(parents=True, exist_ok=True)

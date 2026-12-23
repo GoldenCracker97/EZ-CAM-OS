@@ -138,17 +138,27 @@ If the box can't reach Twitch or Streamlabs, the card says why and everything wo
 
 **⚠ icons.** Every setting or button that interrupts the stream (restarts it, reconnects WiFi, changes the stream address or restarts the box) has a ⚠ next to it. Hover over it, or tap it on a phone, for a bubble that says what happens and for how long.
 
+## The kill switch
+
+**Stop stream** on the status page turns the camera and the microphone off at once, for everyone: Streamlabs, OBS, Twitch from the box, the preview and the recording. It never asks first, not even while you're live.
+
+- It stays off until you press **Start stream** or the box restarts. Changing settings doesn't bring it back. Installing an update restarts the box, so that does.
+- The page says **Stream stopped** only once the stream is really gone. If it can't stop it, it says so: unplug the camera or the box.
+- If the box was streaming to Twitch itself, press **Go live** again afterwards. With Twitch set to **Always**, it goes live again by itself.
+- The box can't end a Twitch stream that Streamlabs or OBS sends. Viewers there lose the camera picture, but the rest of the scene stays on until you end the stream in Streamlabs or OBS.
+
 ## The status page
 
 The installed version is shown next to the name at the top of every tab.
 
-- **Live:** the preview (press its speaker for sound), the stream addresses with **Copy** buttons, the Microphone card (level, mute, gain), the Be right back and Twitch buttons when turned on, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**.
+- **On every tab:** a red **REC** light next to the version while the box is recording, and **Stop stream**, the kill switch (on the phone page it's on the **Live** tab).
+- **Live:** the preview (press its speaker for sound), the recording light with how long it has been recording or why it isn't, the stream addresses with **Copy** buttons, the Microphone card (level, mute, gain), the Be right back and Twitch buttons when turned on, the Status card (camera, picture, audio, encoder, decoding, network, whether Streamlabs or OBS is connected) and **Box health**.
 - **Camera:** the camera and microphone choosers, video settings (codec, bitrate, frame rate, protocol, SRT delay, sound delay), the camera picture controls and lighting presets, and picture extras.
 - **Recordings:** the drive space meter, the recordings with **Download** and **Delete**, **Clips** (watch or download any part of a recording) (saved videos have a **Saved** badge, recordings made while live a **Live** badge), and the recording settings.
 - **Workspace** (computer page only): shrink and join recordings; see [Workspace](#workspace-shrink-and-join-recordings).
 - **System:** **Update**, **WiFi** (including WPA3), **Passwords** (with **Make one for me**), **Box** (name, page theme, **Download backup** and **Restore**), **Twitch**, **When live**, **Restart the box**, **Stability** and **Logs**. **Stability** sums up the last 24 hours and 7 days from the kept logs: streaming time, stutter, stream restarts, network drops, frames lost by viewers, SRT packets lost, unclean shutdowns and automatic changes.
 
-The phone page has the same tabs except Workspace, laid out to fit the screen without scrolling. While you're live a **LIVE** badge with a timer shows at the top of every page, and while the Workspace has the stream stopped a banner shows the progress with a **Cancel** button. A ⚠ marks every setting that interrupts the stream; hover over it or tap it for an explanation.
+The box picks the page by itself on every visit: the phone page on a phone, the desktop page on a computer or tablet. **Desktop view** (phone page, **System** tab) and **Phone view** (desktop page, menu) switch by hand; a bar at the top then offers **Switch back**. The next visit is automatic again. The phone page has the same tabs except Workspace, laid out to fit the screen without scrolling. While you're live a **LIVE** badge with a timer shows at the top of every page, and while the Workspace has the stream stopped a banner shows the progress with a **Cancel** button. A ⚠ marks every setting that interrupts the stream; hover over it or tap it for an explanation.
 
 **Logs** are kept on the box across restarts, power cuts and updates (up to 300 MB, oldest removed first). **Timeline** lists what happened, one line each: starts and shutdowns (including ones that were not clean), stream starts and stops with the camera, picture size, microphone and how the video is decoded, cameras and microphones plugged in or out, streaming software connecting, network changes, settings changes and every update step. **Details** shows everything each part of the box wrote. **Download logs** saves one text file for the span you pick (since the box started, the last 24 hours, the last 7 days or everything kept) with the status, the connected devices and their drivers, the timeline and the logs. It contains no passwords.
 

@@ -87,10 +87,10 @@ def test_audio_fallback_note():
 
 def test_stream_address_and_preview_follow_security_settings():
     s = summary(cfg=Config(hostname="cam"))
-    assert s["stream_url"] == "rtsp://cam.local:8554/camera" and s["preview_embedded"] is True
+    assert s["stream_url"] == "rtsp://cam.local:8554/camera"
     s = summary(cfg=Config(hostname="cam", stream_password="My-Stream_Pass.1", stream_encryption=True))
     assert s["stream_url"] == "rtsps://ezcam:PASSWORD@cam.local:8322/camera"
-    assert s["preview_embedded"] is False and "My-Stream_Pass.1" not in str(s)
+    assert "My-Stream_Pass.1" not in str(s)
 
 
 def test_security_notes():
@@ -106,12 +106,13 @@ def test_security_notes():
     assert summary(cfg=locked)["security_notes"] == []
 
 
-def test_security_notes_point_at_the_settings_on_the_page():
+def test_security_notes_point_at_the_settings_right_below_them():
     from ezcam.status import security_notes
 
     notes = security_notes(Config(setup_hotspot_password="ezcamsetup"))
     assert len(notes) == 4
-    assert all("System, Passwords" in n and "_" not in n for n in notes)
+    # They are only shown on the Passwords card, above the settings they mean.
+    assert all(n.endswith(" below.") and "_" not in n for n in notes)
 
 
 # ---------- box health ----------
@@ -301,3 +302,9 @@ def test_a_slow_second_camera_is_a_warning_naming_it():
 def test_own_hotspot_password_needs_no_note():
     from ezcam.status import security_notes
     assert not any("hotspot" in n for n in security_notes(Config()))     # empty: the box's own password
+
+
+def test_a_stream_stopped_on_purpose_is_not_a_missing_camera():
+    for status, label in (("off", "Stream stopped"), ("workspace", "Stream off: the workspace is shrinking videos")):
+        s = summary(pipeline={"status": status, "camera": None}, path_info={"ready": False}, bitrate=None)
+        assert s["camera_status"] == status and s["camera_label"] == label

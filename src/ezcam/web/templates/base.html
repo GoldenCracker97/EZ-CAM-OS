@@ -10,9 +10,15 @@
   <header>
     <h1>EZCam</h1>
     <span class="version" id="header_version" title="Installed version">{{ version }}</span>
+    <a id="rec_badge" class="pill pill-rec" href="#recordings" title="The box is recording" aria-label="Recording" hidden><span class="light on"></span><span class="rec-text">REC</span></a>
     <span id="live" class="pill pill-off">Starting…</span>
     <span id="live_badge" class="pill pill-live" hidden></span>
+    <span class="killbox"><button type="button" id="kill" class="kill" disabled>Stop stream</button> {{ warn_button("kill") }}</span>
   </header>
+  {% if by_hand %}
+  <p class="view-note"><span>You picked the {{ view }} page.</span> <a href="/">Switch back</a></p>
+  {% endif %}
+  <p id="kill_error" class="kill-error" role="alert" hidden></p>
   {% if not page_protected %}
   <div id="nudge" class="nudge" role="note">
     <span>Anyone on your network can change this box's settings. <a href="#system/protection">Set a page password</a></span>

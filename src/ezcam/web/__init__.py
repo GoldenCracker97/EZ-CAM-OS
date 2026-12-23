@@ -13,11 +13,12 @@ import os
 import re
 import secrets
 import time
+from time import monotonic
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
+from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, send_file
 
 from markupsafe import Markup, escape
 
@@ -28,7 +29,8 @@ from ..state import write_bytes_atomic
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
 from ..hwreport import span_of, span_title
-from ..recordings import estimate, group_streams
+from ..preview import PreviewError, webrtc_answer
+from ..recordings import estimate, group_streams, recording_light, recording_since
 from .. import workspace as ws
 from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
@@ -45,12 +47,15 @@ PRESET_NAMES = {"bright": "Bright room", "dim": "Dim room", "night": "Night"}
 _PHONE = re.compile(r"iPhone|iPod|Mobi|Android.*Mobile", re.I)
 
 
-def page_view(user_agent: str, cookie: str | None) -> str:
-    """'phone' or 'desktop': the cookie set by the switch link wins, else the browser decides
-    (phones get the phone page; tablets, which say neither Mobi nor iPhone, the desktop one)."""
-    if cookie in ("phone", "desktop"):
-        return cookie
-    return "phone" if _PHONE.search(user_agent or "") else "desktop"
+def page_view(user_agent: str, chosen: str | None = None, device: str | None = None) -> tuple[str, bool]:
+    """Which page to show, 'phone' or 'desktop', and whether that is a choice made by hand that
+    differs from the automatic one. The browser decides on every visit (phones get the phone page;
+    tablets, which say neither Mobi nor iPhone, the desktop one). `device` is the page's own
+    correction for a phone that claims to be a computer ("Request Desktop Website"). `chosen`
+    comes from the address (/?view=...), so it lasts only as long as that page stays open."""
+    auto = device if device == "phone" else "phone" if _PHONE.search(user_agent or "") else "desktop"
+    view = chosen if chosen in ("phone", "desktop") else auto
+    return view, view != auto
 
 
 # The status page's tabs and the cards on each (templates/cards/<name>.html), in order.
@@ -141,6 +146,7 @@ class PasswordGuard:
 
 
 LOCKED_TEXT = "Too many wrong passwords. Try again in 5 minutes."
+STILL_ON = "The stream is still running. Unplug the camera or the box to stop it now."
 NOT_APPLIED = "Saved, but not in use yet: restart the box to apply it."
 HELPER_FAILED = "The box couldn't do that just now. Restart the box if this stays."
 
@@ -160,10 +166,10 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
 
     @app.after_request
     def add_security_headers(response):
-        return security_headers(response, bare_host())
+        return security_headers(response)
     app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
-    sample: dict = {"prev": None}
+    sample: dict = {"prev": None, "record_wanted": None, "recording": {}}
 
     def config():
         return load_saved(system.saved_config_path()).config
@@ -230,25 +236,36 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         cfg = config()
         if system.hotspot_active() and bare_host() != f"{cfg.hostname}.local":
             return render_template("setup.html", ssid=cfg.wifi_ssid, theme=cfg.theme)
-        view = page_view(request.headers.get("User-Agent", ""), request.cookies.get("ezcam_view"))
+        view, by_hand = page_view(request.headers.get("User-Agent", ""), request.args.get("view"), request.args.get("device"))
         tabs = TAB_CARDS if view == "desktop" else {t: c for t, c in TAB_CARDS.items() if t not in DESKTOP_ONLY_TABS}
-        return render_template(f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view,
+        r = make_response(render_template(
+                               f"{view}.html", host=bare_host(), hostname=cfg.hostname, view=view, by_hand=by_hand,
+                               posing=request.args.get("device") == "phone",
                                tab_cards=tabs, tab_titles=TAB_TITLES, card_titles=CARD_TITLES,
                                stream_url=stream_address(cfg),
-                               preview_url=f"https://{bare_host()}:8889/preview",
-                               preview_embedded=not (cfg.stream_password or cfg.stream_encryption),
                                stream_protected=bool(cfg.stream_password), page_protected=bool(cfg.web_password),
                                stream_encrypted=cfg.stream_encryption, theme=cfg.theme, themes=THEMES,
-                               version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg))
-
-    @app.get("/view/<kind>")
-    def switch_view(kind: str):
-        """The link at the bottom of each page: remembered in this browser for a year."""
-        if kind not in ("phone", "desktop"):
-            return Response("Not found", status=404)
-        r = redirect("/")
-        r.set_cookie("ezcam_view", kind, max_age=365 * 24 * 3600, samesite="Lax", secure=True, httponly=True)
+                               version=system.version(), srt_url=srt_address(cfg), srt_note=srt_off_reason(cfg)))
+        r.headers["Cache-Control"] = "no-cache"          # the same address gives a phone another page
+        if "ezcam_view" in request.cookies:              # up to v0.2.6 a choice was remembered for a year
+            r.delete_cookie("ezcam_view")
         return r
+
+    def on_known(cfg, live: dict) -> bool:
+        """Whether live detection can say if you're live (when it can't, the box acts as if it were off)."""
+        return cfg.live_detection != "off" and not live.get("problem") and "on" in live
+
+    def recording_now(cfg, streaming: bool, viewer: bool, live: bool | None) -> dict:
+        """The recording light. How long the box should have been recording is counted here, from
+        the first time the page saw it: starting takes the box up to half a minute."""
+        since = recording_since(system.recordings_dir(), cache=sample["recording"])
+        light = recording_light(cfg, since, streaming, viewer, live, 0)
+        if light["on"] or light["text"][:8] != "Starting":
+            sample["record_wanted"] = None
+            return light
+        if sample["record_wanted"] is None:
+            sample["record_wanted"] = monotonic()
+        return recording_light(cfg, since, streaming, viewer, live, monotonic() - sample["record_wanted"])
 
     @app.get("/api/status")
     def api_status():
@@ -271,6 +288,14 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                        "live_for_s": round(time.time() - live["since"]) if on and live.get("since") else None,
                        "source": cfg.live_detection, "problem": live.get("problem") if cfg.live_detection != "off" else None,
                        "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
+        out["stream_off"] = system.stream_off()
+        if out["stream_off"] and out["camera_status"] != "streaming":     # before the stream service says so itself
+            out.update(camera_status="off", camera_label="Stream stopped")
+        out["recording_now"] = light = recording_now(cfg, out["camera_status"] == "streaming", bool(outside),
+                                                     bool(live.get("on")) if on_known(cfg, live) else None)
+        if light["problem"]:
+            out["warnings"].append("The stream isn't being recorded, although it should be. Check the space on the "
+                                   "Recordings tab.")
         # Names only: the page reloads its pick-lists when this changes (a camera plugged in or out).
         out["devices"] = {"cameras": [c.name for c in system.cameras()], "mics": [name for name, _ in system.mics()]}
         hotspot_pw = system.hotspot_password(cfg)
@@ -643,6 +668,41 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         event(f"Lighting preset: {PRESET_NAMES[preset]}")
         return jsonify({"ok": True})
 
+    @app.post("/api/stream")
+    def api_stream():
+        """The kill switch. Off is at once, without a question, and the answer says whether the
+        stream really is gone. It stays off until this is asked to turn it on, or the box restarts."""
+        data = request.get_json(silent=True)
+        off = data.get("off") if isinstance(data, dict) else None
+        if not isinstance(off, bool):
+            return jsonify({"ok": False, "error": "off must be true or false"}), 400
+        try:
+            system.set_stream_off(off)
+        except OSError:
+            return jsonify({"ok": False, "error": STILL_ON if off else HELPER_FAILED}), 503
+        if not off:
+            event("Stream turned on again on the status page")
+            return jsonify({"ok": True})
+        event("Stream turned off on the status page")
+        # A stream to Twitch from the box ends here too: turning the stream on again must not put
+        # you live by itself, and the drop-out must not start the Twitch backup.
+        control = dict(system.twitch_control())
+        control.update(manual=False, stop_backup=int(control.get("stop_backup") or 0) + 1)
+        try:
+            system.set_twitch_control(control)
+        except OSError:
+            pass                                     # no picture reaches Twitch either way
+        system.run_actions(["pipeline"], config())   # lets go of the camera and the microphone
+        until = monotonic() + 5
+        while True:
+            system.cut_stream()                      # doesn't wait for that, and works without the helper
+            if not (system.path_info() or {}).get("ready"):
+                return jsonify({"ok": True})
+            if monotonic() > until:
+                event("The stream is still running after it was turned off", "warning")
+                return jsonify({"ok": False, "error": STILL_ON}), 503
+            time.sleep(0.3)
+
     @app.post("/api/twitch")
     def api_twitch():
         data = request.get_json(silent=True)
@@ -785,6 +845,22 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
 
     def streams() -> list[dict]:
         return group_streams([r for r in system.recordings() if "start_ts" in r])
+
+    @app.post("/api/preview")
+    def api_preview():
+        """Start the live preview in the browser: its WebRTC offer in, the stream server's answer
+        out. The page's login is the only one needed; the box logs in to the stream itself."""
+        data = request.get_json(silent=True)
+        offer = data.get("sdp") if isinstance(data, dict) else None
+        if not isinstance(offer, str) or not offer.startswith("v=0") or len(offer) > 65536:
+            return jsonify({"ok": False, "error": "Not a preview request"}), 400
+        try:
+            answer = webrtc_answer(config(), offer)
+        except PreviewError as e:
+            return jsonify({"ok": False, "error": str(e)}), 415 if e.final else 503
+        r = jsonify({"ok": True, "sdp": answer})
+        r.headers["Cache-Control"] = "no-store"
+        return r
 
     @app.get("/api/clip")
     def api_clip():
@@ -1004,13 +1080,13 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     return app
 
 
-def security_headers(response, host: str):
+def security_headers(response):
     """Browser protections on every answer: only this page's own scripts run, no other site can
     frame it, and the browser gets no camera, microphone or location access from it."""
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
         "media-src 'self' blob:; connect-src 'self'; "
-        f"frame-src https://{host}:8889; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        "frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"

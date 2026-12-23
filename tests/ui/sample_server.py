@@ -3,9 +3,11 @@
 Run from the repository root: python3 tests/ui/sample_server.py [port]. Nothing here talks to a
 real box; the WiFi name and everything else are samples.
 """
+import os
 import random
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,10 +54,21 @@ f.set_camera_control = lambda n, v: True
 # Workspace samples: a finished 4-hour stream, the piece being recorded now, and one saved video.
 rec = f.recordings_dir()
 s0 = time.mktime((2026, 12, 21, 16, 33, 0, 0, 0, -1))
+s1 = float(int(time.time() - 4325))
 pieces = [("2026-12-21_16-33-00-000000.mp4", s0, s0 + 4 * 3600, 33_000_000_000),
-          ("2026-12-21_21-00-00-000000.mp4", s0 + 4 * 3600 + 1620, time.time(), 2_000_000_000)]
-for name, *_ in pieces:
+          (time.strftime("%Y-%m-%d_%H-%M-%S-000000.mp4", time.localtime(s1)), s1, time.time(), 2_000_000_000)]
+for name, a, e, _ in pieces:
     (rec / name).write_bytes(b"x")
+    os.utime(rec / name, (e, e))
+
+
+def keep_recording():
+    while True:
+        os.utime(rec / pieces[1][0])
+        time.sleep(4)
+
+
+threading.Thread(target=keep_recording, daemon=True).start()
 f.recs = [{"name": n, "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(a)), "size": z, "start_ts": a,
            "end": e, "current": i == 1, "live": True} for i, (n, a, e, z) in enumerate(pieces)][::-1] + [
     {"name": "2026-12-20_10-00-00-000000.mp4", "start": "2026-12-20 10:00:00", "size": 4_500_000_000,

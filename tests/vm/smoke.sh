@@ -112,14 +112,9 @@ done
 [[ "$reply" == "RTSP/1.0 401 Unauthorized" ]] || { echo "FAIL: encrypted stream port did not refuse a viewer without the password (got: $reply)"; fail=1; }
 plain=$(printf 'OPTIONS rtsp://127.0.0.1:18554/camera RTSP/1.0\r\nCSeq: 1\r\n\r\n' | timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18554 && cat >&3 && head -c 8 <&3' 2>/dev/null || true)
 [[ -z "$plain" ]] || { echo "FAIL: the unencrypted stream port still answers"; fail=1; }
-# The preview port must ask for the stream password too, and accept the right one: the stream
-# itself and the page's preview with sound.
-for p in camera preview; do
-  preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/$p/ || true)
-  [[ "$preview" == 401 ]] || { echo "FAIL: the preview port did not ask for the stream password on /$p (got: $preview)"; fail=1; }
-  preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -u 'ezcam:Smoke-Test_1.pw' https://127.0.0.1:18889/$p/ || true)
-  [[ "$preview" == 200 ]] || { echo "FAIL: the preview port refused the right stream password on /$p (got: $preview)"; fail=1; }
-done
+# The preview's own port answers on the box only: browsers get the picture through the page.
+preview=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:18889/preview/ || true)
+[[ "$preview" == 000 ]] || { echo "FAIL: the preview port answers from outside (got: $preview)"; fail=1; }
 # The boot partition must not be mounted while the box runs (the updater opens it itself).
 if curl -sk -m 30 https://127.0.0.1:18443/api/logs/download | grep -E "(boot|efi)\.(auto)?mount"; then
   echo "FAIL: the system mounted the boot partition by itself"; fail=1
@@ -172,6 +167,23 @@ codecs=$(timeout 60 ffprobe -v error -rtsp_transport tcp -show_entries stream=co
   "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/preview" | sort | tr '\n' ' ' || true)
 echo "    preview with sound: $codecs"
 [[ "$codecs" == *h264* && "$codecs" == *opus* ]] || { echo "FAIL: the preview with sound did not start"; exit 1; }
+# And through the page, as a browser gets it: an offer in, the stream server's answer with the
+# picture and the sound out. The box logs in to the protected stream itself.
+offer=$(python3 - <<'PY'
+import json
+head = ["v=0", "o=- 1 1 IN IP4 0.0.0.0", "s=-", "t=0 0", "a=group:BUNDLE 0 1", "a=ice-ufrag:abcd", "a=ice-pwd:" + "a" * 24,
+        "a=fingerprint:sha-256 " + ":".join(["AB"] * 32), "a=setup:actpass"]
+def part(kind, pt, mid, codec, *more):
+    return [f"m={kind} 9 UDP/TLS/RTP/SAVPF {pt}", "c=IN IP4 0.0.0.0", "a=rtcp-mux", f"a=mid:{mid}", "a=recvonly",
+            f"a=rtpmap:{pt} {codec}", *more]
+video = part("video", 96, 0, "H264/90000", "a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f")
+audio = part("audio", 111, 1, "opus/48000/2", "a=fmtp:111 minptime=10;useinbandfec=1")
+print(json.dumps({"sdp": "\r\n".join(head + video + audio) + "\r\n"}))
+PY
+)
+answer=$(curl -sk -m 30 -H 'Content-Type: application/json' --data "$offer" https://127.0.0.1:18443/api/preview || true)
+echo "    preview through the page: $(jq -r '.error // (.sdp | [scan("(?m)^m=[a-z]+ [0-9]+")] | join(", "))' <<<"$answer")"
+jq -e '.ok and (.sdp | test("(?m)^m=video 9 ")) and (.sdp | test("(?m)^m=audio 9 "))' <<<"$answer" >/dev/null || { echo "FAIL: the page could not start the preview: $answer"; exit 1; }
 (( $(timeline | grep -c "Stream starting" || true) == starts_before )) || { echo "FAIL: the preview restarted the stream"; exit 1; }
 # A viewer was connected for 15 minutes, so the backup recording ran.
 recs=$(curl -sk -m 10 https://127.0.0.1:18443/api/recordings | jq '[.files[] | select(.size > 0)] | length')
@@ -184,6 +196,30 @@ sleep 10
 [[ "$(curl -sk -m 5 https://127.0.0.1:18443/api/status | jq -r .camera_status)" == streaming ]] || { echo "FAIL: the stream stopped after showing the card"; exit 1; }
 curl -sk -m 10 -X POST -H 'Content-Type: application/json' -d '{"on": false}' https://127.0.0.1:18443/api/brb >/dev/null
 api() { curl -sk -m 20 -H 'Content-Type: application/json' "$@"; }
+now() { api https://127.0.0.1:18443/api/status | jq -r "$1"; }
+# The recording light and the kill switch, with a viewer connected: the light comes on while the box
+# records; the switch takes the picture away at once, a settings change doesn't bring it back, and
+# pressing it again does.
+timeout 180 ffmpeg -nostdin -v error -rtsp_transport tcp -i "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/camera" \
+  -map 0:v -c copy -f null - 2>/dev/null &
+watcher=$!
+for _ in $(seq 1 45); do [[ "$(now .recording_now.on)" == true ]] && break; sleep 2; done
+[[ "$(now .recording_now.on)" == true ]] || { echo "FAIL: the recording light stayed off with a viewer connected: $(now .recording_now)"; exit 1; }
+off=$(api -d '{"off": true}' https://127.0.0.1:18443/api/stream)
+[[ "$(jq -r .ok <<<"$off")" == true ]] || { echo "FAIL: the kill switch did not stop the stream: $off"; exit 1; }
+sleep 3
+if kill -0 "$watcher" 2>/dev/null; then echo "FAIL: a viewer still had the stream 3 s after the kill switch"; kill "$watcher"; exit 1; fi
+[[ "$(now '"\(.camera_status) \(.recording_now.on)"')" == "off false" ]] || { echo "FAIL: the page does not show the stream as stopped: $(now .camera_status)"; exit 1; }
+api -d '{"video_bitrate_mbps": 11}' https://127.0.0.1:18443/api/settings >/dev/null
+sleep 35                                              # longer than the watchdog waits before it repairs a stream
+[[ "$(now .camera_status)" == off ]] || { echo "FAIL: the stream came back by itself after the kill switch"; exit 1; }
+api -d '{"off": false}' https://127.0.0.1:18443/api/stream >/dev/null
+for _ in $(seq 1 30); do [[ "$(now .camera_status)" == streaming ]] && break; sleep 2; done
+[[ "$(now .camera_status)" == streaming ]] || { echo "FAIL: the stream did not start again after the kill switch"; exit 1; }
+echo "    recording light and kill switch: on, off at once, stays off, on again"
+api -d '{"video_bitrate_mbps": 12}' https://127.0.0.1:18443/api/settings >/dev/null
+sleep 5
+for _ in $(seq 1 30); do [[ "$(now .camera_status)" == streaming ]] && break; sleep 2; done
 # The ⚠ icons: next to a setting that restarts the stream, not next to one that doesn't.
 page=$(curl -sk -m 20 https://127.0.0.1:18443/)
 python3 - "$page" <<'PY' || { echo "FAIL: the warning icons don't match the settings"; exit 1; }
@@ -329,6 +365,9 @@ done
 (( starts >= 2 )) || { echo "FAIL: logs from before the restart were not kept"; timeline; curl -sk -m 10 https://127.0.0.1:18443/api/logs | tail -40; exit 1; }
 timeline | grep -q "last shutdown was not clean" || { echo "FAIL: the unclean shutdown was not reported"; timeline; exit 1; }
 curl -sk -m 60 "https://127.0.0.1:18443/api/logs/download?span=all" > "$work/all-logs.txt" || true
+# The stream server's log is there, without its one line that repeats hundreds of times per start.
+grep -q "INF MediaMTX v" "$work/all-logs.txt" || { echo "FAIL: the stream server's log is missing from the download"; exit 1; }
+if grep -q "without absolute time" "$work/all-logs.txt"; then echo "FAIL: the repeated stream server line is still logged"; exit 1; fi
 grep -q "^== Connected devices ==" "$work/all-logs.txt" || { echo "FAIL: the log download has no device list"; exit 1; }
 [[ $(grep -c "Reached target .*Multi-User" "$work/all-logs.txt") -ge 2 ]] || { echo "FAIL: the log download does not hold the earlier start"; exit 1; }
 

@@ -6,7 +6,7 @@ const path = require('path');
 
 const PORT = 8093, URL = `http://127.0.0.1:${PORT}/`, SHOTS = process.argv[2];
 const TABS = {live: ['status', 'address', 'mic', 'brb', 'twitch-live', 'health'], camera: ['devices', 'video', 'picture', 'extras'],
-              recordings: ['storage', 'recording'], system: ['update', 'wifi', 'protection', 'box', 'twitch', 'restart', 'stability', 'logs']};
+              recordings: ['storage', 'clip', 'recording'], system: ['update', 'wifi', 'protection', 'box', 'twitch', 'live', 'restart', 'stability', 'logs']};
 let failed = false;
 function check(name, ok, detail = '') { console.log(`${ok ? 'fits' : 'FAIL'} ${name}${ok ? '' : ' ' + detail}`); if (!ok) failed = true; }
 
@@ -40,11 +40,34 @@ async function overflow(p, rootSel, bottom) {
   }, [rootSel, bottom]);
 }
 
+// Every field stays inside its card, and a ⚠ sits beside the name of its setting, not on a line of its own.
+const faults = () => {
+  const bad = [], see = (e) => { const r = e.getBoundingClientRect(); return r.width && r.height ? r : null; };
+  for (const card of document.querySelectorAll('.card')) {
+    const c = see(card); if (!c) continue;
+    for (const e of card.querySelectorAll('input, select, button, a.button, .warn')) {
+      const r = see(e); if (r && (r.right > c.right - 6 || r.left < c.left + 6)) bad.push(`${card.dataset.title}: ${e.name || e.id || e.textContent.slice(0, 20)} leaves its card`);
+    }
+    for (const w of card.querySelectorAll('.warn')) {
+      const r = see(w); if (!r) continue;
+      const before = [...w.parentElement.childNodes].filter((n) => n !== w && (w.compareDocumentPosition(n) & 2) && n.textContent.trim() && !(n.classList && n.classList.contains('hint'))).pop();
+      if (!before) { bad.push(`${card.dataset.title}: a ⚠ with nothing in front of it`); continue; }
+      const range = document.createRange(); range.selectNodeContents(before); const lines = [...range.getClientRects()], last = lines[lines.length - 1];
+      if (last && r.top > last.bottom - 2) bad.push(`${card.dataset.title}: the ⚠ after "${before.textContent.trim().slice(0, 24)}" is on its own line`);
+    }
+  }
+  if (document.documentElement.scrollWidth > innerWidth) bad.push(`the page scrolls sideways by ${document.documentElement.scrollWidth - innerWidth} px`);
+  return bad;
+};
+const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => !e.closest('.off-page')).map((e) => [e, (e.type === 'checkbox' && e.closest('label')) || e])
+  .filter(([, t]) => { const r = t.getBoundingClientRect(); return r.width && r.height && r.height < 43.5; }).map(([e, t]) => `${e.name || e.id || e.textContent.trim().slice(0, 20)} ${Math.round(t.getBoundingClientRect().height)}px`);
+
 (async () => {
   const server = spawn('python3', [path.join(__dirname, 'sample_server.py'), String(PORT)], {stdio: 'ignore'});
   await new Promise((r) => setTimeout(r, 2500));
   const b = await chromium.launch();
   try {
+    const phone = async () => {
     const p = await b.newPage({...devices['iPhone 16'], deviceScaleFactor: 1});
     await sampleRoutes(p);
     for (const [tab, cards] of Object.entries(TABS)) {
@@ -53,6 +76,8 @@ async function overflow(p, rootSel, bottom) {
       let o = await overflow(p, `#panel-${tab}`, tabbar);
       check(`phone ${tab}`, !o.scroll && !o.bad.length, JSON.stringify(o));
       if (SHOTS) await p.screenshot({path: path.join(SHOTS, `phone-${tab}.png`)});
+      let t = await p.evaluate(smallTargets, `#panel-${tab} > .tiles button, #panel-${tab} .phone-live button, .tabbar button`);
+      check(`phone ${tab}: buttons are big enough to tap`, !t.length, t.join(', '));
       for (const card of cards) {
         if (!(await p.$(`#tile-${card}`)) || await p.$eval(`#card-${card}`, (e) => e.hidden)) continue;
         await p.click(`#tile-${card}`); await p.waitForTimeout(700);
@@ -61,15 +86,36 @@ async function overflow(p, rootSel, bottom) {
           return (pg.hidden ? document.querySelector('.tabbar') : pg).getBoundingClientRect().top;
         });
         const pages = await p.$eval('#sheet_pager', (e) => (e.hidden ? 1 : Number(e.querySelector('#sheet_page').textContent.split(' of ')[1])));
+        if (pages > 1) {                                  // something on the card updates while it is open
+          const after = await p.evaluate(async (c) => { const t = document.querySelector(`#card-${c} .hint, #card-${c} label`);
+            t.append(' '); await new Promise((r) => setTimeout(r, 150)); const e = document.querySelector('#sheet_pager');
+            return e.hidden ? 1 : Number(e.querySelector('#sheet_page').textContent.split(' of ')[1]); }, card);
+          check(`phone ${tab}/${card}: all ${pages} pages are still there after an update`, after === pages, `${after} left`);
+        }
         for (let n = 0; n < pages; n++) {
           o = await overflow(p, `#card-${card}`, limit);
           check(`phone ${tab}/${card} page ${n + 1} of ${pages}`, !o.scroll && !o.bad.length, JSON.stringify(o));
+          const f = (await p.evaluate(faults)).concat(await p.evaluate(smallTargets, `#card-${card} :is(button, a.button, select, input:not([type=range])), .sheet-bar button, .sheet-pager button`));
+          check(`phone ${tab}/${card} page ${n + 1}: fields and ⚠ in place, big enough to tap`, !f.length, f.join('; '));
           if (SHOTS) await p.screenshot({path: path.join(SHOTS, `phone-${tab}-${card}-${n + 1}.png`)});
           if (n + 1 < pages) { await p.click('#sheet_next'); await p.waitForTimeout(200); }
         }
         await p.click('#sheet_back'); await p.waitForTimeout(300);
       }
     }
+    };
+    const wide = async (w) => {
+      const d = await b.newPage({viewport: {width: w, height: 900}}), f = [];
+      await d.goto(URL + '#live'); await d.waitForTimeout(1500);
+      for (const tab of ['live', 'camera', 'recordings', 'workspace', 'system']) {
+        await d.click(`#tab-${tab}`); await d.waitForTimeout(tab === 'camera' || tab === 'system' ? 700 : 250);
+        f.push(...(await d.evaluate(faults)).map((x) => `${tab}: ${x}`));
+        if (SHOTS && w === 1440) await d.screenshot({path: path.join(SHOTS, `faults-${tab}.png`), fullPage: true});
+      }
+      check(`desktop ${w} wide: fields and ⚠ in place on every tab`, !f.length, f.join('; '));
+      await d.close();
+    };
+    await Promise.all([phone(), wide(1100).then(() => wide(1440)), wide(1280).then(() => wide(1920))]);
     for (const [w, h] of [[1366, 768], [1920, 1080]]) {
       const d = await b.newPage({viewport: {width: w, height: h}});
       await d.goto(URL + '#live'); await d.waitForTimeout(1500);

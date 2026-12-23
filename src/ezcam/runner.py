@@ -22,6 +22,7 @@ from .graph import DEFAULT_BRB, Extras, png_size
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
 from .mediamtx import publish_url
+from .killswitch import is_off as stream_is_off
 from .workspace import busy as workspace_busy
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
 from .paths import (BRB_STATE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
@@ -321,6 +322,15 @@ def main() -> int:
     last_status = None
     deliberate = restart_was_asked()             # this start follows a restart on purpose, not a failure
     while True:
+        if stream_is_off():
+            # The kill switch: nothing touches the camera or the microphone until it is pressed
+            # again. Looked at every second, so turning it back on needs nothing else to work.
+            if last_status != "off":
+                write_json_atomic(PIPELINE_STATE, {"status": "off", "camera": None, "updated_at": time.time()})
+                event("Stream off: waiting until it is turned on again")
+                last_status = "off"
+            time.sleep(1)
+            continue
         if workspace_busy() is not None:
             # The Workspace is shrinking videos on the graphics chip: wait without touching the
             # camera or the chip. The job service brings the stream back when it is done.

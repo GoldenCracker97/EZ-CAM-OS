@@ -52,6 +52,19 @@ class FakeSystem:
     def wired_status(self):
         return getattr(self, "wired", None)
 
+    off = False
+    cuts = 0
+
+    def stream_off(self):
+        return self.off
+
+    def set_stream_off(self, off):
+        self.off = off
+
+    def cut_stream(self):
+        self.cuts += 1
+        return 1
+
     def health_state(self):
         return self.health
 
@@ -324,7 +337,7 @@ def test_status_page_by_hostname(client, fake):
 
 def test_status_page_normally(client):
     r = client.get("/", headers={"Host": "192.168.1.50"})
-    assert b"Stream address" in r.data and b"192.168.1.50:8889/preview" in r.data
+    assert b"Stream address" in r.data and b'id="preview_video"' in r.data
 
 
 def test_captive_probe_redirects(client, fake):
@@ -455,24 +468,6 @@ def test_reboot_respects_the_page_password(client, fake):
 
 def test_status_page_has_restart_button(client):
     assert b'id="reboot"' in client.get("/", headers={"Host": "192.168.1.50"}).data
-
-
-def test_preview_is_embedded_when_stream_is_open(client):
-    page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'<iframe src="https://192.168.1.50:8889/preview"' in page
-
-
-def test_preview_is_a_link_when_stream_is_protected(client, fake):
-    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1", stream_encryption=True)))
-    page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b"<iframe" not in page and b'href="https://192.168.1.50:8889/preview"' in page
-    assert b"My-Stream_Pass.1" not in page and b"ezcam" in page
-
-
-def test_password_only_preview_link_is_https_like_the_page(client, fake):
-    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", stream_password="My-Stream_Pass.1")))
-    page = client.get("/", headers={"Host": "192.168.1.50"}).data
-    assert b'href="https://192.168.1.50:8889/preview"' in page
 
 
 def test_status_never_returns_the_stream_password(client, fake):
@@ -1276,7 +1271,7 @@ SETTING_INPUTS = ["wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "ho
 
 def test_desktop_page_has_every_setting_once(client):
     page = client.get("/", headers={"Host": "192.168.1.50"}).data.decode()
-    assert 'data-view="desktop"' in page and 'href="/view/phone"' in page
+    assert 'data-view="desktop"' in page and 'href="/?view=phone"' in page
     for name in SETTING_INPUTS:
         assert page.count(f'name="{name}"') == 1, name
 
@@ -1295,35 +1290,53 @@ def test_each_settings_card_has_its_own_save(client):
 # ---------- phone page, chosen by device (v0.2.0) ----------
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 IPAD = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1"
 PIXEL = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
 TAB_ANDROID = "Mozilla/5.0 (Linux; Android 15; SM-X710) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 
 
-def test_page_view_by_device_and_cookie():
+def test_page_view_is_automatic_unless_picked_by_hand():
     from ezcam.web import page_view
-    assert page_view(IPHONE, None) == "phone" and page_view(PIXEL, None) == "phone"
-    assert page_view(IPAD, None) == "desktop" and page_view(TAB_ANDROID, None) == "desktop"
-    assert page_view(IPHONE, "desktop") == "desktop" and page_view(IPAD, "phone") == "phone"
-    assert page_view(IPHONE, "garbage") == "phone" and page_view("", None) == "desktop"
+    assert page_view(IPHONE) == ("phone", False) and page_view(PIXEL) == ("phone", False)
+    assert page_view(IPAD) == ("desktop", False) and page_view(TAB_ANDROID) == ("desktop", False)
+    assert page_view(IPHONE, "desktop") == ("desktop", True) and page_view(IPAD, "phone") == ("phone", True)
+    assert page_view(IPHONE, "phone") == ("phone", False)                  # that is what it gets anyway
+    assert page_view(IPHONE, "garbage") == ("phone", False) and page_view("") == ("desktop", False)
+    assert page_view(MAC, None, "phone") == ("phone", False)               # a phone that says it is a computer
+    assert page_view(MAC, "desktop", "phone") == ("desktop", True) and page_view(MAC, None, "x") == ("desktop", False)
 
 
 def test_phone_gets_the_phone_page_with_every_setting_once(client):
     page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
-    assert 'data-view="phone"' in page and 'href="/view/desktop"' in page
+    assert 'data-view="phone"' in page and 'href="/?view=desktop"' in page
     for name in SETTING_INPUTS:
         assert page.count(f'name="{name}"') == 1, name
     for tab in ("live", "camera", "recordings", "system"):
         assert f'id="tab-{tab}"' in page and f'id="panel-{tab}"' in page
 
 
-def test_view_switch_sets_cookie_and_returns_home(client):
-    r = client.get("/view/desktop", headers={"Host": "192.168.1.50"})
-    assert r.status_code == 302 and r.headers["Location"].endswith("/")
-    assert "ezcam_view=desktop" in r.headers["Set-Cookie"]
-    assert client.get("/view/tablet", headers={"Host": "192.168.1.50"}).status_code == 404
-    page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE}).data.decode()
-    assert 'data-view="desktop"' in page                                   # the cookie wins
+def test_a_view_picked_by_hand_lasts_for_that_page_and_can_be_switched_back(client):
+    ask = lambda path, agent: client.get(path, headers={"Host": "192.168.1.50", "User-Agent": agent})  # noqa: E731
+    page = ask("/?view=desktop", IPHONE).get_data(as_text=True)
+    assert 'data-view="desktop"' in page and "You picked the desktop page" in page and '<a href="/">Switch back</a>' in page
+    r = ask("/", IPHONE)                                                    # the next visit is automatic again
+    assert 'data-view="phone"' in r.get_data(as_text=True) and "Switch back" not in r.get_data(as_text=True)
+    assert "Set-Cookie" not in r.headers and r.headers["Cache-Control"] == "no-cache"
+    page = ask("/?view=phone", MAC).get_data(as_text=True)
+    assert 'data-view="phone"' in page and "You picked the phone page" in page
+    assert "Switch back" not in ask("/", MAC).get_data(as_text=True)
+    # A phone that says it is a computer: its desktop link remembers that, so it can switch back too.
+    page = ask("/?device=phone", MAC).get_data(as_text=True)
+    assert 'data-view="phone"' in page and "Switch back" not in page and 'href="/?view=desktop&amp;device=phone"' in page
+    assert "Switch back" in ask("/?view=desktop&device=phone", MAC).get_data(as_text=True)
+
+
+def test_a_choice_remembered_by_an_older_version_is_dropped(client):
+    client.set_cookie("ezcam_view", "desktop", domain="192.168.1.50")
+    r = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": IPHONE})
+    assert 'data-view="phone"' in r.get_data(as_text=True)
+    assert "ezcam_view=;" in r.headers["Set-Cookie"] and "Max-Age=0" in r.headers["Set-Cookie"]
 
 
 # ---------- deleting recordings from the page (v0.2.3) ----------
@@ -1731,15 +1744,9 @@ def test_hotspot_setup_stays_on_http(fake):
     assert r.status_code == 200
 
 
-def test_cookies_are_secure(client):
-    r = client.get("/view/phone", headers={"Host": "192.168.1.50"})
-    cookie = r.headers["Set-Cookie"]
-    assert "Secure" in cookie and "HttpOnly" in cookie
-
-
-def test_preview_is_always_https(client):
-    page = client.get("/", headers={"Host": "192.168.1.50"}).get_data(as_text=True)
-    assert 'src="https://192.168.1.50:8889/preview"' in page
+def test_the_page_sets_no_cookies(client):
+    for path in ("/", "/?view=phone", "/api/status"):
+        assert "Set-Cookie" not in client.get(path, headers={"Host": "192.168.1.50"}).headers
 
 
 # ---------- browser security headers (v0.2.6) ----------
@@ -1749,7 +1756,7 @@ def test_security_headers_on_every_response(client):
         r = client.get(path, headers={"Host": "192.168.1.50"})
         csp = r.headers.get("Content-Security-Policy", "")
         assert "default-src 'self'" in csp and "img-src 'self' data:" in csp, path
-        assert "frame-src https://192.168.1.50:8889" in csp and "frame-ancestors 'none'" in csp, path
+        assert "frame-src 'none'" in csp and "frame-ancestors 'none'" in csp, path
         assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1].split(";")[0], path
         assert r.headers["X-Frame-Options"] == "DENY" and r.headers["X-Content-Type-Options"] == "nosniff"
         assert r.headers["Referrer-Policy"] == "no-referrer"
@@ -1933,3 +1940,40 @@ def test_restore_refuses_a_bad_file(client, fake):
     r = _upload(client, b"not a zip", confirm="1")
     assert r.status_code == 400 and "isn't an EZCam backup" in r.get_json()["error"]
     assert (fake.saved.read_text() if fake.saved.exists() else None) == before
+
+
+# ---------- the recording light (v0.2.7) ----------
+
+def test_status_has_the_recording_light_and_warns_when_nothing_is_recorded(tmp_path, monkeypatch):
+    import ezcam.web as web
+    fake = FakeSystem(tmp_path)
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    fake.path_info = lambda: {"ready": True, "readers": [], "bytesReceived": 1}
+    fake.outside_readers = lambda: []
+    (tmp_path / "recordings").mkdir()                            # no recording yet
+    clock = [1000.0]
+    monkeypatch.setattr(web, "monotonic", lambda: clock[0])
+    c = create_app(fake).test_client()
+    ask = lambda: c.get("/api/status", headers={"Host": "192.168.1.50"}).get_json()  # noqa: E731
+    s = ask()
+    assert s["recording_now"] == {"on": False, "for_s": None, "problem": False,
+                                  "text": "Not recording. Starts when Streamlabs or OBS connects."}
+    fake.outside_readers = lambda: [{"kind": "rtsp", "address": "192.168.1.20"}]
+    assert "Starting" in ask()["recording_now"]["text"]
+    clock[0] += 91
+    s = ask()
+    assert s["recording_now"]["problem"] and any("although it should be" in w for w in s["warnings"])
+    start = time.time() - 125
+    (fake.recordings_dir() / (time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(start)) + "-000000.mp4")).write_bytes(b"x")
+    s = ask()
+    assert s["recording_now"]["on"] and 123 <= s["recording_now"]["for_s"] <= 130 and not s["recording_now"]["problem"]
+    assert not any("although it should be" in w for w in s["warnings"])
+
+
+def test_the_light_is_in_the_header_and_on_the_live_tab_of_both_pages(client):
+    for view, agent in (("desktop", "Mozilla/5.0 (X11; Linux x86_64)"), ("phone", "Mozilla/5.0 (iPhone; Mobile/15E148)")):
+        page = client.get("/", headers={"Host": "192.168.1.50", "User-Agent": agent}).get_data(as_text=True)
+        assert f'data-view="{view}"' in page
+        header = page[page.index("<header>"):page.index("</header>")]
+        assert header.index('id="header_version"') < header.index('id="rec_badge"') < header.index('id="live"')
+        assert page.count('id="rec_line"') == 1 and page.index('id="panel-live"') < page.index('id="rec_line"') < page.index('id="panel-camera"')

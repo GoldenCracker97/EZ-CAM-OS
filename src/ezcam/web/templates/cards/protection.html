@@ -6,8 +6,8 @@
     <label>Password for this page <span id="web_password_state" class="hint"></span>
       <input name="web_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
     <label class="check"><input name="remove_web_password" type="checkbox" data-clears="web_password"> Remove the page password</label>
-    <label>Password for watching the stream <span id="stream_password_state" class="hint"></span>
-      {{ warn("stream_password") }} <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+    <label>Password for watching the stream {{ warn("stream_password") }}
+      <span id="stream_password_state" class="hint"></span> <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
     <p><button type="button" id="make_stream_password" class="quiet">Make one for me</button>
       <span id="make_stream_password_result" class="hint">A strong password you never need to type: Copy on the
       Live tab puts it into the address for Streamlabs.</span></p>
