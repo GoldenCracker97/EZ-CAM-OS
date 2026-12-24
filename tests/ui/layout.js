@@ -70,6 +70,10 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
     const phone = async () => {
     const p = await b.newPage({...devices['iPhone 16'], deviceScaleFactor: 1});
     await sampleRoutes(p);
+    await p.goto(URL); await p.waitForTimeout(1500);
+    const small = await p.evaluate(() => [...document.querySelectorAll('input:not([type=checkbox]):not([type=range]):not([type=file]), select, textarea')]
+      .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.name || e.id));
+    check('phone: tapping a field does not zoom the page (an iPhone does that below 16 px)', !small.length, small.join(', '));
     for (const [tab, cards] of Object.entries(TABS)) {
       await p.goto(URL + '#' + tab); await p.waitForTimeout(2200);
       const tabbar = await p.$eval('.tabbar', (e) => e.getBoundingClientRect().top);

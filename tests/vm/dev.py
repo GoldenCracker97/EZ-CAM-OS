@@ -192,12 +192,17 @@ def root(ssh, command: str, data: bytes = b"") -> int:
     """Run a command as root and show its output as it comes."""
     out = ssh.get_transport().open_session()
     out.set_combine_stderr(True)
-    out.exec_command(f"sudo -S -p '' sh -c {shlex.quote(command)} 2>&1 | grep --line-buffered -v 'unable to resolve host'; exit ${{PIPESTATUS[0]}}")
+    out.exec_command(f"sudo -S -p '' sh -c {shlex.quote(command)}")
     out.sendall(ssh.password.encode() + b"\n" + data)
     out.shutdown_write()
+    rest = b""
     while chunk := out.recv(65536):
-        sys.stdout.write(chunk.decode(errors="replace"))
-        sys.stdout.flush()
+        *lines, rest = (rest + chunk).split(b"\n")
+        for line in lines:
+            if b"unable to resolve host" not in line:
+                print(line.decode(errors="replace"), flush=True)
+    if rest:
+        print(rest.decode(errors="replace"), flush=True)
     return out.recv_exit_status()
 
 

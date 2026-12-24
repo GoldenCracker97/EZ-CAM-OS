@@ -99,6 +99,8 @@ code { font-size: 1rem; padding: .4rem .6rem; border: 1px solid var(--line); bor
 label { display: block; margin-bottom: .75rem; font-size: .9rem; }
 label > input, label > select { display: block; width: 100%; min-width: 0; margin-top: .25rem; }   /* never wider than its card */
 input, select { max-width: 100%; font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+/* An iPhone zooms into the page when a field with smaller text is tapped */
+@media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 button { font: inherit; font-weight: 600; padding: .45rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 button.quiet { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .hint { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
