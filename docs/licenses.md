@@ -1,6 +1,6 @@
 # Licenses
 
-**EZ-RTSP-OS itself** (everything in this repository): GNU General Public License, version 3. The full text is in [LICENSE](../LICENSE), and on the box in `/usr/share/doc/ezcam/LICENSE`.
+**EZ-CAM-OS itself** (everything in this repository): GNU General Public License, version 3. The full text is in [LICENSE](../LICENSE), and on the box in `/usr/share/doc/ezcam/LICENSE`.
 
 Copyright (C) 2026 GoldenCracker97. This program comes with no warranty, to the extent the law allows; see sections 15 to 17 of the license.
 

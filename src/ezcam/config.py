@@ -501,7 +501,7 @@ def to_text(cfg: Config) -> str:
         return f"{key} = {v[key]}".rstrip() if not v[key] else f"{key} = {v[key]}"
 
     return (
-        "# EZ-RTSP-OS settings. Save this file as ezcam.conf on any USB stick.\n"
+        "# EZ-CAM-OS settings. Save this file as ezcam.conf on any USB stick.\n"
         "# Passwords and the WiFi name are used exactly as written.\n"
         "\n"
         "# Required\n"

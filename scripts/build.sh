@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the EZ-RTSP-OS installer ISO: out/ezcam-installer-<version>.iso
+# Build the EZ-CAM-OS installer ISO: out/ezcam-installer-<version>.iso
 #
 # Needs Docker; runs the build in a privileged Debian container.
 # Behind a TLS-inspecting proxy, set HTTPS_PROXY and EZCAM_BUILD_CA=<proxy CA file>.
@@ -32,7 +32,7 @@ fi
 
 version=${EZCAM_VERSION:-dev}
 proxy_ca=/usr/local/share/ca-certificates/build-proxy.crt
-echo "==> Building EZ-RTSP-OS $version"
+echo "==> Building EZ-CAM-OS $version"
 
 echo "==> System image (mkosi)"
 mkosi_args=()
@@ -41,7 +41,7 @@ if [[ "${EZCAM_PROXY:-0}" == 1 ]]; then
 fi
 # What the box reports as its version, and where it looks for updates.
 mkdir -p os/system/mkosi.extra/usr/lib/ezcam
-printf '{"version": "%s", "repo": "%s"}\n' "$version" "${EZCAM_REPO:-GoldenCracker97/EZ-RTSP-OS}" \
+printf '{"version": "%s", "repo": "%s"}\n' "$version" "${EZCAM_REPO:-GoldenCracker97/EZ-CAM-OS}" \
   > os/system/mkosi.extra/usr/lib/ezcam/build.json
 if [[ "${EZCAM_REUSE_SYSTEM:-0}" == 1 ]] && ls os/system/mkosi.output/*.raw >/dev/null 2>&1; then
   echo "    reusing existing system image (EZCAM_REUSE_SYSTEM=1)"
@@ -78,7 +78,7 @@ for kind in good bad; do
   dir=build/test-updates/$kind
   mkdir -p "$dir"
   ln build/payload/root.raw.zst "$dir/ezcam-root-${tv}.raw.zst"
-  printf 'ID=debian\nIMAGE_ID=ezcam-system\nIMAGE_VERSION=%s\nPRETTY_NAME="EZ-RTSP-OS %s"\n' "$tv" "$tv" > "$dir/os-release"
+  printf 'ID=debian\nIMAGE_ID=ezcam-system\nIMAGE_VERSION=%s\nPRETTY_NAME="EZ-CAM-OS %s"\n' "$tv" "$tv" > "$dir/os-release"
   ukify build --linux "$(ls os/system/mkosi.output/*.vmlinuz | head -1)" \
     --initrd "$(ls os/system/mkosi.output/*.initrd | head -1)" \
     --cmdline "root=PARTLABEL=ezcam-root-${tv} ${base_cmdline} ${extra}" \

@@ -1,1 +1,1 @@
-"""EZ-RTSP-OS control package."""
+"""EZ-CAM-OS control package."""

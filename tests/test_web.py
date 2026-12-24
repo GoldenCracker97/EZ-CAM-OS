@@ -571,7 +571,7 @@ def test_log_download_is_a_text_file_with_status_and_full_logs(client, fake):
     cd = r.headers["Content-Disposition"]
     assert "attachment" in cd and "ezcam-logs-cam2-" in cd and cd.rstrip('"').endswith(".txt")
     body = r.get_data(as_text=True)
-    assert "EZ-RTSP-OS logs" in body and "Version: v0.1.3" in body
+    assert "EZ-CAM-OS logs" in body and "Version: v0.1.3" in body
     assert '"camera_status"' in body                    # the status summary is included
     assert "full log line" in body                      # and the whole log, not just the last lines
     assert "hunter22" not in body and "My-Stream_Pass.1" not in body

@@ -6,7 +6,7 @@ spec = importlib.util.spec_from_file_location("read_log", Path(__file__).resolve
 read_log = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(read_log)
 
-HEAD = """EZ-RTSP-OS logs
+HEAD = """EZ-CAM-OS logs
 Version: v0.2.8
 Saved at: 2026-12-24 00:12:00 UTC
 

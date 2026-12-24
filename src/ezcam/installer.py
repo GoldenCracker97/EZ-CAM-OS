@@ -1,4 +1,4 @@
-"""Installer: writes EZ-RTSP-OS onto the Beelink's internal drive.
+"""Installer: writes EZ-CAM-OS onto the Beelink's internal drive.
 
 Runs by itself on the installer's screen (tty1). It asks no questions and
 copies no settings. If it can't tell which drive to use, it stops and says so.
@@ -99,7 +99,7 @@ def describe_disk(disk: Disk) -> str:
 def boot_mode_notice(efi: bool) -> str | None:
     if efi:
         return None
-    return ("NOTE: this computer started the installer in legacy BIOS mode. EZ-RTSP-OS only starts\n"
+    return ("NOTE: this computer started the installer in legacy BIOS mode. EZ-CAM-OS only starts\n"
             "in UEFI mode: after installing, enable UEFI boot in the BIOS settings (F2 or Del).")
 
 
@@ -242,7 +242,7 @@ def _run_step(step: list[str], version: str) -> None:
 
 
 def main() -> int:
-    print("\n=== EZ-RTSP-OS installer ===\n", flush=True)
+    print("\n=== EZ-CAM-OS installer ===\n", flush=True)
     try:
         lsblk = json.loads(subprocess.run(
             ["lsblk", "-J", "-b", "-p", "-o", "NAME,TYPE,TRAN,RM,HOTPLUG,SIZE,PARTLABEL,MODEL"],
@@ -257,9 +257,9 @@ def main() -> int:
         if notice:
             print(notice + "\n", flush=True)
         if disk.layout == "ab":
-            print(f"Updating EZ-RTSP-OS on {describe_disk(disk)} to {version}. Saved settings are kept.\n", flush=True)
+            print(f"Updating EZ-CAM-OS on {describe_disk(disk)} to {version}. Saved settings are kept.\n", flush=True)
         elif disk.layout == "old":
-            print(f"Updating EZ-RTSP-OS on {describe_disk(disk)} to {version}.", flush=True)
+            print(f"Updating EZ-CAM-OS on {describe_disk(disk)} to {version}.", flush=True)
             print("The drive is rearranged so the box can update itself later. Saved settings are kept.\n", flush=True)
         else:
             print(f"Installing onto {describe_disk(disk)}.", flush=True)

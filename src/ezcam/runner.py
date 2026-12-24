@@ -181,7 +181,7 @@ def _encoder(exists=os.path.exists, now=time.monotonic, sleep=time.sleep) -> Enc
     else:
         log.info("Encoder: %s (driver %s)", choice.kind, choice.driver)
     if choice.kind != "vaapi":
-        event("No hardware video encoder found: EZ-RTSP-OS needs an Intel or AMD graphics chip. Streaming in "
+        event("No hardware video encoder found: EZ-CAM-OS needs an Intel or AMD graphics chip. Streaming in "
               "emergency mode on the processor, at 30 fps at most", "warning")
     if choice.kind == "vaapi" and not choice.mjpeg_hw_decode:
         # Webcam video is then decoded by the processor, which is heavy. Say why, once per start.

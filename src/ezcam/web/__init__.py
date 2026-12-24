@@ -1057,7 +1057,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         span = span_of(request.args.get("span"))
         head = (
-            "EZ-RTSP-OS logs\n"
+            "EZ-CAM-OS logs\n"
             f"Version: {system.version()}\n"
             f"Saved at: {time.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
             "\n== Status ==\n" + json.dumps(status, indent=2, sort_keys=True) + "\n"

@@ -50,7 +50,7 @@ jobs:
           tag=$(python3 src/scripts/next_version.py "$latest")
           merged=$(git -C src log --first-parent --format='%s%x1f%b%x1e' "$latest..origin/main" 2>/dev/null \
                    | python3 src/scripts/release_notes.py || true)
-          notes="Monthly refresh: EZ-RTSP-OS rebuilt with Debian's latest security fixes."
+          notes="Monthly refresh: EZ-CAM-OS rebuilt with Debian's latest security fixes."
           if [ -n "$merged" ]; then
             notes="$notes"$'\n\n'"Also merged since $latest:"$'\n'"$merged"
           fi

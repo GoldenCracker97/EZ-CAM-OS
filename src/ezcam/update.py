@@ -30,7 +30,7 @@ from .status import fetch_path_info
 
 log = logging.getLogger("ezcam.update")
 
-DEFAULT_REPO = "GoldenCracker97/EZ-RTSP-OS"
+DEFAULT_REPO = "GoldenCracker97/EZ-CAM-OS"
 BUILD_INFO = Path("/usr/lib/ezcam/build.json")
 UPDATE_STATE = RUN_DIR / "update.json"
 BOOT_STATE = RUN_DIR / "update-boot.json"      # written once per start by `bless`
