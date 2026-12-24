@@ -627,6 +627,8 @@ def go_back(env, cfg: Config, build: dict, version: str) -> int:
 
 def bless(env) -> int:
     """At every start: accept a new version once the box is healthy, or restart to fall back."""
+    if not busy(read_state()):
+        shutil.rmtree(UPDATE_DIR, ignore_errors=True)     # a power cut left half a download (600 MB)
     booted = booted_version(env.cmdline())
     esp = find_esp(env.lsblk())
     if not booted or not esp:

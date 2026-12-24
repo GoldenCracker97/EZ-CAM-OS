@@ -138,3 +138,90 @@ def test_the_page(tmp_path, name):
         places[name].write_bytes(data)
         for url in ("/", "/api/status", "/api/recordings", "/api/workspace", "/api/backup"):
             assert client.get(url).status_code in (200, 401, 429), (url, data)
+
+
+def test_a_damaged_certificate_is_made_again(tmp_path):
+    # Left like this by a power cut during the first start, neither the stream server nor the page ever came up again.
+    import shutil
+    if not shutil.which("openssl"):
+        pytest.skip("needs openssl")
+    from ezcam.tls import ensure_certificate, usable
+    key, cert = ensure_certificate(tmp_path, "box")
+    whole = key.read_bytes(), cert.read_bytes()
+    assert usable(key, cert) and ensure_certificate(tmp_path, "box") and (key.read_bytes(), cert.read_bytes()) == whole
+    for k, c in ((b"\0" * 100, whole[1]), (whole[0], b"garbage"), (whole[0][:300], whole[1]), (whole[1], whole[0])):
+        key.write_bytes(k)
+        cert.write_bytes(c)
+        assert not usable(key, cert)
+        ensure_certificate(tmp_path, "box")
+        assert usable(key, cert)
+
+
+def test_the_page_never_uses_a_damaged_certificate(tmp_path, monkeypatch):
+    import shutil
+    if not shutil.which("openssl"):
+        pytest.skip("needs openssl")
+    from ezcam.tls import usable
+    from ezcam.web import __main__ as page
+    made = tmp_path / "made"
+    monkeypatch.setattr(page, "tls_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(page, "cert_paths", lambda: (tmp_path / "data" / "server.key", tmp_path / "data" / "server.crt"))
+    monkeypatch.setattr(page, "PAGE_RUN_DIR", made)
+    (tmp_path / "data").mkdir()
+    for name in ("server.key", "server.crt"):
+        (tmp_path / "data" / name).write_text("garbage")
+    real = page.ensure_certificate
+
+    def as_the_pages_user(directory, *a):
+        if directory == tmp_path / "data":
+            raise PermissionError("only root writes there")
+        return real(directory, *a)
+    monkeypatch.setattr(page, "ensure_certificate", as_the_pages_user)
+    assert usable(*page.certificate("box"))
+
+
+def test_a_damaged_hotspot_password_is_replaced(tmp_path):
+    from ezcam import netwatch
+    p = tmp_path / "hotspot-password"
+    p.write_bytes(b"\0" * 11)
+    netwatch.own_hotspot_password(Config(), p, tmp_path / "nm", run=lambda *a, **k: None, is_mount=lambda d: True)
+    kept = p.read_text().strip()
+    assert len(kept) == 10 and kept.isalnum() and kept in (tmp_path / "nm" / "ezcam-hotspot.nmconnection").read_text()
+
+
+def test_a_download_cut_short_by_a_power_cut_is_cleared(tmp_path, monkeypatch):
+    from test_update import FakeEnv as Box
+    for name in ("UPDATE_STATE", "BOOT_STATE", "GOING_BACK"):
+        monkeypatch.setattr(update, name, tmp_path / name)
+    monkeypatch.setattr(update, "UPDATE_DIR", tmp_path / "update")
+    monkeypatch.setattr(update, "ESP_MOUNT", tmp_path / "esp-mount")
+    (tmp_path / "update").mkdir()
+    (tmp_path / "update" / "ezcam-root-v9.raw.zst").write_bytes(b"half")
+    (tmp_path / "box").mkdir()
+    assert update.bless(Box(tmp_path / "box")) == 0 and not (tmp_path / "update").exists()
+
+
+def test_damaged_ssh_keys_are_made_again(tmp_path):
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("needs ssh-keygen")
+    script = (Path(__file__).resolve().parent.parent / "os/system/mkosi.extra/usr/lib/ezcam/ssh-host-keys").read_text()
+    etc, store = tmp_path / "etc" / "ssh", tmp_path / "data" / "ssh"
+    etc.mkdir(parents=True)
+    script = script.replace("/etc/ssh", str(etc)).replace("/data/ssh", str(store)).replace("ssh-keygen -A", f"ssh-keygen -A -f {tmp_path}")
+    run = lambda: subprocess.run(["sh", "-c", script], check=True, capture_output=True)      # noqa: E731
+    run()
+    first = (store / "ssh_host_ed25519_key").read_bytes()
+    for p in etc.iterdir():
+        p.unlink()
+    run()
+    assert (etc / "ssh_host_ed25519_key").read_bytes() == first                 # the same at every start
+    (store / "ssh_host_ed25519_key").write_bytes(b"")
+    for p in etc.iterdir():
+        p.unlink()
+    run()
+    for folder in (etc, store):
+        for p in folder.glob("ssh_host_*_key"):
+            subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", str(p)], check=True, capture_output=True)

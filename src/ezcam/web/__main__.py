@@ -14,7 +14,7 @@ from .system import System
 from ..alive import ping
 from ..config import load_saved
 from ..paths import PAGE_RUN_DIR, SAVED_CONFIG
-from ..tls import box_addresses, cert_paths, ensure_certificate, tls_dir
+from ..tls import box_addresses, cert_paths, ensure_certificate, tls_dir, usable
 
 
 def certificate(hostname: str) -> tuple:
@@ -24,7 +24,7 @@ def certificate(hostname: str) -> tuple:
         return ensure_certificate(tls_dir(), hostname, box_addresses())
     except (RuntimeError, OSError):
         key, cert = cert_paths()
-        if os.access(key, os.R_OK) and os.access(cert, os.R_OK):
+        if usable(key, cert):
             return key, cert
         return ensure_certificate(PAGE_RUN_DIR / "tls", hostname, box_addresses())
 

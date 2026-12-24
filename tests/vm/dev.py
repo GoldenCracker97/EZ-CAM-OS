@@ -7,6 +7,7 @@
     tests/vm/dev.py --stop       stop it
     tests/vm/dev.py --break [WAYS]   break the running VM on purpose (tests/vm/break_it.py) and see it mend itself
     tests/vm/dev.py --power-cut N    pull its plug N times while it writes, and check what is left
+    tests/vm/dev.py --plug IMAGE     plug a USB stick (an image file) into the running VM
 
 It starts from the newest image built here (build/payload, made by scripts/build.sh), so changes to
 the package list or the kernel need a new build. The box's system can be changed while it runs: the
@@ -21,6 +22,7 @@ import random
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -99,8 +101,28 @@ def power_on() -> None:
          "-drive", f"file={WORK / 'disk.qcow2'},if=virtio,format=qcow2", "-device", "qemu-xhci",
          "-drive", f"file={WORK / 'cfg.img'},if=none,id=stick,format=raw", "-device", "usb-storage,drive=stick",
          "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:28443-:443,hostfwd=tcp:127.0.0.1:28022-:22",
+         "-qmp", f"unix:{WORK / 'qmp'},server=on,wait=off",
          "-serial", f"file:{WORK / 'boot.log'}"], start_new_session=True)
     (WORK / "pid").write_text(str(vm.pid))
+
+
+def plug(image: Path) -> None:
+    """Plug a USB stick (this image file) into the running VM."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(str(WORK / "qmp"))
+        talk = s.makefile("rw")
+        talk.readline()
+        name = f"stick{int(time.time())}"
+        for command, arguments in (
+                ("qmp_capabilities", {}),
+                ("blockdev-add", {"node-name": name, "driver": "raw", "file": {"driver": "file", "filename": str(image.resolve())}}),
+                ("device_add", {"driver": "usb-storage", "drive": name, "id": "usb-" + name, "removable": True})):
+            talk.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
+            talk.flush()
+            while "event" in (answer := json.loads(talk.readline())):
+                pass
+            if "error" in answer:
+                sys.exit(f"{command}: {answer['error']}")
 
 
 def stop(how=signal.SIGTERM) -> None:
@@ -152,7 +174,7 @@ def copy_source(ssh, source: Path = ROOT) -> None:
         tar.add(source / "src/ezcam", "usr/lib/python3/dist-packages/ezcam", filter=clean)
         for part in ("usr/lib/systemd/system", "usr/lib/udev/rules.d"):
             tar.add(source / "os/system/mkosi.extra" / part, part, filter=clean)
-        for script in ("usb_plug.py", "break_it.py", "power_cut.py", "wifi_test.py"):
+        for script in ("usb_plug.py", "break_it.py", "power_cut.py", "wifi_test.py", "sticks.py"):
             tar.add(ROOT / "tests/vm" / script, f"run/{script}")
     if root(ssh, "tar -xzf - -C / --no-same-owner && systemctl daemon-reload && udevadm control --reload && "
                  f"systemctl restart {' '.join(SERVICES)}", buf.getvalue()):
@@ -187,10 +209,14 @@ def main() -> int:
     ap.add_argument("--stop", action="store_true")
     ap.add_argument("--break", dest="ways", nargs="*")
     ap.add_argument("--power-cut", type=int, metavar="N")
+    ap.add_argument("--plug", type=Path, metavar="IMAGE")
     ap.add_argument("--source", type=Path, default=ROOT, help="another checkout, to see whether an old version had a bug")
     a = ap.parse_args()
     if a.stop:
         stop()
+        return 0
+    if a.plug:
+        plug(a.plug)
         return 0
     if a.power_cut:
         if not (WORK / "pid").exists():

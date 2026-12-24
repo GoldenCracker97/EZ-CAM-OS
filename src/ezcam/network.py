@@ -63,7 +63,7 @@ def render_wifi_keyfile(cfg: Config) -> str:
 HOTSPOT_PASSWORD_FILE = SAVED_CONFIG.parent / "hotspot-password"
 
 
-def _own_password(path: Path) -> str | None:
+def own_password(path: Path = HOTSPOT_PASSWORD_FILE) -> str | None:
     """The kept password; None when there is none, or only what a power cut left of it."""
     try:
         kept = Path(path).read_text(errors="replace").strip()
@@ -75,7 +75,7 @@ def _own_password(path: Path) -> str | None:
 def hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
     """The setup hotspot's password: the setting if one is set, else this box's own once it has
     one (see make_hotspot_password), else the shared one every box starts with."""
-    return cfg.setup_hotspot_password or _own_password(path) or OLD_HOTSPOT_DEFAULT
+    return cfg.setup_hotspot_password or own_password(path) or OLD_HOTSPOT_DEFAULT
 
 
 def make_hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
@@ -84,7 +84,7 @@ def make_hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> st
     password can then be seen: when it is written on the settings stick, or the box is on a
     network and the status page shows it. Until then the shared one stays: someone who mistyped
     the WiFi password at the setup page must get back into the hotspot."""
-    pw = cfg.setup_hotspot_password or _own_password(path)
+    pw = cfg.setup_hotspot_password or own_password(path)
     if pw:
         return pw
     pw = make_password(10)

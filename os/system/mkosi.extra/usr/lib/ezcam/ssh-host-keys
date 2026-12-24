@@ -1,9 +1,16 @@
 #!/bin/sh
+# The box's SSH keys live on the data partition, so they stay the same after an update. One that a
+# power cut damaged is made again: SSH doesn't start without a good one.
 set -e
 store=/data/ssh
-if ls "$store"/ssh_host_*_key >/dev/null 2>&1; then
-  cp -p "$store"/ssh_host_* /etc/ssh/
-else
-  ssh-keygen -A
-  mkdir -p "$store" && chmod 700 "$store" && cp -p /etc/ssh/ssh_host_* "$store"/ 2>/dev/null || true
-fi
+for key in "$store"/ssh_host_*_key; do
+  [ -e "$key" ] || continue
+  if ssh-keygen -y -P "" -f "$key" >/dev/null 2>&1; then
+    cp -p "$key" /etc/ssh/
+    ssh-keygen -y -P "" -f "$key" > "/etc/ssh/${key##*/}.pub"
+  else
+    rm -f "$key" "$key.pub"
+  fi
+done
+ssh-keygen -A                                   # makes only the missing ones
+mkdir -p "$store" && chmod 700 "$store" && cp -p /etc/ssh/ssh_host_* "$store"/ 2>/dev/null || true
