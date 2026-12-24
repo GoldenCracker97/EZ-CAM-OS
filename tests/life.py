@@ -558,7 +558,7 @@ class Life:
         return "FFmpeg crashed"
 
     def e_clock(self):
-        W.offset += self.rnd.choice([-86400, -40, 3, 3600, 400 * 86400])
+        W.offset += self.rnd.choice([-86400, -40, 3, 3600, 400 * 86400]) + self.rnd.random() / 10
         return "the clock was set"
 
     def e_watchdog(self):
