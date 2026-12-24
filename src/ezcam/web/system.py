@@ -37,17 +37,21 @@ def _out(args: list[str], timeout: float = 10) -> str:
 
 class Fresh:
     """Keeps an answer for a few seconds. Every open page asks the same every 2 s, and each question
-    starts a program: with a phone and a computer open that took processor time from the stream."""
+    starts a program: with a phone and a computer open that took processor time from the stream.
+    One that took long is kept longer, so a program that hangs doesn't take the page with it."""
 
-    def __init__(self, seconds: float = 3):
-        self.seconds, self.lock, self.kept = seconds, threading.Lock(), {}
+    def __init__(self, seconds: float = 3, clock=None):
+        self.seconds, self.clock, self.lock = seconds, clock or time.monotonic, threading.Lock()
+        self.kept: dict[str, tuple[float, object]] = {}      # name -> (good until, answer)
 
     def get(self, name: str, make):
         with self.lock:                                  # others wait for the answer instead of asking too
-            at, answer = self.kept.get(name, (None, None))
-            if at is None or time.monotonic() - at >= self.seconds:
+            until, answer = self.kept.get(name, (None, None))
+            asked = self.clock()
+            if until is None or asked >= until:
                 answer = make()
-                self.kept[name] = (time.monotonic(), answer)
+                now = self.clock()
+                self.kept[name] = (now + max(self.seconds, 5 * (now - asked)), answer)
             return answer
 
 
@@ -80,10 +84,11 @@ class System:
         # --rescan no: by default nmcli starts a new WiFi scan when its results are over
         # 30 s old, and a scan takes the radio off its channel and stalls the stream.
         return parse_wifi_status(self._fresh.get("wifi", lambda: _out(
-            ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi", "list", "--rescan", "no"])))
+            ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi", "list", "--rescan", "no"], timeout=4)))
 
     def _devices(self) -> str:
-        return self._fresh.get("devices", lambda: _out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))
+        return self._fresh.get("devices", lambda: _out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"],
+                                                         timeout=4))
 
     def outside_readers(self):
         return outside_readers()

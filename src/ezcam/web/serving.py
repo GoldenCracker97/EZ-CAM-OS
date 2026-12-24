@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import socket
 import ssl
+import sys
 import threading
 
 from werkzeug.serving import ThreadedWSGIServer
@@ -49,6 +50,12 @@ class HttpsServer(ThreadedWSGIServer):
             self.shutdown_request(request)
             return
         super().process_request_thread(tls, client_address)
+
+    def log(self, type, message, *args):
+        """Our own errors go to the log. A visitor who leaves in the middle of an answer is none:
+        over an encrypted connection each one (a phone out of WiFi's reach) left 20 lines there."""
+        if not isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError)):
+            super().log(type, message, *args)
 
 
 def make_https_server(host: str, port: int, app, cert, key, handshake_s: float = HANDSHAKE_S) -> HttpsServer:

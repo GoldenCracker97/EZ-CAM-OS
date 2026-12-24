@@ -633,6 +633,8 @@ def test_a_dark_camera_is_not_blamed_on_the_decoder_or_the_extras(tmp_path, monk
         t += 20
     assert enc.mjpeg_hw_decode is False and allowed is False                  # the fourth start went without them ...
     dark.touch()                                                              # ... and had no picture either
+    said = []
+    monkeypatch.setattr(runner, "event", lambda text, level="info": said.append(text))
     for _ in range(3):
         enc = runner.guard_hw_decode(from_dict(read_json(cache, {})), now=t, path=state, cache=cache)
         assert enc == HWDEC == from_dict(read_json(cache, {}))
@@ -640,5 +642,6 @@ def test_a_dark_camera_is_not_blamed_on_the_decoder_or_the_extras(tmp_path, monk
         runner.note_stream_start(True, now=t, path=state)
         runner.note_extras_start(True, now=t, path=extras)
         t += 60
+    assert len(said) == 2 and all(line.startswith("It was the camera") for line in said)
     cannot = EncoderChoice("vaapi", "iHD", False)                             # a chip that never could stays as it is
     assert runner.guard_hw_decode(cannot, now=t, path=tmp_path / "other", cache=cache) == cannot

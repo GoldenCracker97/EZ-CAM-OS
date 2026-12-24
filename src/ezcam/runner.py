@@ -267,6 +267,8 @@ def guard_extras(wanted: bool, now: float | None = None, path=None, deliberate: 
         return False
     path = EXTRAS_STATE if path is None else path
     if NO_VIDEO.exists():                        # tried without them too: the camera itself sends nothing
+        if read_json(path, {}).get("off"):
+            event("It was the camera: the second camera, logo and Be Right Back card are back on")
         write_json_atomic(path, {})
         return True
     now = time.monotonic() if now is None else now
@@ -305,6 +307,7 @@ def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cac
         if state.get("off"):
             enc = replace(enc, mjpeg_hw_decode=True)
             write_json_atomic(cache, to_dict(enc))
+            event("It was the camera: hardware JPEG decoding is back on")
         write_json_atomic(path, {})
         return enc
     if not enc.mjpeg_hw_decode:

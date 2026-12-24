@@ -119,6 +119,18 @@ def freeze():
         took = wait(lambda: pid(n) not in (0, p), 150)
         check(f"a frozen {n} service is restarted", took is not None)
     check("the page answers again", wait(lambda: ask("/api/status")[0] == 200, 60 * SLOW) is not None)
+    t0 = now()
+    manager = int(sh("systemctl", "show", "-p", "MainPID", "--value", "NetworkManager.service"))
+    os.kill(manager, signal.SIGSTOP)
+    answers = []
+    for _ in range(40):
+        at = time.monotonic()
+        answers.append((ask("/api/status", timeout=30)[0], time.monotonic() - at))
+        time.sleep(1)
+    os.kill(manager, signal.SIGCONT)
+    slow = sum(1 for status, took in answers if status != 200 or took > 3 * SLOW)
+    check(f"NetworkManager hangs: the page goes on answering ({slow} of 40 slow)", slow <= 5, answers)
+    check("and that is not taken for a lost network", not any("otspot" in line for line in said(t0)), said(t0))
 
 
 def clock():
@@ -243,6 +255,7 @@ WAYS = {f.__name__: f for f in (kill, services, crowd, clock, full, freeze, dark
 
 def main():
     names = [n for n in sys.argv[1:] if n in WAYS] or list(WAYS)
+    sh("sh", "-c", "for v in /dev/video*; do v4l2-ctl -d $v -c percentage_of_dropped_buffers=0; done")     # left dark by a run that was stopped
     check("streaming before anything is broken", wait(flows, 240) is not None)
     for n in names:
         print(f"== {n}: {re.sub(chr(10) + ' *', ' ', WAYS[n].__doc__)}", flush=True)

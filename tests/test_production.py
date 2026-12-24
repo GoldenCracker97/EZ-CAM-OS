@@ -1,6 +1,7 @@
 """Failures found in v0.2.6's pre-release review: each test is one way the box could have let its
 owner down."""
 import dataclasses
+import http.client
 import io
 import json
 import re
@@ -64,6 +65,47 @@ def test_plain_http_and_garbage_on_the_https_port_are_survived(https):
         with socket.create_connection(("127.0.0.1", https.server_port)) as s:
             s.sendall(junk)
     assert _get(https).status == 200
+
+
+def test_a_visitor_who_leaves_in_the_middle_of_an_answer_is_no_error(tmp_path, caplog):
+    # Each one left an error of 20 lines in the log: a phone that drops off WiFi, a download that is cancelled.
+    from flask import Flask
+
+    from ezcam.web.serving import make_https_server
+    app = Flask("test")
+    app.route("/big")(lambda: b"x" * 30_000_000)
+
+    def odd():
+        yield b"x" * 100
+        raise ValueError("a fault of our own")
+    app.route("/broken")(odd)
+    srv = make_https_server("127.0.0.1", 0, app, *reversed(ensure_certificate(tmp_path / "tls", "studio", [])))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    context = ssl._create_unverified_context()
+
+    def errors():
+        return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    for politely in (False, True):
+        for _ in range(3):
+            s = context.wrap_socket(socket.create_connection(("127.0.0.1", srv.server_port)))
+            s.sendall(b"GET /big HTTP/1.1\r\nHost: x\r\n\r\n")
+            s.recv(1000)
+            if politely:
+                s.settimeout(0.2)
+                try:
+                    s.unwrap()
+                except (OSError, ValueError):
+                    pass
+            s.close()
+    time.sleep(1)
+    assert errors() == []
+    try:
+        _get(srv, "/broken").read()
+    except (OSError, http.client.HTTPException):
+        pass
+    time.sleep(0.3)
+    assert any("a fault of our own" in m for m in errors())                   # ours are still told
+    srv.shutdown()
 
 
 # ---------- the lockout ----------
@@ -295,3 +337,26 @@ def test_installer_finishes_when_the_hotspot_password_cannot_be_read(tmp_path):
         def mount(self, dev, d, ro): return False
         def unmount(self, d): raise AssertionError("never mounted")
     assert ensure_box_hotspot_password("/dev/sda4", Broken(), tmp_path / "mnt") == ""
+
+
+def test_a_program_that_hangs_does_not_take_the_page_with_it():
+    # NetworkManager frozen: every question to it took ten seconds, one after the other, so the page never answered.
+    from ezcam.web import system
+    clock = [0.0]
+    kept = system.Fresh(3, clock=lambda: clock[0])
+    asked = []
+
+    def hangs():
+        asked.append(clock[0])
+        clock[0] += 4
+        return ""
+    while clock[0] < 100:
+        kept.get("wifi", hangs)
+        clock[0] += 0.5
+    assert len(asked) == 5                                       # waits 4 s, then 20 s without asking again
+    quick = system.Fresh(3, clock=lambda: clock[0])
+    seen = []
+    for _ in range(20):
+        quick.get("wifi", lambda: seen.append(clock[0]))
+        clock[0] += 1
+    assert len(seen) == 7                                        # one that answers is asked every 3 s, as before

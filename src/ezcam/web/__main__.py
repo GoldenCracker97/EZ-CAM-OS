@@ -32,7 +32,8 @@ def certificate(hostname: str) -> tuple:
 def answers(url: str = "https://127.0.0.1/static/style.css", timeout: float = 10) -> bool:
     """The page answers, asked the way a browser would. Any answer counts, a password prompt too."""
     try:
-        urllib.request.urlopen(url, timeout=timeout, context=ssl._create_unverified_context()).close()
+        with urllib.request.urlopen(url, timeout=timeout, context=ssl._create_unverified_context()) as answer:
+            answer.read()
         return True
     except urllib.error.HTTPError:
         return True
