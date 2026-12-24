@@ -358,3 +358,105 @@ def test_leaving_always_recording_is_noticed_at_once():
     rc.update(1.0, Config(recording_mode="always"), viewer=False, data_ok=True)
     rc.update(2.0, Config(), viewer=False, data_ok=True)
     assert set_to == [False]
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_cleanup_spares_the_file_being_written_whatever_its_name(tmp_path):
+    # The box started with a wrong clock (2020) and got the right time while recording: the file's name
+    # is old, but it is still being written. For space it would have been the first to go.
+    now = 1.8e9
+    writing = make(tmp_path, "2020-01-01_00-00-10-000000.mp4", 10, now - 1)
+    old = make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 10, now - 90000)
+    newest = make(tmp_path, "2026-12-24_10-00-00-000000.mp4", 10, now - 5000)
+    full = lambda folder: (100, 99, 1)                                     # noqa: E731
+    assert cleanup(tmp_path, 0, disk=full, keep_hours=8, now=now) == 1
+    assert writing.exists() and newest.exists() and not old.exists()
+
+
+def test_a_recording_deleted_while_the_list_is_made(tmp_path, monkeypatch):
+    # The clean-up runs every minute: the Recordings tab then showed an error.
+    make(tmp_path, "2026-12-24_10-00-00-000000.mp4", 10, 1.8e9)
+    make(tmp_path, "2026-12-24_11-00-00-000000.mp4", 10, 1.8e9)
+    real = recordings._files
+
+    def files(folder):
+        found = real(folder)
+        found[0].unlink(missing_ok=True)
+        return found
+    monkeypatch.setattr(recordings, "_files", files)
+    assert [f["name"] for f in list_recordings(tmp_path)] == ["2026-12-24_11-00-00-000000.mp4"]
+
+
+def test_the_storage_meter_works_before_the_first_recording(tmp_path):
+    # The stream server makes the folders with the first recording; until then a fresh box said "0 GB free".
+    asked = []
+    got = disk_usage(tmp_path / "recordings" / "camera", disk=lambda folder: asked.append(folder) or (100, 40, 60))
+    assert asked == [tmp_path] and got == {"total": 100, "used": 40, "free": 60, "recordings": 0}
+
+
+# ---------- the clean-up against a simple model (v0.3.0) ----------
+
+def _case(tmp_path, seed):
+    """A folder of recordings of random age and size, some of them held by the Workspace queue as well."""
+    import random
+    rnd, now = random.Random(seed), 1_800_000_000.0
+    folder, queue = tmp_path / f"rec{seed}", tmp_path / f"queue{seed}"
+    folder.mkdir(), queue.mkdir()
+    names = []
+    for n in range(rnd.randint(0, 14)):
+        start = now - rnd.choice([600, 5 * 3600, 20 * 3600, 5 * 86400]) * rnd.random() - 700
+        name = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(start)) + f"-{n:06d}.mp4"
+        (folder / name).write_bytes(b"x" * rnd.randint(1, 9) * 1000)
+        os.utime(folder / name, (min(now - 70, start + rnd.randint(1, 600)),) * 2)
+        if rnd.random() < 0.3:
+            os.link(folder / name, queue / name)
+        names.append(name)
+    if names and rnd.random() < 0.5:                                      # one is being written
+        os.utime(folder / rnd.choice(names), (now - rnd.randint(0, 50),) * 2)
+    return rnd, now, folder, queue
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_the_clean_up_keeps_to_its_rules(tmp_path, seed):
+    rnd, now, folder, queue = _case(tmp_path, seed)
+    before = {p.name: p.stat() for p in folder.iterdir()}
+    names = sorted(before)
+    capacity = rnd.choice([30_000, 60_000, 200_000])
+
+    def disk(_folder):                                                    # a file held twice takes its space once
+        inodes = {p.stat().st_ino: p.stat().st_size for d in (folder, queue) for p in d.iterdir()}
+        return capacity, sum(inodes.values()), max(0, capacity - sum(inodes.values()))
+    keep_hours, periods = rnd.choice([0, 8, 48]), []
+    if names and rnd.random() < 0.5:
+        start = recordings._start_ts(rnd.choice(names))
+        periods = [(start - 60, start + 60)]
+    days = 7 if periods else 0
+    removed = recordings.cleanup(folder, 0, disk=disk, keep_hours=keep_hours, now=now, live_periods=periods, live_keep_days=days)
+    after = {p.name for p in folder.iterdir()}
+    gone = [n for n in names if n not in after]
+    assert removed == len(gone)
+    safe = {n for n in names if abs(now - before[n].st_mtime) < 60} | set(names[-1:])
+    assert not safe & set(gone), "it deleted the newest one, or the one being recorded"
+
+    def too_old(n):
+        live = any(recordings._start_ts(n) <= e and before[n].st_mtime >= s for s, e in periods)
+        return keep_hours and now - before[n].st_mtime > (days * 86400 if days and live else keep_hours * 3600)
+    assert {n for n in names if too_old(n)} - safe <= set(gone), "one is too old and still there"
+    for_space = [n for n in gone if not too_old(n)]
+    assert not any(before[n].st_nlink > 1 for n in for_space), "deleted for space, although the Workspace still holds it"
+    free_at_last = disk(folder)[2] >= recordings.FREE_SHARE * capacity
+    loose = [n for n in names if n not in safe and before[n].st_nlink == 1]
+    assert for_space == [n for n in loose if not too_old(n)][:len(for_space)], "not the oldest first"
+    assert free_at_last or not (set(loose) & after), "too little space, and it stopped deleting"
+
+
+def test_cleanup_tells_apart_what_was_old_and_what_was_in_the_way(tmp_path):
+    now = 1_800_000_000
+    for i, age_h in enumerate((30, 20, 5, 4, 0.5)):
+        p = tmp_path / (time.strftime("%Y-%m-%d_%H-%M-%S", time.gmtime(now - age_h * 3600)) + f"-{i:06d}.mp4")
+        p.write_bytes(b"x" * 1000)
+        os.utime(p, (now - age_h * 3600,) * 2)
+    old: list[str] = []
+    n = cleanup(tmp_path, disk=lambda _f: (100, 99, 1), keep_hours=8, now=now, deleted_old=old)
+    assert n == 4 and len(old) == 2                                 # the newest one always stays

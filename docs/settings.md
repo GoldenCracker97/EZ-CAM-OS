@@ -23,7 +23,7 @@
 | `protocol` | `both` | What Streamlabs or OBS can use: `both`, `rtsp` or `srt`. The other one's port is then closed. If `srt` is chosen but SRT can't be encrypted (see `stream_password`), RTSP stays on. |
 | `mic_gain_db` / `mic_muted` | `0` / `false` | Microphone gain (-20 to 20 dB) and mute; both change live. |
 | `recording` | `true` | Keep the stream on the box's drive as a backup. |
-| `recording_mode` | `streaming` | `streaming`: only while Streamlabs or OBS is connected; `always`. |
+| `recording_mode` | `streaming` | `streaming`: while Streamlabs or OBS is connected, and 5 minutes longer; `always`. |
 | `recording_keep_hours` | `8` | Hours of recordings kept (1–168). |
 | `recording_file_minutes` | `240` | Length of each recording file (1–240 minutes). A new file also starts whenever the stream restarts or this is changed. |
 | `recording_max_gb` | `0` | Space limit for recordings in GB (0: none beyond keeping a tenth of the drive free). |

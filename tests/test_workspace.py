@@ -1,4 +1,6 @@
+import os
 import time
+from pathlib import Path
 
 from ezcam.workspace import (PRESETS, Queue, add_job, build_command, output_name, parse_progress, remove_job,
                              validate_settings)
@@ -77,6 +79,7 @@ class FakeEnv:
         self.recordings_dir.mkdir(parents=True)
         self.calls, self.lines, self.free, self.total, self.result = [], [], free, total, result
         self.t = 1000.0
+        self.length = 600.0                          # what the finished file turns out to be
 
     def stop_stream(self):
         self.calls.append("stop")
@@ -94,6 +97,9 @@ class FakeEnv:
 
     def recorded_height(self):
         return 1080
+
+    def seconds_of(self, path):
+        return self.length
 
     def now(self):
         self.t += 1
@@ -224,3 +230,93 @@ def test_real_ffmpeg_joins_pieces_and_reports_progress(tmp_path):
     dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
                                capture_output=True, text=True).stdout)
     assert abs(dur - 4) < 0.6 and seen and seen[-1] >= 90
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_originals_are_kept_when_the_new_file_is_too_short(tmp_path):
+    # FFmpeg reports success even when a piece can't be read and the rest is missing.
+    env = FakeEnv(tmp_path)
+    env.length = 250.0
+    _queue(env, ["join"], delete_originals=True)
+    run_queue(env)
+    assert len(list(env.recordings_dir.iterdir())) == 1
+    assert any("shorter" in line and "kept" in line for line in env.lines)
+    env.length = None                                    # it can't be measured: not good enough to delete anything
+    _queue(env, ["join"], delete_originals=True)
+    run_queue(env)
+    assert len(list(env.recordings_dir.iterdir())) == 1
+
+
+def test_real_ffmpeg_says_success_with_a_piece_missing_and_the_originals_stay(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    env = FakeEnv(tmp_path)
+    real = workspace.RealEnv.__new__(workspace.RealEnv)
+    env.run_ffmpeg, env.seconds_of = real.run_ffmpeg, real.seconds_of
+    names = [f"2026-12-21_16-3{i}-00-000000.mp4" for i in range(3)]
+    for n in names:
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10", "-f", "lavfi",
+                        "-i", "sine", "-t", "6", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-movflags",
+                        "frag_keyframe+empty_moov", str(env.recordings_dir / n)], check=True)
+    for broken, left in ((False, 0), (True, 3)):
+        for n in names:
+            if not (env.recordings_dir / n).exists():
+                shutil.copy(tmp_path / n, env.recordings_dir / n)
+            shutil.copy(env.recordings_dir / n, tmp_path / n)
+        if broken:
+            (env.recordings_dir / names[1]).write_bytes(b"")   # a power cut right after the file was made
+        stream = {"id": names[0][:-4], "pieces": names, "seconds": 18, "start_ts": 1.8e9, "size": 100}
+        add_job(env.queue, env.sources_root, env.recordings_dir, stream, (0, 18), {"preset": "join"}, True)
+        run_queue(env)
+        assert len(list(env.recordings_dir.iterdir())) == left, env.lines
+
+
+# ---------- nothing is deleted before the new file is on the drive (v0.3.0) ----------
+
+def test_the_new_file_is_on_the_drive_before_anything_is_deleted(tmp_path, monkeypatch):
+    # Linux keeps new files in memory for up to half a minute: a power cut then could lose both.
+    env, order = FakeEnv(tmp_path), []
+    _queue(env, ["smaller"], delete_originals=True)
+    fsync, unlink = os.fsync, Path.unlink
+    monkeypatch.setattr(workspace.os, "fsync", lambda fd: order.append(("on the drive", os.readlink(f"/proc/self/fd/{fd}"))) or fsync(fd))
+    monkeypatch.setattr(workspace.Path, "unlink", lambda self, missing_ok=False: order.append(("deleted", str(self))) or unlink(self, missing_ok=missing_ok))
+    run_queue(env)
+    video, = (tmp_path / "saved").glob("*.mp4")
+    first = next(n for n, (what, path) in enumerate(order) if what == "deleted" and path.endswith(".mp4") and "/saved/" not in path)
+    written = [path for what, path in order[:first] if what == "on the drive"]
+    assert str(video) + ".part" in written or str(video) in written
+    assert str(video.parent) in written                                 # and its name in the folder
+    assert not list(env.recordings_dir.glob("*.mp4"))
+
+
+def test_a_drive_error_while_writing_out_keeps_the_originals(tmp_path, monkeypatch):
+    env = FakeEnv(tmp_path)
+    _queue(env, ["smaller"], delete_originals=True)
+
+    def broken(_path):
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(workspace, "_write_out", broken)
+    run_queue(env)
+    job, = env.queue.load()
+    assert job["state"] == "failed" and "Input/output error" in job["error"]
+    assert len(list(env.recordings_dir.glob("*.mp4"))) == 1 and not list((tmp_path / "saved").iterdir())
+    assert env.calls[-1] == "start"                                     # the stream is back all the same
+
+
+def test_links_that_belong_to_no_job_give_their_space_back(tmp_path):
+    env = FakeEnv(tmp_path)
+    waiting, done = _queue(env, ["join", "join"])
+    workspace._update(env.queue, done["id"], state="done")
+    lost = env.sources_root / "20261221-101010-abcd"                    # the power went out before the job was in the queue
+    fresh = env.sources_root / "20261221-101011-abcd"                   # the page is adding this one right now
+    other = env.sources_root / "something-else"
+    for folder in (lost, fresh, other):
+        folder.mkdir()
+        (folder / "a.mp4").write_bytes(b"x")
+    for folder in (env.sources_root / waiting["id"], env.sources_root / done["id"], lost, other):
+        os.utime(folder, (time.time() - 3600,) * 2)
+    workspace.restore(env)
+    assert sorted(p.name for p in env.sources_root.iterdir()) == sorted([waiting["id"], fresh.name, other.name])

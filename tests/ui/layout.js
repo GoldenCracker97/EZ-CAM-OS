@@ -36,7 +36,8 @@ async function overflow(p, rootSel, bottom) {
       if (!r.width || !r.height || cs.visibility === 'hidden' || el.closest('.off-page')) continue;
       if (r.bottom > limit + 1 || r.right > innerWidth + 1) bad.push(`${el.tagName.toLowerCase()}#${el.id}.${el.className} bottom ${Math.round(r.bottom)}`);
     }
-    return {bad: bad.slice(0, 3), scroll: document.scrollingElement.scrollHeight > innerHeight};
+    const inside = [document.querySelector('main.phone'), document.querySelector('.card.open')].filter((e) => e && e.scrollHeight > e.clientHeight + 1);
+    return {bad: bad.slice(0, 3), scroll: document.scrollingElement.scrollHeight > innerHeight || inside.map((e) => `${e.id || 'main'} by ${e.scrollHeight - e.clientHeight} px`).join() || false};
   }, [rootSel, bottom]);
 }
 
@@ -70,6 +71,10 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
     const phone = async () => {
     const p = await b.newPage({...devices['iPhone 16'], deviceScaleFactor: 1});
     await sampleRoutes(p);
+    await p.goto(URL); await p.waitForTimeout(1500);
+    const small = await p.evaluate(() => [...document.querySelectorAll('input:not([type=checkbox]):not([type=range]):not([type=file]), select, textarea')]
+      .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.name || e.id));
+    check('phone: tapping a field does not zoom the page (an iPhone does that below 16 px)', !small.length, small.join(', '));
     for (const [tab, cards] of Object.entries(TABS)) {
       await p.goto(URL + '#' + tab); await p.waitForTimeout(2200);
       const tabbar = await p.$eval('.tabbar', (e) => e.getBoundingClientRect().top);
@@ -82,6 +87,8 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
         if (!(await p.$(`#tile-${card}`)) || await p.$eval(`#card-${card}`, (e) => e.hidden)) continue;
         await p.click(`#tile-${card}`); await p.waitForTimeout(500);
         await p.evaluate((c) => { for (const d of document.querySelectorAll(`#card-${c} details`)) d.open = true; }, card); await p.waitForTimeout(300);
+        await p.waitForFunction((c) => !/Loading…/.test(document.querySelector(`#card-${c}`).textContent), card, {timeout: 8000}).catch(() => check(`phone ${tab}/${card} has loaded`, false));
+        await p.waitForTimeout(100);
         const limit = await p.evaluate(() => {
           const pg = document.getElementById('sheet_pager');
           return (pg.hidden ? document.querySelector('.tabbar') : pg).getBoundingClientRect().top;
@@ -99,11 +106,50 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
           const f = (await p.evaluate(faults)).concat(await p.evaluate(smallTargets, `#card-${card} :is(button, a.button, select, input:not([type=range])), .sheet-bar button, .sheet-pager button`));
           check(`phone ${tab}/${card} page ${n + 1}: fields and ⚠ in place, big enough to tap`, !f.length, f.join('; '));
           if (SHOTS) await p.screenshot({path: path.join(SHOTS, `phone-${tab}-${card}-${n + 1}.png`)});
-          if (n + 1 < pages) { await p.click('#sheet_next'); await p.waitForTimeout(200); }
+          if (n + 1 < pages) {
+            if (await p.isDisabled('#sheet_next')) {       // a value on the card got shorter while we looked, and with it the card
+              console.log(`note phone ${tab}/${card}: ${pages} pages became ${await p.textContent('#sheet_page')}`); break;
+            }
+            await p.click('#sheet_next', {timeout: 5000}); await p.waitForTimeout(200);
+          }
         }
         await p.click('#sheet_back'); await p.waitForTimeout(300);
       }
     }
+    };
+    // Sideways, and on a phone smaller than an iPhone 16, not everything fits: it can then be scrolled to, not cut off.
+    const small = async (name, device) => {
+      const p = await b.newPage({...device, deviceScaleFactor: 1});
+      await sampleRoutes(p); await p.goto(URL); await p.waitForTimeout(2200);
+      const reach = (root) => p.evaluate((sel) => {
+        const lost = [], bar = document.querySelector('.tabbar').getBoundingClientRect().top;
+        for (const e of document.querySelectorAll(`${sel} :is(button, a, input, select, summary)`)) {
+          if (!e.getClientRects().length || !e.checkVisibility() || e.closest('.off-page') || (sel.startsWith('#panel') && e.closest('.card:not(#card-preview)'))) continue;
+          e.scrollIntoView({block: 'nearest'});
+          for (let a = e.parentElement; a; a = a.parentElement) if (a.scrollTop && getComputedStyle(a).overflowY === 'hidden') a.scrollTop = 0;     // a finger can't scroll that
+          const r = e.getBoundingClientRect();
+          const at = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), r.top + r.height / 2);
+          if (r.bottom > bar + 1 || r.top < 0 || r.left < 0 || r.right > innerWidth || !at || !(e.contains(at) || at.contains(e))) lost.push((e.id || e.name || e.textContent.trim().slice(0, 20)) + ' ' + Math.round(r.top) + '-' + Math.round(r.bottom));
+        }
+        return lost;
+      }, root);
+      const lost = [];
+      for (const [tab, cards] of Object.entries(TABS)) {
+        await p.click(`#tab-${tab}`); await p.waitForTimeout(300);
+        lost.push(...(await reach(`#panel-${tab}`)).map((x) => `${tab}: ${x}`));
+        for (const card of cards) {
+          if (!(await p.$(`#card-${card}`)) || await p.$eval(`#card-${card}`, (e) => e.hidden)) continue;
+          await p.evaluate(([t, c]) => { location.hash = `#${t}/${c}`; for (const d of document.querySelectorAll(`#card-${c} details`)) d.open = true; }, [tab, card]); await p.waitForTimeout(400);
+          for (let n = 0; n < 40; n++) {
+            lost.push(...(await reach(`#card-${card}`)).map((x) => `${card}: ${x}`));
+            if (!(await p.isVisible('#sheet_next')) || await p.isDisabled('#sheet_next')) break;
+            await p.click('#sheet_next', {timeout: 2000}).catch(() => {}); await p.waitForTimeout(80);
+          }
+          await p.click('#sheet_back'); await p.waitForTimeout(150);
+        }
+      }
+      check(`${name}: every button and field can be reached`, !lost.length, `${lost.length}: ${lost.slice(0, 6).join('; ')}`);
+      await p.close();
     };
     const wide = async (w) => {
       const d = await b.newPage({viewport: {width: w, height: 900}}), f = [];
@@ -117,7 +163,7 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
       check(`desktop ${w} wide: fields and ⚠ in place on every tab`, !f.length, f.join('; '));
       await d.close();
     };
-    await Promise.all([phone(), wide(1100).then(() => wide(1440)), wide(1280).then(() => wide(1920))]);
+    await Promise.all([phone(), small('phone sideways', devices['iPhone 16 landscape']), small('small phone', devices['iPhone SE']), wide(1100).then(() => wide(1440)), wide(1280).then(() => wide(1920))]);
     for (const [w, h] of [[1366, 768], [1920, 1080]]) {
       const d = await b.newPage({viewport: {width: w, height: h}});
       await d.goto(URL + '#live'); await d.waitForTimeout(1500);

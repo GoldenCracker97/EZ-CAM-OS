@@ -73,12 +73,12 @@ def apply_rules(text: str, run=subprocess.run, path: Path = RULES_FILE) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-        check = run(["nft", "-c", "-f", str(path)], capture_output=True, text=True, timeout=30)
+        check = run(["nft", "-c", "-f", str(path)], capture_output=True, text=True, errors="replace", timeout=30)
         if check.returncode != 0:
             event(f"Firewall rules were not loaded ({(check.stderr or '').strip()[:200]}); the previous rules stay",
                   "error")
             return False
-        load = run(["nft", "-f", str(path)], capture_output=True, text=True, timeout=30)
+        load = run(["nft", "-f", str(path)], capture_output=True, text=True, errors="replace", timeout=30)
         if load.returncode != 0:
             event(f"Firewall rules did not load ({(load.stderr or '').strip()[:200]}); the previous rules stay", "error")
             return False
@@ -92,7 +92,7 @@ def hotspot_running(run=subprocess.run) -> bool:
     from .network import parse_hotspot_active
     try:
         out = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"],
-                  capture_output=True, text=True, timeout=10).stdout
+                  capture_output=True, text=True, errors="replace", timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return False
     return parse_hotspot_active(out)

@@ -1,6 +1,8 @@
 import socket
 import time
 
+import pytest
+
 from ezcam.health import (
     HealthMonitor,
     ProgressListener,
@@ -26,7 +28,7 @@ progress=continue
 
 
 def test_parse_progress_reads_a_report():
-    assert parse_progress(BLOCK) == {"frame": 76, "dup": 3, "drop": 1}
+    assert parse_progress(BLOCK).items() >= {"frame": 76, "dup": 3, "drop": 1}.items()
 
 
 def test_parse_progress_ignores_rubbish():
@@ -198,7 +200,7 @@ def test_listener_returns_the_newest_report_with_its_arrival_time():
             if got and got[1]["frame"] == 226:
                 break
         at, report = got
-        assert report == {"frame": 226, "dup": 3, "drop": 1}
+        assert report == {"frame": 226, "dup": 3, "drop": 1, "out_s": 2.533333}
         assert isinstance(at, float)
         assert listener.wait(0.05) is None                 # nothing new since
     finally:
@@ -282,3 +284,63 @@ def test_a_webcam_warming_up_is_no_stutter_but_a_slow_one_is():
             out += mon.feed(5.0 * i, {"frame": 300 * i, "dup": repeated * i, "drop": 0}, 60)
         assert bool(out) is alert, repeated
         assert not alert or "camera delivered 56.4 of 60 fps" in out[0]
+
+
+def test_the_count_of_frames_is_known_only_while_ffmpeg_reports():
+    listener = ProgressListener(port=0)
+    try:
+        assert listener.frames() is None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
+            tx.sendto(BLOCK.encode(), ("127.0.0.1", listener.port))
+            listener.wait(0.2)
+            assert listener.frames() == 76
+            tx.sendto(BLOCK.replace("frame=76", "frame=90").encode(), ("127.0.0.1", listener.port))
+            assert listener.wait(0.2) is None and listener.frames() == 90      # too soon for the stutter report, not for this
+        import time
+        assert listener.frames(now=time.monotonic() + 6) is None
+    finally:
+        listener.close()
+
+
+def test_no_picture_at_all_is_no_stutter():
+    mon = HealthMonitor()
+    mon.feed(0, sample(0))
+    mon.feed(20, sample(1200), expected_fps=60)
+    assert mon.feed(25, sample(1200), expected_fps=60) == [] and mon.latest["stutter"] is False
+
+
+# ---------- a stream that falls behind real time (v0.3.0) ----------
+
+def test_progress_says_how_much_video_there_is():
+    from ezcam.health import parse_progress
+    text = "frame=10\ndup_frames=0\ndrop_frames=0\nout_time_us=1500000\nprogress=continue\n"
+    assert parse_progress(text)["out_s"] == 1.5
+    assert parse_progress(text.replace("1500000", "N/A"))["out_s"] is None                   # nothing yet
+    assert parse_progress("frame=10\ndup_frames=0\ndrop_frames=0\n")["out_s"] is None
+
+
+def test_how_far_the_stream_is_behind():
+    from ezcam.health import Behind
+    b = Behind()
+
+    def at(now, frame, out_s):
+        return b.feed(now, {"frame": frame, "out_s": out_s})
+    assert at(100, 10, None) is None
+    assert at(101, 30, 0.5) == 0 and at(106, 180, 5.6) == 0                    # settled: this is "in step"
+    assert at(111, 330, 10.5) == pytest.approx(0.1)
+    assert at(116, 400, 13.0) == pytest.approx(2.6) and at(121, 450, 15.0) == pytest.approx(5.6)       # too slow
+    assert at(126, 900, 25.5) == pytest.approx(0.1)                            # it caught up by itself
+    # A dark camera is not a slow box: no new picture, no news. Then its time stamps jump ahead.
+    assert at(131, 900, 25.5) == at(151, 900, 25.5) == pytest.approx(0.1)
+    assert at(156, 930, 55.4) == pytest.approx(0.2)
+    assert at(160, 5, 0.1) == 0                                                # a new stream begins anew
+
+
+def test_the_reporter_hands_it_on():
+    from ezcam.watchdog import HealthReporter
+    r = HealthReporter(read_text=lambda _p: "", temp=lambda: None)
+    for now, out_s in ((0, 0.0), (5, 5.0), (10, 8.0)):
+        r.step(now, (now, {"frame": int(now * 30) + 1, "dup": 0, "drop": 0, "out_s": out_s}), 30.0)
+    assert r.snapshot(0)["behind_s"] == 2.0
+    r.step(60, None, 30.0)                                                     # the stream stopped
+    assert r.snapshot(0)["behind_s"] is None

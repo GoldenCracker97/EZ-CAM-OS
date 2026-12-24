@@ -9,7 +9,6 @@ import pytest
 from ezcam import update
 from ezcam.config import Config
 from ezcam.update import (
-    Release,
     api_base,
     asset_names,
     bless_uki,
@@ -678,3 +677,122 @@ def test_health_check_accepts_the_boxs_own_https_page(tmp_path, monkeypatch):
         monkeypatch.setattr(update, "PAGE_URL", f"https://127.0.0.1:{srv.server_port}/api/status")
         assert update.Env.healthy(object.__new__(update.Env)) is ok, status
         srv.shutdown()
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_a_broken_answer_while_downloading_ends_the_update_in_words(env):
+    # http.client's own errors aren't OSErrors: the page stayed on "Downloading" until a restart.
+    import http.client
+
+    def broken(url, dest, progress=None):
+        raise http.client.IncompleteRead(b"half")
+    env.download = broken
+    assert update.install(env, Config(), BUILD) == 1
+    assert state()["phase"] == "error" and "Nothing was changed" in state()["message"]
+
+    def no_json(url):
+        raise http.client.BadStatusLine("?")
+    env.fetch_json = no_json
+    assert update.check(env, Config(), BUILD) == 1 and "reach" in state()["message"]
+
+
+def test_any_other_failure_ends_the_update_in_words_too(env, monkeypatch):
+    def broken_drive(path):
+        raise RuntimeError("the drive said no")
+    monkeypatch.setattr(update, "sha256_file", broken_drive)
+    monkeypatch.setattr(update, "Env", lambda: env)
+    monkeypatch.setattr(update, "read_build_info", lambda: BUILD)
+    monkeypatch.setattr(update, "SAVED_CONFIG", env.esp_dir / "none.conf")
+    assert update.main(["install"]) == 1
+    assert state()["phase"] == "error" and "the drive said no" in state()["message"]
+
+
+def test_an_install_whose_program_is_gone_is_not_running(env):
+    # Killed in the middle: its last phase stood on the page, and no new try was possible.
+    import os
+    update.write_state(phase="downloading", percent=40, pid=os.getpid())
+    assert update.busy(update.read_state()) is True
+    update.write_state(pid=2 ** 22 + 12345)
+    assert update.busy(update.read_state()) is False
+    assert update.check(env, Config(), BUILD) == 0 and state()["phase"] == "idle"
+    update.write_state(phase="restarting", pid=2 ** 22 + 12345)      # it ends by itself while the box restarts
+    assert update.busy(update.read_state()) is True
+
+
+def test_a_check_that_ends_after_an_install_began_leaves_it_alone(env):
+    import os
+    look = env.fetch_json
+
+    def slow(url):
+        update.write_state(phase="downloading", percent=3, pid=os.getpid())
+        return look(url)
+    env.fetch_json = slow
+    update.check(env, Config(), BUILD)
+    assert (state()["phase"], state()["percent"]) == ("downloading", 3)
+
+
+def test_install_notes_its_program(env):
+    import os
+    update.install(env, Config(), BUILD)
+    assert state()["pid"] == os.getpid()
+
+
+def test_health_check_takes_a_broken_answer_as_not_healthy_yet(monkeypatch):
+    import http.client
+
+    def broken(*a, **k):
+        raise http.client.BadStatusLine("?")
+    monkeypatch.setattr(update.urllib.request, "urlopen", broken)
+    assert update.Env().healthy() is False
+
+
+# ---------- one at a time on the boot partition (v0.3.0) ----------
+
+def test_the_boot_partition_is_open_for_one_program_at_a_time(env):
+    # Seen in a VM: the look for updates closed it just as a new version was to be accepted.
+    import fcntl
+    first = update._open_esp(env, "/dev/sda1", write=False)
+    assert first is not None
+    other = open(update.ESP_MOUNT.with_name("esp.lock"), "w")
+    with pytest.raises(BlockingIOError):
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    first[1]()
+    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)                 # closed again: free for the next
+    waits = []
+
+    def sleep(seconds):                                               # the other program is done after a while
+        waits.append(seconds)
+        if len(waits) == 3:
+            other.close()
+    env.sleep = sleep
+    folder, close = update._open_esp(env, "/dev/sda1", write=True)
+    assert len(waits) == 3 and list_ukis(folder)
+    close()
+
+
+def test_a_boot_partition_that_stays_busy_is_given_up_at_last(env, monkeypatch):
+    import fcntl
+    update.ESP_MOUNT.parent.mkdir(parents=True, exist_ok=True)
+    other = open(update.ESP_MOUNT.with_name("esp.lock"), "w")
+    fcntl.flock(other, fcntl.LOCK_EX)
+    clock = [0.0]
+    monkeypatch.setattr(update.time, "monotonic", lambda: clock[0])
+    env.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+    assert update._open_esp(env, "/dev/sda1", write=False) is None and 60 <= clock[0] <= 600
+
+
+def test_accepting_a_version_tries_again_when_the_boot_partition_is_not_writable(env):
+    shutil.rmtree(env.esp_dir)
+    env.esp_dir = esp(env.tmp, "ezcam_v0.1.3+2-1.efi")
+    env.mounter = FakeMounter({"/dev/sda1": env.esp_dir})
+    real, refused = env.mounter.mount, []
+
+    def mount(device, target, readonly):
+        if not readonly and len(refused) < 3:
+            refused.append(1)
+            return False
+        return real(device, target, readonly)
+    env.mounter.mount = mount
+    assert update.bless(env) == 0 and len(refused) == 3
+    assert [u.tries_left for u in list_ukis(env.esp_dir)] == [None]

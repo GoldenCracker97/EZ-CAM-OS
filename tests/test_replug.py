@@ -10,6 +10,7 @@ C920 = Camera("046d:082d@1-1", "HD Pro Webcam C920", "/dev/video4", "webcam", "1
 LINK = Camera("0fd9:0066@2-1", "Cam Link 4K", "/dev/video8", "camlink", "2-1", "0fd9", "0066")
 AT = Mic("AT2020USB", "AT2020USB+", "plughw:CARD=AT2020USB,DEV=0", "1-2", "0909", "001c")
 C920_MIC = Mic("C920", "HD Pro Webcam C920", "plughw:CARD=C920,DEV=0", "1-1", "046d", "082d")
+PIP = {"name": C920.name, "width": 1280, "height": 720, "fps": 30.0}
 BRIO_MIC = Mic("BRIO", "Logitech BRIO", "plughw:CARD=BRIO,DEV=0", "2-4", "046d", "085e")
 
 
@@ -32,8 +33,16 @@ def running(camera=BRIO, kind="usb-mic", mic=AT, **more):
     ("another microphone", running(kind="webcam-mic", mic=BRIO_MIC), {}, [BRIO], [BRIO_MIC, AT], None),
     ("microphone is gone", running(), {}, [BRIO], [], None),
     (None, running(kind="silent", mic=None), {"mic": "none"}, [BRIO], [AT], None),
-    ("second camera", running(extras={"pip": False}), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),
-    ("second camera", running(extras={"pip": True}), {"pip_camera": C920.name}, [BRIO], [AT], None),
+    ("second camera", running(), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),        # plugged in now
+    ("second camera", running(pip=PIP, pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO], [AT], None),
+    ("second camera", running(pip=PIP, pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO, C920], [AT], "1-1"),
+    (None, running(pip=PIP, pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),
+    # The corner camera stood in while the main one was unplugged: the main one takes over again.
+    ("another camera", running(camera=C920), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),
+    # Left out of the stream (switched off after failures, or no picture the box can use): plugging
+    # anything restarted the stream each time, to no avail.
+    (None, running(pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),
+    (None, running(pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO], [AT], None),
     (None, {"status": "no_camera"}, {}, [BRIO], [AT], "2-4"),                               # the stream service is looking itself
     (None, {"status": "off"}, {}, [BRIO], [AT], "2-4"),                                     # the kill switch
     (None, {}, {}, [BRIO], [AT], "2-4"),

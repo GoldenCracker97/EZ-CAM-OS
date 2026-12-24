@@ -435,3 +435,72 @@ def test_remove_web_password_on_a_stick(tmp_path):
     r = apply_stick_text("remove_web_password = yes\n", p)
     assert load_saved(p).config.web_password == "" and "web_password" in r.changed
     assert load_saved(p).config.wifi_ssid == "Home"
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_a_number_with_thousands_of_digits_is_refused_not_a_crash():
+    # Python itself refuses to convert numbers over 4300 digits; the box must still start.
+    for key in ("audio_delay_ms", "recording_keep_hours", "twitch_bitrate_mbps", "pip_size_pct", "srt_latency_ms",
+                "live_keep_days", "framerate", "video_bitrate_mbps"):
+        r = parse(f"wifi_ssid = Home\n{key} = {'9' * 5000}\n")
+        assert getattr(r.config, key) == getattr(Config(), key)
+        assert any(w.startswith(key + ":") for w in r.warnings)
+
+
+def test_only_real_line_ends_end_a_line():
+    # str.splitlines() also breaks at these; a value holding one lost its end, and the rest was read as a new line.
+    for odd in ("\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029"):
+        r = parse(f"wifi_ssid = Home\nweb_password = abc{odd}recording = false\n")
+        assert r.config.web_password == f"abc{odd}recording = false" and r.config.recording is Config().recording
+    assert parse("wifi_ssid = A\rhostname = b\r\ntheme = purple-green\n").config.hostname == "b"
+
+
+def test_every_setting_survives_being_written_and_read_again():
+    import random
+    rng = random.Random(3)
+    pieces = list("abcXYZ019 \"'#=\\;:%$äß漢😀\u00a0\u2028\t") + [" #", '"" ', "# ", ' "']
+    texts = ["".join(rng.choice(pieces) for _ in range(rng.randint(1, 12))) for _ in range(400)]
+    for t in texts:
+        for key in ("wifi_ssid", "wifi_password", "web_password", "ssh_password"):
+            assert getattr(parse(to_text(Config(**{key: t}))).config, key) == t, (key, t)
+        name = t.strip()                                 # device names never start or end with a space
+        if name and name.lower() not in ("auto", "none"):
+            for key in ("camera", "mic", "pip_camera"):
+                assert getattr(parse(to_text(Config(**{key: name}))).config, key) == name, (key, name)
+
+
+def test_wifi_passwords_are_counted_in_bytes_as_wifi_does():
+    # 40 x "ä" is 80 bytes: the hotspot would never have started with it.
+    r = parse("wifi_ssid = Home\nsetup_hotspot_password = " + "ä" * 40 + "\n")
+    assert r.config.setup_hotspot_password == "" and any("setup_hotspot_password" in w for w in r.warnings)
+    assert parse("wifi_ssid = Home\nsetup_hotspot_password = ääääöö\n").config.setup_hotspot_password == "ääääöö"
+    assert any("wifi_password" in w for w in parse("wifi_ssid = Home\nwifi_password = " + "ä" * 40).warnings)
+
+
+def test_wifi_country_is_two_plain_letters():
+    assert parse("wifi_ssid = Home\nwifi_country = öä\n").config.wifi_country == Config().wifi_country
+
+
+def test_comments_stand_above_the_settings_they_explain():
+    lines = to_text(Config()).splitlines()
+    at = lines.index("stream_encryption = false" if not Config().stream_encryption else "stream_encryption = true")
+    assert "encrypt" in lines[at - 1]
+    assert "backup recording" in lines[lines.index("recording = true" if Config().recording else "recording = false") - 1]
+    above_password = lines[lines.index("stream_password =") - 1]
+    assert ". _ -" not in above_password and "ezcam" in above_password       # symbols are allowed since v0.2.5
+
+
+def test_a_stick_says_that_the_box_keeps_its_own_setting():
+    box = Config(wifi_ssid="Home", stream_password="oldpassword1", video_bitrate_mbps=9)
+    r = parse("video_bitrate_mbps = fast\nstream_password = has space\n", box=box)
+    text = " ".join(r.warnings)
+    assert "default" not in text and "NO password" not in text and "wifi_ssid" not in text
+    assert text.count("keeps") == 2 and r.present == set()
+
+
+def test_a_stick_can_turn_ssh_on_with_the_password_the_box_has():
+    box = Config(wifi_ssid="Home", ssh_password="longenough1")
+    r = parse("ssh_enabled = true\n", box=box)
+    assert r.config.ssh_enabled is True and not r.warnings
+    assert parse("ssh_enabled = true\n", box=Config(wifi_ssid="Home")).config.ssh_enabled is False

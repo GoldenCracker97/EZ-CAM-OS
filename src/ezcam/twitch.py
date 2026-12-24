@@ -36,7 +36,11 @@ def build_twitch_command(cfg: Config, enc: EncoderChoice, fps: float) -> list[st
     else:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", rate, "-maxrate", rate,
                 "-bufsize", rate, "-g", gop, "-bf", "0", "-pix_fmt", "yuv420p"]
-    return cmd + ["-c:a", "copy", "-f", "flv", url]
+    # When the internet stalls, give up after seconds and connect again (the service restarts this).
+    # Without a limit it waited on the dead connection for up to a quarter of an hour.
+    # copyinkf: FFmpeg 7.1 doesn't mark sound from an RTSP stream as keyframes, and copying waits for the first
+    # one: no sound at all, and the picture held back for it.
+    return cmd + ["-c:a", "copy", "-copyinkf:a", "-rw_timeout", "5000000", "-f", "flv", url]
 
 
 def mask(text: str, key: str) -> str:
@@ -50,28 +54,43 @@ class TwitchControl:
     (a real session) and then disappeared, because closing Streamlabs at the end of a stream
     looks the same as a crash. It hands back as soon as Streamlabs returns, and stops after
     twitch_backup_minutes either way.
+
+    It waits first: after a restart of the box's own stream or a short WiFi dip, Streamlabs is back
+    within seconds, and live all the while. Two senders with the same key would get in each other's
+    way. (OBS tries again after 10 seconds; Twitch bridges a gap of up to 90.)
     """
 
-    def __init__(self, armed_after_s: float = 300):
-        self.armed_after_s = armed_after_s
+    def __init__(self, armed_after_s: float = 300, wait_s: float = 20, same_session_s: float = 60):
+        self.armed_after_s, self.wait_s, self.same_session_s = armed_after_s, wait_s, same_session_s
+        self.session_start = None         # a short interruption doesn't end the session
+        self.missed_since = None          # since when there is a picture that nobody fetches
+        self.took_over = False
+        self.gone_since = None            # since when there is no picture at all
+        self.streaming = False            # the stream server's last answer
         self.manual = False
         self.connected_since = None
         self.last_viewer = None
-        self.backup_until = None
+        self.dropped_at = None            # when Streamlabs or OBS dropped out of a real session
         self.cancelled = False
         self.live_with_viewer = None      # whether you were live while Streamlabs or OBS last watched
 
     def stop_backup(self) -> None:
         self.cancelled = True
 
-    def backing_up(self, now: float) -> bool:
-        return self.backup_until is not None and now <= self.backup_until and not self.cancelled
+    def backing_up(self, now: float, cfg: Config) -> bool:
+        return self.dropped_at is not None and now <= self.dropped_at + cfg.twitch_backup_minutes * 60 and not self.cancelled
 
-    def decide(self, now: float, cfg: Config, viewer: bool, streaming: bool, live: bool | None = None) -> bool:
+    def decide(self, now: float, cfg: Config, viewer: bool, streaming: bool | None, live: bool | None = None) -> bool:
+        """streaming: None when the stream server didn't answer. That is no news: a broadcast goes on, and
+        nobody is missed yet."""
+        news = streaming is not None
+        self.streaming = streaming = bool(streaming) if news else self.streaming
         guard = cfg.live_backup_guard and cfg.live_detection != "off" and live is not None
         if viewer:
             if self.connected_since is None:
-                self.connected_since, self.backup_until, self.cancelled = now, None, False
+                if self.last_viewer is None or now - self.last_viewer > self.same_session_s:
+                    self.session_start = now
+                self.connected_since, self.dropped_at, self.cancelled = self.session_start, None, False
             self.last_viewer = now
             self.live_with_viewer = live
         elif self.connected_since is not None:
@@ -79,15 +98,27 @@ class TwitchControl:
             # backup only takes over if you were live when it disappeared.
             if self.last_viewer - self.connected_since >= self.armed_after_s and \
                     not (guard and not (live or self.live_with_viewer)):
-                self.backup_until = now + cfg.twitch_backup_minutes * 60
+                self.dropped_at = now
             self.connected_since = None
+        if viewer or not streaming or not news:
+            self.missed_since = None
+        elif self.missed_since is None:
+            self.missed_since = now
+        self.gone_since = None if streaming else now if self.gone_since is None else self.gone_since
+        # After a restart of the stream it goes on at once. After a longer break, Streamlabs may have been
+        # opened again meanwhile and needs some seconds to connect.
+        long_gone = self.gone_since is not None and now - self.gone_since > self.same_session_s
+        if viewer or long_gone or not self.backing_up(now, cfg):
+            self.took_over = False
         if cfg.twitch_mode == "off" or not cfg.twitch_stream_key or not streaming:
             return False
         if cfg.twitch_mode == "always":
             return True
         if cfg.twitch_mode == "manual":
             return self.manual
-        return not viewer and self.backing_up(now)
+        if self.missed_since is not None and self.backing_up(now, cfg) and now - self.missed_since >= self.wait_s:
+            self.took_over = True
+        return self.took_over
 
 
 def main() -> int:
@@ -101,7 +132,7 @@ def main() -> int:
     for line in proc.stderr:                     # FFmpeg names the URL, key included, in its errors
         sys.stderr.write(mask(line, cfg.twitch_stream_key))
         sys.stderr.flush()
-    return proc.wait()
+    return 1 if proc.wait() else 0               # FFmpeg's own codes read like something else in the log ("224/PAM")
 
 
 if __name__ == "__main__":

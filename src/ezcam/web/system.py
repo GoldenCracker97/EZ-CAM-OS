@@ -30,9 +30,29 @@ from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
 
 def _out(args: list[str], timeout: float = 10) -> str:
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+        return subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
+
+
+class Fresh:
+    """Keeps an answer for a few seconds. Every open page asks the same every 2 s, and each question
+    starts a program: with a phone and a computer open that took processor time from the stream.
+    One that took long is kept longer, so a program that hangs doesn't take the page with it."""
+
+    def __init__(self, seconds: float = 3, clock=None):
+        self.seconds, self.clock, self.lock = seconds, clock or time.monotonic, threading.Lock()
+        self.kept: dict[str, tuple[float, object]] = {}      # name -> (good until, answer)
+
+    def get(self, name: str, make):
+        with self.lock:                                  # others wait for the answer instead of asking too
+            until, answer = self.kept.get(name, (None, None))
+            asked = self.clock()
+            if until is None or asked >= until:
+                answer = make()
+                now = self.clock()
+                self.kept[name] = (now + max(self.seconds, 5 * (now - asked)), answer)
+            return answer
 
 
 def ask(action: str, **args) -> dict:
@@ -44,7 +64,9 @@ def ask(action: str, **args) -> dict:
 
 
 class System:
-    _report: tuple[float, dict] | None = None
+    def __init__(self):
+        self._fresh = Fresh()
+        self._slow = Fresh(300)
 
     def saved_config_path(self) -> Path:
         return SAVED_CONFIG
@@ -61,14 +83,18 @@ class System:
     def wifi_status(self):
         # --rescan no: by default nmcli starts a new WiFi scan when its results are over
         # 30 s old, and a scan takes the radio off its channel and stalls the stream.
-        return parse_wifi_status(_out(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL",
-                                       "device", "wifi", "list", "--rescan", "no"]))
+        return parse_wifi_status(self._fresh.get("wifi", lambda: _out(
+            ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi", "list", "--rescan", "no"], timeout=4)))
+
+    def _devices(self) -> str:
+        return self._fresh.get("devices", lambda: _out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"],
+                                                         timeout=4))
 
     def outside_readers(self):
         return outside_readers()
 
     def wired_status(self):
-        return parse_wired(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))
+        return parse_wired(self._devices())
 
     def health_state(self) -> dict:
         return read_json(HEALTH_STATE, {})
@@ -92,7 +118,7 @@ class System:
         return hotspot_password(cfg)
 
     def hotspot_active(self) -> bool:
-        return parse_hotspot_active(_out(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]))
+        return parse_hotspot_active(self._devices())
 
     def logs(self, lines: int) -> str:
         return _out(["journalctl", "--merge", "-n", str(lines), "--no-pager", "-o", "short",
@@ -120,15 +146,16 @@ class System:
             proc.wait()
 
     def report(self) -> dict:
-        """The stability report over the kept logs (last day and week), worked out once a minute at most."""
+        """The stability report over the kept logs (last day and week), worked out every 5 minutes at most:
+        a week of logs takes a while to read."""
+        return self._slow.get("report", self._make_report)
+
+    def _make_report(self) -> dict:
         now = time.time()
-        if self._report and now - self._report[0] < 60:
-            return self._report[1]
         fields = ["--no-pager", "-o", "json", "--output-fields=MESSAGE"]     # just the text and the time
         timeline = _out(["journalctl", "--merge", "-t", IDENTIFIER, "--since", "-7d", *fields], timeout=30)
         health = _out(["journalctl", "--merge", "-u", "ezcam-watchdog", "--since", "-7d", *fields], timeout=60)
-        self._report = (now, build_report(timeline, health, now))
-        return self._report[1]
+        return build_report(timeline, health, now)
 
     def _camera(self) -> dict | None:
         cam = self.pipeline_state().get("camera")

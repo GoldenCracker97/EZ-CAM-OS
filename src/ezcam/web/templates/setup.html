@@ -14,8 +14,8 @@
       <p>You're connected to the <b>EZCam-Setup</b> hotspot because the box couldn't join your WiFi.
         Enter your WiFi details. The box will restart and join it.</p>
       <form id="setup">
-        <label>WiFi name <input name="wifi_ssid" value="{{ ssid }}" required autocomplete="off"></label>
-        <label>WiFi password <input name="wifi_password" type="password" autocomplete="new-password"></label>
+        <label>WiFi name <input name="wifi_ssid" value="{{ ssid }}" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+        <label>WiFi password <input name="wifi_password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
         <button type="submit">Save and restart</button>
         <p id="setup_result" class="hint"></p>
       </form>

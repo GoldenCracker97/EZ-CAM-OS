@@ -128,7 +128,13 @@ def test_health_summary_rounds_for_the_page():
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
         "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None,
-        "pip_fps": None}
+        "behind_s": 0, "pip_fps": None}
+
+
+def test_a_stream_far_behind_is_a_warning():
+    for behind, said in ((None, False), (2.4, False), (12.3, True)):
+        s = summary(health=health_summary(dict(SNAP, behind_s=behind), now=1004.0))
+        assert any("12 seconds behind" in w for w in s["warnings"]) is said
 
 
 def test_health_summary_ignores_old_or_missing_numbers():
@@ -325,3 +331,53 @@ def test_a_camera_a_little_short_is_not_called_uneven():
                               "stutter": True, "expected_fps": 60})
     assert summary(health=health_summary(snap, now=1000.0))["warnings"][-1] == (
         "The picture is stuttering: the camera is delivering 58 of 60 frames per second.")
+
+
+def test_bitrate_is_unknown_after_the_counter_started_again():
+    from ezcam.status import bitrate_mbps
+    assert bitrate_mbps((10.0, 50_000_000), (12.0, 1000)) is None        # was -200 Mbit/s for a moment
+
+
+def test_a_stream_twitch_refuses_is_a_warning_on_every_page():
+    def shown(refused):
+        snap = {**SNAP, "stream": None, "twitch": {"live": True, "reason": "manual", "refused": refused}}
+        return summary(health=health_summary(snap, now=1000.0))["warnings"]
+    assert any("not live on Twitch" in w for w in shown(True))
+    assert not any("Twitch" in w for w in shown(False))
+
+
+def test_an_empty_corner_is_explained():
+    cfg, name = Config(pip_camera="HD Pro Webcam C920"), "HD Pro Webcam C920"
+    running = dict(PIPE_CAMLINK, status="starting", extras_off=False, pip_seen=None)
+
+    def said(**state):
+        return [w for w in summary(dict(running, **state), cfg=cfg)["warnings"] if "corner" in w or "Be right back" in w]
+    assert said() == [f"The second camera ({name}) isn't connected, so the corner is empty."]
+    main = dict(running["camera"], name=name)
+    assert len(said(camera=main)) == 1 and "is the main picture right now" in said(camera=main)[0]
+    assert "sends no picture the box can use" in said(pip_seen=["x", "3"])[0]
+    assert "Restart the box to try them again" in said(extras_off=True, pip_seen=["x", "3"])[0]
+    assert said(pip=PIP, pip_seen=["x", "3"]) == []
+    assert said(status="no_camera", camera=None) == []                    # nothing streams: that is said elsewhere
+    assert said(status="off") == []
+
+
+# ---------- a stream that was stopped on purpose (v0.3.0) ----------
+
+@pytest.mark.parametrize("off, busy, label", [(True, False, "off"), (False, True, "workspace")])
+def test_a_stream_stopped_on_purpose_leaves_no_old_notices(off, busy, label):
+    # Found by a simulated life: while the Workspace shrank videos, the page went on warning about the last stream.
+    from ezcam.status import pipeline_now
+    last = {**PIPE_CAMLINK, "status": "starting", "codec": "hevc", "codec_slow": True, "fps_limit": {"limit": 30, "from": 60.0},
+            "decode_cap": {"limit": 30, "from": 60.0}, "extras_off": True, "camera_fallback": True, "audio_fallback": True,
+            "pip": {"name": "C920", "width": 640, "height": 360, "fps": 30.0, "dev": "/dev/video4"}, "decoder": "processor"}
+    health = {"stutter": True, "camera_fps": 20.0, "encode_fps": 20.0, "expected_fps": 60.0, "behind_s": 12, "mic_silent_s": 90, "pip_fps": 5.0}
+    quiet = {"config_state": {"source": "usb", "warnings": []}, "bitrate": None}
+    s = summary(pipeline=pipeline_now(last, off, busy, ready=False), path_info=None, health=health, **quiet)
+    assert s["camera_status"] == label and s["warnings"] == []
+    assert s["camera_fallback_note"] is None and s["audio_fallback_note"] is None and s["pip_label"] is None
+    # What is true of the box stays: this one has no hardware encoder.
+    s = summary(pipeline=pipeline_now({**last, "encoder": "software", "emergency": True}, off, busy, ready=False), path_info=None, **quiet)
+    assert len(s["warnings"]) == 1 and "No hardware video encoder" in s["warnings"][0]
+    # While the last pictures still arrive, the stream is there.
+    assert pipeline_now(last, off, busy, ready=True) == last

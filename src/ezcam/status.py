@@ -56,7 +56,7 @@ def fetch_path_info(api: str = MEDIAMTX_API, timeout: float = 2) -> dict | None:
 
 
 def bitrate_mbps(prev: tuple[float, int] | None, cur: tuple[float, int]) -> float | None:
-    if prev is None or cur[0] - prev[0] <= 0:
+    if prev is None or cur[0] - prev[0] <= 0 or cur[1] < prev[1]:      # (the counter began again)
         return None
     return (cur[1] - prev[1]) * 8 / (cur[0] - prev[0]) / 1_000_000
 
@@ -82,6 +82,7 @@ def health_summary(health: dict, now: float, max_age_s: float = 15) -> dict | No
             "stutter": bool(stream.get("stutter")), "restarts_last_hour": health.get("restarts_last_hour") or 0,
             "srt": health.get("srt") if isinstance(health.get("srt"), dict) else None,
             "mic_silent_s": health.get("mic_silent_s") or 0,
+            "behind_s": whole("behind_s") or 0,
             "twitch": health.get("twitch") if isinstance(health.get("twitch"), dict) else None,
             "pip_fps": round(health["pip_fps"], 1) if isinstance(health.get("pip_fps"), (int, float)) else None}
 
@@ -92,6 +93,8 @@ def twitch_label(cfg: Config, state: dict | None) -> str:
     if not cfg.twitch_stream_key:
         return "Needs a stream key"
     if state and state.get("live"):
+        if state.get("refused"):
+            return "Twitch doesn't take the stream. Is the stream key right? Trying again"
         return {"backup": "Live from the box (backup)", "manual": "Live from the box",
                 "always": "Live from the box"}.get(state.get("reason"), "Live from the box")
     return {"backup": "Ready as backup (if Streamlabs or OBS drops out)", "manual": "Ready: press Go live",
@@ -124,6 +127,20 @@ def security_notes(cfg: Config) -> list[str]:
     if cfg.setup_hotspot_password == OLD_HOTSPOT_DEFAULT:          # set before v0.2.6, still the shared one
         notes.append("The setup hotspot uses the default password. Change it below.")
     return notes
+
+
+# What the stream service's note says about the box; the rest is about the stream it started.
+BOX_FACTS = ("encoder", "encoder_driver", "emergency", "codec", "codec_fallback", "audio_setting", "updated_at")
+
+
+def pipeline_now(pipeline: dict, off: bool, busy: bool, ready: bool) -> dict:
+    """The stream service's last note, or that the stream was stopped on purpose. The Workspace stops
+    the service itself, and the kill switch is faster than it: what it noted about its last stream
+    (a lowered frame rate, a second camera) is old news then."""
+    stopped = "off" if off else "workspace" if busy else None
+    if not stopped or ready:
+        return pipeline
+    return {**{k: v for k, v in pipeline.items() if k in BOX_FACTS}, "status": stopped, "camera": None}
 
 
 def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict | None,
@@ -163,9 +180,12 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         audio_label += " (muted)"
     readers = (path_info or {}).get("readers") or []
     warnings = list(config_state.get("warnings") or [])
-    stutter = stutter_warning(health)
+    stutter = None if stopped else stutter_warning(health)
     if stutter:
         warnings.append(stutter)
+    if ((health or {}).get("twitch") or {}).get("refused"):
+        warnings.append("You're not live on Twitch: it doesn't take the box's stream. Check the stream key under Settings, "
+                        "Twitch, and the internet connection. The box goes on trying.")
     if pipeline.get("emergency"):
         warnings.append("No hardware video encoder was found. EZ-CAM-OS needs an Intel or AMD graphics chip; "
                         "until then the processor encodes the stream at 30 fps at most, and it may stutter.")
@@ -186,10 +206,23 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     if limit:
         warnings.append(f"Frame rate lowered to {limit['limit']} fps because the box could not keep up at "
                         f"{limit['from']:g} fps. Choose a frame rate under Settings, Camera and picture to change this.")
+    behind = (health or {}).get("behind_s") or 0
+    if behind >= 5 and not stopped:
+        warnings.append(f"The stream is {behind} seconds behind, because the box can't keep up with it. Choose a lower "
+                        "frame rate under Settings, Camera and picture, or switch off the second camera, logo or card.")
     restarts = (health or {}).get("restarts_last_hour") or 0
     if restarts >= 4:
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "
                         "shows why.")
+    if pipeline.get("extras_off"):
+        warnings.append("The second camera, logo and Be right back card are off, because the stream kept stopping with "
+                        "them. Restart the box to try them again.")
+    elif cfg.pip_camera and pipeline.get("status") == "starting" and camera and not pipeline.get("pip"):
+        warnings.append(f"The second camera ({cfg.pip_camera}) " + (
+            "sends no picture the box can use, so the corner is empty." if pipeline.get("pip_seen") else
+            "is the main picture right now, so the corner is empty. Connect another camera, or choose a different "
+            "one for the corner under Settings, Extras." if camera.get("name", "").lower() == cfg.pip_camera.lower() else
+            "isn't connected, so the corner is empty."))
     chip = CHIPS.get(pipeline.get("encoder_driver"), "Intel")
     pip = pipeline.get("pip") if isinstance(pipeline.get("pip"), dict) else None
     pip_label = f"{pip['name']}, {pip['width']}x{pip['height']} @ {pip['fps']:g} fps" if pip else None

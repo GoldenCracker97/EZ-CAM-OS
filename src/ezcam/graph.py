@@ -55,8 +55,33 @@ def png_size(path: Path) -> tuple[int, int] | None:
     return (w, h) if w and h else None
 
 
+def image_size(data: bytes) -> tuple[int, int] | None:
+    """Width and height from the beginning of a PNG or JPEG file; None if it is neither."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        w, h = struct.unpack(">II", data[16:24])
+        return (w, h) if w and h else None
+    at = 2 if data[:3] == b"\xff\xd8\xff" else len(data)
+    while at + 9 <= len(data) and data[at] == 0xFF:
+        kind = data[at + 1]
+        if kind == 0xFF:                                             # filling
+            at += 1
+        elif kind in range(0xC0, 0xD0) and kind not in (0xC4, 0xC8, 0xCC):      # the frame header
+            h, w = struct.unpack(">HH", data[at + 5:at + 9])
+            return (w, h) if w and h else None
+        else:
+            at += 2 + struct.unpack(">H", data[at + 2:at + 4])[0]
+    return None
+
+
 def _even(v: float) -> int:
     return max(2, int(round(v)) // 2 * 2)
+
+
+def _logo_size(iw: int, ih: int, out_w: int, out_h: int, pct: int) -> tuple[int, int]:
+    """The logo at pct of the picture's width, smaller if it would then be higher than the picture."""
+    margins = 2 * _even(out_w * 0.02)
+    scale = min(out_w * pct / 100 / iw, (out_h - margins) / ih)
+    return _even(iw * scale), _even(ih * scale)
 
 
 def corner_xy(corner: str, out_w: int, out_h: int, w: int, h: int) -> tuple[int, int]:
@@ -120,8 +145,7 @@ def build_video_graph(main_chain: list[str], vaapi: bool, out_w: int, out_h: int
         idx += 1
     if extras.logo_path and extras.logo_size:
         iw, ih = extras.logo_size
-        lw = _even(out_w * extras.logo_size_pct / 100)
-        lh = _even(lw * ih / iw)
+        lw, lh = _logo_size(iw, ih, out_w, out_h, extras.logo_size_pct)
         x, y = corner_xy(extras.logo_corner, out_w, out_h, lw, lh)
         # Repeated in plain memory, then uploaded each frame: a picture repeated after its upload
         # to the graphics chip never produced video on a real box (Celeron J4005, iHD driver).

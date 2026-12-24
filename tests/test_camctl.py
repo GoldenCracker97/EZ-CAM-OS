@@ -186,3 +186,16 @@ def test_sound_delay_is_kept_per_camera(tmp_path):
     assert saved_audio_delay("046d:085e", path=store) == 160 and saved_audio_delay("0fd9:0066", path=store) is None
     save_audio_delay("046d:085e", None, path=store)
     assert saved_audio_delay("046d:085e", path=store) is None
+
+
+def test_quick_changes_at_the_same_moment_are_all_kept(tmp_path):
+    import threading
+
+    from ezcam.camctl import saved_framerate, update_saved
+    path = tmp_path / "controls.json"
+    threads = [threading.Thread(target=update_saved, args=("cam", {f"control_{i}": i}, path)) for i in range(12)]
+    threads.append(threading.Thread(target=update_saved, args=("cam", {"framerate": 30}, path)))
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    import json
+    assert len(json.loads(path.read_text())["cam"]) == 13 and saved_framerate("cam", path) == 30

@@ -1,3 +1,5 @@
+import re
+
 import json
 
 from ezcam.report import build_report, format_report
@@ -55,3 +57,15 @@ def test_srt_late_packets_are_counted():
     tl = "\n".join([entry(100, "An SRT viewer lost 7 packets that could not be resent in time (300 ms allowed, 120 ms round trip). Raise ..."),
                     entry(200, "An SRT viewer lost 3 packets that could not be resent in time (300 ms allowed, 90 ms round trip). Raise ...")])
     assert build_report(tl, "", NOW)["day"]["srt_packets_lost"] == 10
+
+
+def test_the_table_keeps_its_columns_apart():
+    # From a real box: "Stutter   6 (275 s, 0.5%)22 (510 s, 0.2%)".
+    from ezcam.report import ROWS
+    empty = build_report("", "", NOW)
+    label = next(label for label, _ in ROWS if label == "Stutter")
+    text = format_report({"day": {**empty["day"], "stutters": 123, "stutter_s": 27500, "stream_s": 86400},
+                          "week": {**empty["week"], "stutters": 2200, "stutter_s": 51000, "stream_s": 604800}})
+    row = next(line for line in text.splitlines() if line.startswith(label))
+    assert re.search(r"%\)  +\d", row), row
+    assert len({len(line) for line in text.splitlines()}) == 1

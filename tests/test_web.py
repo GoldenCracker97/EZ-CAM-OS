@@ -1170,7 +1170,7 @@ def test_upload_and_remove_the_logo_and_card(client, fake):
     over = fake.overlays_dir()
     r = client.post("/api/overlay/logo", data=PNG, content_type="image/png")
     assert r.status_code == 200 and (over / "logo.png").read_bytes() == PNG
-    r = client.post("/api/overlay/brb", data=b"\xff\xd8\xff\xe0" + b"\0" * 40, content_type="image/jpeg")
+    r = client.post("/api/overlay/brb", data=jpeg(640, 360), content_type="image/jpeg")
     assert r.status_code == 200 and (over / "brb.jpg").exists()
     assert client.post("/api/overlay/logo", data=b"<svg>", content_type="image/svg+xml").status_code == 415
     assert client.post("/api/overlay/logo", data=b"\xff\xd8\xff\xe0", content_type="image/jpeg").status_code == 400
@@ -1410,7 +1410,7 @@ def test_delete_takes_only_recording_names(client, fake):
 
 # ---------- another website can't send changes through the visitor's browser (v0.2.4) ----------
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + bytes(17)
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + b"\0\0\0\x40\0\0\0\x20" + bytes(9)      # 64 x 32 pixels
 
 
 @pytest.mark.parametrize("path,kw", [
@@ -2041,3 +2041,260 @@ def test_go_back_needs_a_version_that_is_offered(client, fake):
     fake.update = {"previous": None, "older": [], "booted": "v0.2.7", "accepted": "v0.2.7", "phase": "idle"}
     r = client.post("/api/update/go-back", json={"confirm": True}, headers={"Host": "192.168.1.50"})
     assert r.status_code == 409 and "not offered" in r.get_json()["error"]
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_an_update_that_was_killed_does_not_stay_on_the_page(client, fake):
+    fake.update.update(phase="downloading", percent=40, pid=2 ** 22 + 12345, can_install=True, available=True)
+    u = client.get("/api/update").get_json()
+    assert u["phase"] == "error" and "try again" in u["message"]
+
+
+def test_the_page_checks_itself_for_the_hang_protection(monkeypatch):
+    import io
+    import urllib.error
+
+    from ezcam.web import __main__ as page
+
+    def answer(outcome):
+        def opener(*a, **k):
+            if isinstance(outcome, Exception):
+                raise outcome
+            return io.BytesIO(b"ok")
+        monkeypatch.setattr(page.urllib.request, "urlopen", opener)
+        return page.answers()
+    assert answer(None) is True
+    assert answer(urllib.error.HTTPError("u", 401, "Password required", {}, None)) is True
+    assert answer(TimeoutError()) is False and answer(page.http.client.BadStatusLine("?")) is False
+    pings = []
+    monkeypatch.setattr(page, "ping", lambda: pings.append(1))
+
+    def nap(s):
+        raise SystemExit
+    monkeypatch.setattr(page.time, "sleep", nap)
+    for works in (True, False):
+        with pytest.raises(SystemExit):
+            page.keep_alive(check=lambda: works)
+    assert pings == [1]
+
+
+def test_bitrate_is_steady_with_two_pages_open(client, fake, monkeypatch):
+    # A phone and a computer ask milliseconds apart: the number jumped between 0 and nonsense.
+    import ezcam.web as web
+    t, received = [100.0], [0]
+    monkeypatch.setattr(web, "monotonic", lambda: t[0])
+    fake.path_info = lambda: {"ready": True, "readers": [], "bytesReceived": received[0]}
+    seen = []
+    for step in range(40):                                  # 12 Mbit/s, read in lumps of a tenth of a second
+        t[0] += 0.5
+        received[0] += 750_000
+        seen.append(client.get("/api/status").json["bitrate_mbps"])
+        t[0] += 0.001
+        seen.append(client.get("/api/status").json["bitrate_mbps"])
+    assert all(v == pytest.approx(12, abs=0.2) for v in seen[8:]), seen
+    received[0] = 10                                        # the stream server restarted
+    assert client.get("/api/status").json["bitrate_mbps"] is None
+
+
+def test_the_box_is_asked_once_for_many_pages(monkeypatch):
+    # Every open page asks every 2 s; each question started programs the stream needs the processor for.
+    from ezcam.web import system as sysmod
+    calls, t = [], [100.0]
+    monkeypatch.setattr(sysmod, "_out", lambda args, timeout=10: calls.append(args) or "wlp1s0:wifi:connected:ezcam-wifi\n")
+    monkeypatch.setattr(sysmod.time, "monotonic", lambda: t[0])
+    s = sysmod.System()
+    for _ in range(3):
+        s.wifi_status(), s.wired_status(), s.hotspot_active()
+    assert len(calls) == 2                                  # the WiFi list, and the devices
+    t[0] += 4
+    s.wifi_status(), s.wired_status(), s.hotspot_active()
+    assert len(calls) == 4
+
+
+def test_a_page_password_works_however_the_browser_writes_it(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", web_password="Grüße 1")))
+    for encoding in ("utf-8", "latin-1"):
+        raw = base64.b64encode("x:Grüße 1".encode(encoding)).decode()
+        assert client.get("/api/status", headers={"Authorization": "Basic " + raw}).status_code == 200, encoding
+    r = client.get("/api/status")
+    assert r.status_code == 401 and 'charset="UTF-8"' in r.headers["WWW-Authenticate"]
+    assert client.get("/api/status", headers=auth("Gr??e 1")).status_code == 401
+
+
+def test_a_hidden_frame_on_another_website_cannot_change_anything(client, fake):
+    # Such a frame sends "Origin: null", which was let through; newer browsers also say where the request comes from.
+    body = {"json": {"video_bitrate_mbps": 10}}
+    for site, code in (("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200), (None, 200)):
+        headers = {"Host": "ezcam.local", "Origin": "null"}
+        if site:
+            headers["Sec-Fetch-Site"] = site
+        assert client.post("/api/settings", headers=headers, **body).status_code == code, site
+
+
+def png(w, h, more=b""):
+    import struct
+    import zlib
+    chunk = lambda kind, d: struct.pack(">I", len(d)) + kind + d + struct.pack(">I", zlib.crc32(kind + d))      # noqa: E731
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + more + chunk(b"IEND", b""))
+
+
+def jpeg(w, h):
+    import struct
+    return b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\x01\x11\x00\xff\xd9"
+
+
+def _put(client, kind, data, mime="image/png", **kw):
+    return client.post(f"/api/overlay/{kind}", data=data, content_type=mime, headers={"Host": "ezcam.local"}, **kw)
+
+
+def test_pictures_that_unpack_to_gigabytes_are_refused(client, fake):
+    # 30000 x 30000 pixels fit into a small PNG, but take 3.6 GB when the stream opens them.
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", logo_enabled=True, brb_enabled=True)))
+    assert _put(client, "logo", png(400, 300)).status_code == 200
+    for kind, data, mime in (("logo", png(30000, 30000), "image/png"), ("brb", jpeg(30000, 30000), "image/jpeg"),
+                             ("logo", png(0, 10), "image/png"), ("brb", b"\xff\xd8\xff" + b"x" * 50, "image/jpeg")):
+        r = _put(client, kind, data, mime)
+        assert r.status_code == 400 and "picture" in r.json["error"], kind
+    assert (fake.overlays_dir() / "logo.png").read_bytes() == png(400, 300)      # the one in use is still there
+    assert _put(client, "brb", jpeg(1920, 1080), "image/jpeg").status_code == 200
+
+
+def test_the_picture_in_use_survives_a_failed_upload(client, fake, monkeypatch):
+    assert _put(client, "brb", png(400, 300)).status_code == 200
+
+    def full(self, data):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(Path, "write_bytes", full)
+    r = _put(client, "brb", jpeg(100, 100), "image/jpeg")
+    assert r.status_code == 503 and "space" in r.json["error"]
+    assert (fake.overlays_dir() / "brb.png").exists()
+
+
+def test_the_stream_restarts_only_for_a_picture_in_use(client, fake):
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    _put(client, "logo", png(400, 300))
+    client.delete("/api/overlay/logo", headers={"Host": "ezcam.local"})
+    assert fake.actions == []                              # the logo is switched off
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", logo_enabled=True)))
+    _put(client, "logo", png(400, 300))
+    assert fake.actions == [["pipeline"]]
+
+
+def test_pictures_and_presets_ask_first_while_live(client, fake):
+    _live(fake, logo_enabled=True)
+    r = _put(client, "logo", png(400, 300))
+    assert r.status_code == 409 and r.json["confirm"] and not (fake.overlays_dir() / "logo.png").exists()
+    assert _put(client, "logo", png(400, 300), query_string={"confirm_live": "1"}).status_code == 200
+    r = client.delete("/api/overlay/logo", headers={"Host": "ezcam.local"})
+    assert r.status_code == 409 and (fake.overlays_dir() / "logo.png").exists()
+    assert client.delete("/api/overlay/logo?confirm_live=1", headers={"Host": "ezcam.local"}).status_code == 200
+    assert client.post("/api/camera/preset", json={"preset": "night"}).status_code == 409
+
+
+def test_a_preset_restarts_the_stream_only_for_another_frame_rate(client, cam):
+    save_atomic(cam.saved, to_text(Config(wifi_ssid="Home")))
+    assert client.post("/api/camera/preset", json={"preset": "bright"}).json["ok"] and cam.actions == []
+    assert client.post("/api/camera/preset", json={"preset": "night"}).json["ok"] and cam.actions == [["pipeline"]]
+    assert client.post("/api/camera/preset", json={"preset": "dim"}).json["ok"] and cam.actions == [["pipeline"]]
+    assert client.post("/api/camera/framerate", json={"value": "30"}).json["ok"] and cam.actions == [["pipeline"]]
+    assert client.post("/api/camera/preset", json={"preset": "bright"}).json["ok"] and len(cam.actions) == 2
+
+
+def test_a_restored_card_replaces_the_one_in_use(client, fake):
+    from ezcam.backup import make_backup
+    other = fake.tmp / "other"
+    (other / "ov").mkdir(parents=True)
+    (other / "ezcam.conf").write_text(to_text(Config(wifi_ssid="Home", brb_enabled=True)))
+    (other / "ov" / "brb.jpg").write_bytes(jpeg(640, 360))
+    data = make_backup(other / "ezcam.conf", other / "none.json", other / "ov", version="v0.3.0")
+    assert _put(client, "brb", png(400, 300)).status_code == 200
+    assert _upload(client, data, confirm="1").get_json()["ok"]
+    assert [p.name for p in fake.overlays_dir().glob("brb.*")] == ["brb.jpg"]
+
+
+def test_big_downloads_go_in_big_pieces_at_low_priority(client, fake, monkeypatch):
+    import ezcam.web as web
+    low = []
+    monkeypatch.setattr(web, "low_priority", lambda: low.append(1))
+    d = fake.recordings_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "2026-12-20_10-00-00-000000.mp4").write_bytes(b"x" * 1_000_000)
+    r = client.get("/recordings/2026-12-20_10-00-00-000000.mp4")
+    assert r.status_code == 200 and len(r.data) == 1_000_000 and low == [1]
+    from ezcam.web.serving import big_pieces
+    got = []
+    big_pieces(lambda env, start: got.append(env["wsgi.file_wrapper"](open(d / "2026-12-20_10-00-00-000000.mp4", "rb"), 8192)))({}, None)
+    assert len(next(iter(got[0]))) == 262144
+
+
+def test_saves_from_two_devices_at_the_same_moment_are_both_kept(client, fake):
+    import threading
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    real = fake.save_settings
+
+    def slow(text):
+        time.sleep(0.05)                                    # the helper takes a moment
+        return real(text)
+    fake.save_settings = slow
+    app = client.application
+    changes = [{"audio_delay_ms": 110}, {"recording_keep_hours": 12}, {"mic_gain_db": 4}, {"theme": "christmas"}]
+    threads = [threading.Thread(target=lambda c=c: app.test_client().post("/api/settings", json=c)) for c in changes]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    cfg = load_saved(fake.saved).config
+    assert (cfg.audio_delay_ms, cfg.recording_keep_hours, cfg.mic_gain_db, cfg.theme) == (110, 12, 4, "christmas")
+
+
+def test_a_phones_keyboard_leaves_names_and_keys_as_they_are_typed():
+    # An iPhone makes the first letter a capital, "corrects" words and bends quotes: a WiFi name typed on the
+    # setup page was then another one, and the box could not join.
+    from pathlib import Path
+
+    import ezcam.web
+    folder = Path(ezcam.web.__file__).parent / "templates"
+    seen = 0
+    for page in folder.rglob("*.html"):
+        for field in re.findall(r"<input[^>]*>", page.read_text()):
+            kind = re.search(r'type="(\w+)"', field)
+            if (kind and kind.group(1) not in ("text", "password")) or 'inputmode="numeric"' in field:
+                continue
+            seen += 1
+            for needed in ('autocapitalize="none"', 'autocorrect="off"', 'spellcheck="false"'):
+                assert needed in field, (page.name, field)
+    assert seen >= 15
+
+
+def test_an_answer_from_during_the_trial_is_not_kept(client, fake):
+    # After going back a version the page said "still being checked, try again in a few minutes" for six hours.
+    from ezcam.update import ON_TRIAL
+    fake.update = {"phase": "idle", "available": True, "can_install": False, "reason": ON_TRIAL, "checked_at": time.time(),
+                   "latest": "v9.9.9", "booted": "v1", "accepted": None}
+    client.get("/api/update")
+    assert fake.update_checks == 0                               # it is on trial
+    fake.update["accepted"] = "v1"
+    client.get("/api/update")
+    assert fake.update_checks == 1                               # accepted: look again now
+
+
+def test_a_stream_stopped_on_purpose_is_never_a_missing_signal(client, fake, monkeypatch):
+    # The Workspace stops the stream service, whose last note then stays as it was: the page said "No camera signal"
+    # for as long as the videos were shrinking, and that a corner camera was missing.
+    stale = {"status": "starting", "updated_at": 1.0, "encoder": "vaapi", "encoder_driver": "iHD", "camera": {
+        "id": "x", "name": "Logitech BRIO", "kind": "webcam", "width": 1920, "height": 1080, "fps": 60.0}}
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", pip_camera="HD Pro Webcam C920")))
+    monkeypatch.setattr(fake, "path_info", lambda: {"ready": False})
+    for off, busy, state, want in (
+            (False, {"job": "a"}, stale, "workspace"), (True, None, stale, "off"), (False, None, stale, "no_signal"),
+            (False, {"job": "a"}, {"status": "off", "camera": None}, "workspace"),     # the stop button was released meanwhile
+            (False, None, {"status": "no_camera", "camera": None}, "no_camera")):
+        monkeypatch.setattr(fake, "pipeline_state", lambda _s=state: dict(_s))
+        monkeypatch.setattr(fake, "stream_off", lambda _o=off: _o)
+        monkeypatch.setattr(fake, "workspace_busy", lambda _b=busy: _b)
+        s = client.get("/api/status").get_json()
+        assert s["camera_status"] == want, (off, busy, state)
+        assert any("corner" in w for w in s["warnings"]) is (want == "no_signal")
+    # For the second it takes to stop, there still is a picture.
+    monkeypatch.setattr(fake, "path_info", lambda: {"ready": True})
+    monkeypatch.setattr(fake, "workspace_busy", lambda: {"job": "a"})
+    assert client.get("/api/status").get_json()["camera_status"] == "streaming"

@@ -55,9 +55,12 @@ Most checks use the status page (`https://ezcam.local`). A few use SSH: set `ssh
 
 - [ ] **Streamlabs:** the Media Source `rtsp://ezcam.local:8554/camera` shows the picture, and the status page says **Streamlabs: Connected**.
 - [ ] **Lip sync:** after 1 hour of streaming, speech still lines up with lips.
+- [ ] **Lip-sync test:** open it on a phone from the Sound settings and follow it. It says how far the sound is from the picture; after **Use this sound delay**, a second run says about 0 ms. (Before v0.3.0 it never heard the beeps.)
+- [ ] **Straight to Twitch:** with the stream key plus `?bandwidthtest=true` at its end, Twitch takes the stream without going live. Press **Go live**: the card says "Live from the box", and [inspector.twitch.tv](https://inspector.twitch.tv) shows the stream with sound. With a wrong key the page says that Twitch doesn't take it. (Before v0.3.0 it never worked.)
 - [ ] **Camera unplug:** unplug the Cam Link mid-stream, then plug it back in. The stream returns within about 15 seconds without touching the box.
 - [ ] **Mic unplug:** unplug and replug the USB mic. Audio returns; while it's out, the status page shows "No mic (silent audio)".
 - [ ] **Power cut:** pull the box's power mid-stream and plug it back in. The box starts by itself, and the stream returns within about 2 minutes.
+- [ ] **Spare webcam:** with OBS connected, unplug a webcam that isn't used. The stream goes on without a break.
 - [ ] **Webcam:** plug in a USB webcam with the Cam Link unplugged; it's used automatically. Pick it from the camera dropdown (**Settings → Camera and picture**) with both plugged in.
 - [ ] **SD card settings:** put `ezcam.conf` on an SD card in the slot, with no USB stick. The status page shows the settings came from it.
 - [ ] **Mic chooser:** with a USB mic and a webcam plugged in, pick the webcam's mic in the microphone dropdown (**Settings → Sound**); the Audio row changes to it after the stream restarts. Pick "No microphone" and the stream goes silent. Pick Automatic and the USB mic returns.

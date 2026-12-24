@@ -137,18 +137,36 @@ def _unquote(value: str) -> str:
     return value
 
 
+def _wifi_password_length_ok(pw: str) -> bool:
+    return 8 <= len(pw.encode()) <= 63               # WiFi counts bytes: an "ä" is two
+
+
 def _valid_wifi_password(pw: str) -> bool:
     if pw == "":
         return True
     if len(pw) == 64 and all(c in "0123456789abcdefABCDEF" for c in pw):
         return True
-    return 8 <= len(pw) <= 63
+    return _wifi_password_length_ok(pw)
 
 
-def parse(text: str) -> ParseResult:
+def split_lines(text: str) -> list[str]:
+    """The lines of a settings file. Not str.splitlines(), which also breaks at characters that can
+    stand inside a password or a WiFi name."""
+    return re.split(r"\r\n|\r|\n", text)
+
+
+def _whole(v: str, low: int, high: int) -> int | None:
+    """A whole number from low to high, or None. (Very long ones make int() itself fail.)"""
+    n = int(v) if v.isascii() and v.isdigit() and len(v) <= 9 else None
+    return n if n is not None and low <= n <= high else None
+
+
+def parse(text: str, box: Config | None = None) -> ParseResult:
+    """box: what the box has already, when `text` is from a settings stick, which changes only what
+    it fills in."""
     raw: dict[str, str] = {}
     warnings: list[str] = []
-    for n, line in enumerate(text.splitlines(), start=1):
+    for n, line in enumerate(split_lines(text), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -174,11 +192,14 @@ def parse(text: str) -> ParseResult:
     defaults = Config()
 
     def bad(key: str, why: str) -> None:
-        warnings.append(f"{key}: {why}; using default '{_render_value(key, getattr(defaults, key))}'")
+        warnings.append(f"{key}: {why}; " + ("the box keeps the setting it has" if box else
+                                             f"using default '{_render_value(key, getattr(defaults, key))}'"))
 
     ssid = raw.get("wifi_ssid", "")
     values["wifi_ssid"] = ssid
-    if not ssid:
+    if not ssid and box and box.wifi_ssid:
+        pass                                         # the box has its WiFi already
+    elif not ssid:
         warnings.append("wifi_ssid is not set; the box will start the EZCam-Setup hotspot")
     elif len(ssid.encode()) > 32:
         warnings.append("wifi_ssid is longer than 32 bytes; WiFi may not connect")
@@ -186,13 +207,13 @@ def parse(text: str) -> ParseResult:
     if "wifi_password" in raw:
         pw = raw["wifi_password"]
         values["wifi_password"] = pw
-        wpa3 = raw.get("wifi_security", "").strip().lower() == "wpa3"
+        wpa3 = (raw.get("wifi_security") or (box.wifi_security if box else "")).strip().lower() == "wpa3"
         if not wpa3 and not _valid_wifi_password(pw):
             warnings.append("wifi_password should be 8-63 characters; WiFi may not connect")
 
     if "wifi_country" in raw:
         v = raw["wifi_country"]
-        if len(v) == 2 and v.isalpha():
+        if len(v) == 2 and v.isascii() and v.isalpha():
             values["wifi_country"] = v.upper()
         else:
             bad("wifi_country", "must be a 2-letter country code")
@@ -222,9 +243,9 @@ def parse(text: str) -> ParseResult:
             bad("video_bitrate_mbps", "must be a number from 1 to 50")
 
     if "audio_delay_ms" in raw:
-        v = raw["audio_delay_ms"]
-        if v.isascii() and v.isdigit() and int(v) <= 2000:
-            values["audio_delay_ms"] = int(v)
+        ms = _whole(raw["audio_delay_ms"], 0, 2000)
+        if ms is not None:
+            values["audio_delay_ms"] = ms
         else:
             bad("audio_delay_ms", "must be a whole number of milliseconds from 0 to 2000")
 
@@ -256,9 +277,9 @@ def parse(text: str) -> ParseResult:
     for key, low, high, unit in (("recording_keep_hours", 1, 168, "hours"), ("recording_file_minutes", 1, 240, "minutes"),
                                  ("recording_max_gb", 0, 2000, "GB")):
         if key in raw:
-            v = raw[key]
-            if v.isascii() and v.isdigit() and low <= int(v) <= high:
-                values[key] = int(v)
+            number = _whole(raw[key], low, high)
+            if number is not None:
+                values[key] = number
             else:
                 bad(key, f"must be a whole number of {unit} from {low} to {high}")
 
@@ -282,9 +303,9 @@ def parse(text: str) -> ParseResult:
             bad("twitch_server", "must start with rtmp:// or rtmps://")
     for key, low, high, unit in (("twitch_bitrate_mbps", 1, 10, "Mbps"), ("twitch_backup_minutes", 1, 120, "minutes")):
         if key in raw:
-            v = raw[key]
-            if v.isascii() and v.isdigit() and low <= int(v) <= high:
-                values[key] = int(v)
+            number = _whole(raw[key], low, high)
+            if number is not None:
+                values[key] = number
             else:
                 bad(key, f"must be a whole number of {unit} from {low} to {high}")
 
@@ -299,9 +320,9 @@ def parse(text: str) -> ParseResult:
                 bad(key, "must be top-left, top-right, bottom-left or bottom-right")
     for key, low, high in (("pip_size_pct", 10, 50), ("logo_size_pct", 3, 40)):
         if key in raw:
-            v = raw[key]
-            if v.isascii() and v.isdigit() and low <= int(v) <= high:
-                values[key] = int(v)
+            number = _whole(raw[key], low, high)
+            if number is not None:
+                values[key] = number
             else:
                 bad(key, f"must be a whole number (percent) from {low} to {high}")
     for key in ("logo_enabled", "brb_enabled"):
@@ -321,9 +342,9 @@ def parse(text: str) -> ParseResult:
             bad("protocol", "must be both, rtsp or srt")
 
     if "srt_latency_ms" in raw:
-        v = raw["srt_latency_ms"]
-        if v.isascii() and v.isdigit() and 120 <= int(v) <= 2000:
-            values["srt_latency_ms"] = int(v)
+        ms = _whole(raw["srt_latency_ms"], 120, 2000)
+        if ms is not None:
+            values["srt_latency_ms"] = ms
         else:
             bad("srt_latency_ms", "must be a whole number of milliseconds from 120 to 2000")
 
@@ -381,9 +402,9 @@ def parse(text: str) -> ParseResult:
             else:
                 bad(key, "must be true or false")
     if "live_keep_days" in raw:
-        v = raw["live_keep_days"]
-        if v.isascii() and v.isdigit() and 1 <= int(v) <= 90:
-            values["live_keep_days"] = int(v)
+        days = _whole(raw["live_keep_days"], 1, 90)
+        if days is not None:
+            values["live_keep_days"] = days
         else:
             bad("live_keep_days", "must be a whole number of days from 1 to 90")
 
@@ -398,14 +419,14 @@ def parse(text: str) -> ParseResult:
         v = raw["framerate"]
         if v.lower() == "auto":
             values["framerate"] = None
-        elif v.isascii() and v.isdigit() and 1 <= int(v) <= 60:
-            values["framerate"] = int(v)
+        elif _whole(v, 1, 60) is not None:
+            values["framerate"] = _whole(v, 1, 60)
         else:
             bad("framerate", "must be 'auto' or a number from 1 to 60")
 
     if "setup_hotspot_password" in raw:
         v = raw["setup_hotspot_password"]
-        if v == "" or 8 <= len(v) <= 63:           # empty: the box's own (made after its first settings)
+        if v == "" or _wifi_password_length_ok(v):  # empty: the box's own (made after its first settings)
             values["setup_hotspot_password"] = v
         else:
             bad("setup_hotspot_password", "must be 8-63 characters")
@@ -419,7 +440,8 @@ def parse(text: str) -> ParseResult:
         if wrong is None:
             values["stream_password"] = v
         else:
-            warnings.append(f"{wrong}; it was ignored, so the stream has NO password")
+            warnings.append(f"{wrong}; " + ("the stream keeps the password it has" if box and box.stream_password else
+                                            "it was ignored, so the stream has NO password"))
 
     if "stream_encryption" in raw:
         v = raw["stream_encryption"].lower()
@@ -456,7 +478,7 @@ def parse(text: str) -> ParseResult:
         else:
             bad("update_url", "must start with http:// or https://")
 
-    if values.get("ssh_enabled") and len(str(values.get("ssh_password", ""))) < 8:
+    if values.get("ssh_enabled") and len(str(values.get("ssh_password") or (box.ssh_password if box else ""))) < 8:
         warnings.append("ssh_password must be at least 8 characters to enable SSH; SSH stays off")
         values["ssh_enabled"] = False
 
@@ -487,7 +509,7 @@ def _render_value(key: str, value: object) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     s = str(value)
-    if key in VERBATIM_KEYS and s and (s != s.strip() or s.startswith('"')):
+    if s and (s != s.strip() or s.startswith('"')):
         return f'"{s}"'
     if key not in VERBATIM_KEYS and "#" in s:  # would otherwise be read back as a comment
         return f'"{s}"'
@@ -536,12 +558,11 @@ def to_text(cfg: Config) -> str:
         "# empty = no password on the status page\n"
         f"{line('web_password')}\n"
         "# empty = anyone on your network can watch the stream;\n"
-        "# 8+ letters, numbers or . _ -  (the viewer user name is ezcam)\n"
+        "# 8 to 64 letters, numbers and symbols, no spaces (the viewer user name is ezcam)\n"
         f"{line('stream_password')}\n"
-        "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
         "# backup recording on the box's drive: true or false\n"
         f"{line('recording')}\n"
-        "# streaming = only while Streamlabs or OBS is connected (spares the drive); always\n"
+        "# streaming = while Streamlabs or OBS is connected, and 5 minutes longer (spares the drive); always\n"
         f"{line('recording_mode')}\n"
         "# hours to keep (1 to 168), minutes per file (1 to 240), space cap in GB (0 = none)\n"
         f"{line('recording_keep_hours')}\n"
@@ -569,6 +590,7 @@ def to_text(cfg: Config) -> str:
         f"{line('protocol')}\n"
         "# SRT: how long lost packets may be resent, 120 to 2000 ms; raise it if SRT viewers lose packets\n"
         f"{line('srt_latency_ms')}\n"
+        "# true = encrypt the stream on your network (the address changes to rtsps://...:8322)\n"
         f"{line('stream_encryption')}\n"
         "# knowing when you're live: off, twitch (checked about once a minute, so up to a minute late) or\n"
         "# streamlabs (instant; Streamlabs Settings > Remote Control > Allow third party connections)\n"

@@ -10,7 +10,7 @@
       </select>
     </label>
     <div class="when-on">
-      <label>Stream key <input name="twitch_stream_key" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+      <label>Stream key <input name="twitch_stream_key" type="password" placeholder="unchanged" autocomplete="off" data-secret autocapitalize="none" autocorrect="off" spellcheck="false"></label>
       <label class="check"><input type="checkbox" name="remove_twitch_key" data-clears="twitch_stream_key"> Remove the stream key</label>
     </div>
   </form>
@@ -23,17 +23,17 @@
       </select>
     </label>
     <div class="when-twitch">
-      <label>Twitch channel <input name="twitch_channel" autocomplete="off"></label>
+      <label>Twitch channel <input name="twitch_channel" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
       <div class="row2">
-        <label>Client ID <input name="twitch_client_id" autocomplete="off"></label>
-        <label>Client secret <input name="twitch_client_secret" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+        <label>Client ID <input name="twitch_client_id" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+        <label>Client secret <input name="twitch_client_secret" type="password" placeholder="unchanged" autocomplete="off" data-secret autocapitalize="none" autocorrect="off" spellcheck="false"></label>
       </div>
       <p class="hint">Twitch is checked about once a minute, so the first minute of a stream may not be recorded.</p>
     </div>
     <div class="when-streamlabs">
-      <label>Token <input name="streamlabs_token" type="password" placeholder="unchanged" autocomplete="off" data-secret></label>
+      <label>Token <input name="streamlabs_token" type="password" placeholder="unchanged" autocomplete="off" data-secret autocapitalize="none" autocorrect="off" spellcheck="false"></label>
       <p id="live_streamlabs_computer" class="hint"></p>
-      <label>Streamlabs computer (empty = automatic) <input name="streamlabs_address" autocomplete="off" data-empty-ok></label>
+      <label>Streamlabs computer (empty = automatic) <input name="streamlabs_address" autocomplete="off" data-empty-ok autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     </div>
     <p id="live_status" class="hint"></p>
     <div class="when-on">
@@ -42,8 +42,8 @@
     </div>
     <details class="about"><summary>More about this</summary>
       <p class="hint">Stream key: on Twitch under Creator Dashboard, Settings, Stream. It is never shown here.</p>
-      <p class="hint">Backup takes over only after Streamlabs or OBS had been connected for 5 minutes. Closing it at the end
-        of a stream starts the box too, for at most the backup minutes; press Stop on the Live tab to end it.</p>
+      <p class="hint">Backup takes over only after Streamlabs or OBS had been connected for 5 minutes and then stays away
+        for 20 seconds. Closing it at the end of a stream starts the box too, for at most the backup minutes; press Stop on the Live tab to end it.</p>
       <p class="hint">Client ID and secret (2 minutes): on dev.twitch.tv open Your Console, Applications, Register Your
         Application. Any name, OAuth Redirect URL <b>http://localhost</b>, category Other. Copy the Client ID, then press
         New Secret and copy that.</p>
@@ -55,7 +55,7 @@
         <label>Backup minutes (1–120) <input name="twitch_backup_minutes" type="number" min="1" max="120"></label>
       </div>
       <label class="check"><input type="checkbox" name="live_backup_guard"> Backup only takes over if I was live</label>
-      <label>Twitch server <input name="twitch_server" autocomplete="off" placeholder="rtmps://live.twitch.tv/app"></label>
+      <label>Twitch server <input name="twitch_server" autocomplete="off" placeholder="rtmps://live.twitch.tv/app" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     </details>
   </form>
 </section>

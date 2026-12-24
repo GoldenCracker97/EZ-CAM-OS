@@ -11,6 +11,8 @@ MAX_W, MAX_H, MAX_AUTO_FPS = 1920, 1080, 60.0
 _FMT_RE = re.compile(r"\[\d+\]:\s*'(\w+)'")
 _SIZE_RE = re.compile(r"Size:\s*\w+\s+(\d+)x(\d+)")
 _FPS_RE = re.compile(r"\(([\d.]+)\s*fps\)")
+_FPS_RANGE_RE = re.compile(r"\(([\d.]+)-([\d.]+)\s*fps\)")      # some cameras name a range, not a list
+USUAL_FPS = (60.0, 50.0, 30.0, 25.0, 24.0, 15.0)
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,9 @@ def parse_formats(text: str) -> list[Mode]:
             size = (int(m.group(1)), int(m.group(2)))
         elif (m := _FPS_RE.search(line)) and fmt and size:
             modes.append(Mode(fmt, size[0], size[1], round(float(m.group(1)), 3)))
+        elif (m := _FPS_RANGE_RE.search(line)) and fmt and size:
+            low, high = sorted((float(m.group(1)), float(m.group(2))))
+            modes += [Mode(fmt, size[0], size[1], fps) for fps in sorted({*USUAL_FPS, round(high, 3)}) if low <= fps <= high]
     return modes
 
 

@@ -9,7 +9,7 @@ About 90 seconds after starting without a network, the box creates its own WiFi 
 - **Network:** `EZCam-Setup`
 - **Password:** the box's own, written at the top of the settings file it left on your USB stick or SD card (`# This box's setup WiFi password (EZCam-Setup): …`) and shown under **Settings → Passwords**. A new box that hasn't read a stick or joined a network yet uses `ezcamsetup`, so after a typo in the WiFi details you can join again with the same password. You can set your own with `setup_hotspot_password`.
 
-Join it with your phone. A setup page should open by itself; if not, go to **http://10.42.0.1**. Enter your WiFi details, and the box restarts and joins your WiFi. While the hotspot is on and nobody is connected to it, the box keeps retrying your WiFi every few minutes.
+Join it with your phone. A setup page should open by itself; if not, go to **http://10.42.0.1**. Enter your WiFi details, and the box restarts and joins your WiFi. While the hotspot is on, the box keeps retrying your WiFi every few minutes; with a phone connected, only after 15 minutes, so you can finish in peace.
 
 You can also just fix `ezcam.conf` on the stick and plug it in. A network cable works too: wired Ethernet is used automatically.
 
@@ -47,6 +47,7 @@ Open **https://ezcam.local**:
 |---|---|
 | `Stutter: … (camera delivered X of Y fps)` | The camera itself is sending fewer frames: often dim light, a slow USB port or a long cable. |
 | `Stutter: … (the box encoded X of Y fps)` | The box can't keep up: lower the frame rate or the bitrate. |
+| `The box could not keep up, and the stream was … s behind; …` | These settings are too much for the box, and it made them easier by itself. HEVC, 60 fps, a second camera and a logo cost the most. Changing any video setting tries the old ones again. |
 | `Stutter: … (frames arrived unevenly …)` | The camera sends its full rate but in bursts; usually a busy USB bus. |
 | `No video for over …; restarting the stream` | The camera stopped sending; the box restarted the stream. |
 | `The last shutdown was not clean` | The power was cut or the box crashed; the last few seconds of logs may be missing. |

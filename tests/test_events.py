@@ -70,3 +70,36 @@ def test_command_line(caplog):
         assert events.main([]) == 2
     assert [r.message for r in caplog.records] == [
         "Camera plugged in", "Stream stopped with a problem (exit-code: exited 1)"]
+
+
+def test_a_name_with_broken_characters_is_still_recorded(caplog):
+    import logging
+    with caplog.at_level(logging.INFO):
+        events.event("Camera connected: \udcff")       # half a character, from a damaged device name
+    assert "Camera connected" in caplog.text
+
+
+def test_a_stop_without_a_picture_is_said_only_in_the_details(tmp_path, monkeypatch, caplog):
+    import logging
+    said = []
+    monkeypatch.setattr(events, "event", lambda text, level="info": said.append((text, level)))
+    monkeypatch.setattr(events, "NO_VIDEO", tmp_path / "no-video")
+    events.main(["--stream-stopped"], {"SERVICE_RESULT": "success"})
+    (tmp_path / "no-video").touch()
+    with caplog.at_level(logging.INFO):
+        events.main(["--stream-stopped"], {"SERVICE_RESULT": "success"})
+    assert said == [("Stream stopped", "info")] and "Stream stopped" in caplog.text
+    events.main(["--stream-stopped"], {"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "1"})
+    assert said[-1][1] == "warning"                        # a failure is always news
+
+
+def test_a_stream_ended_on_purpose_is_no_problem(tmp_path, monkeypatch):
+    said = []
+    monkeypatch.setattr(events, "event", lambda text, level="info": said.append((text, level)))
+    monkeypatch.setattr(events, "RESTART_ASKED", tmp_path / "asked")
+    killed = {"SERVICE_RESULT": "signal", "EXIT_CODE": "killed", "EXIT_STATUS": "KILL"}
+    events.main(["--stream-stopped"], killed)
+    (tmp_path / "asked").touch()
+    events.main(["--stream-stopped"], killed)
+    events.main(["--stream-stopped"], {**killed, "SERVICE_RESULT": "timeout"})      # stuck: always worth knowing
+    assert [level for _, level in said] == ["warning", "info", "warning"]

@@ -57,7 +57,7 @@ restarts the stream for a moment.
 
 ## Backup recordings
 
-The box keeps the stream on its own drive, so nothing is lost if the network or the streaming PC fails. By default it records **while Streamlabs or OBS is connected**, sparing the drive, in 4-hour files (a new file also starts whenever the stream restarts), and keeps the **last 8 hours**. **Settings → Recording** changes:
+The box keeps the stream on its own drive, so nothing is lost if the network or the streaming PC fails. By default it records **while Streamlabs or OBS is connected**, sparing the drive (and for 5 minutes after they drop out, so a network failure leaves no gap), in 4-hour files (a new file also starts whenever the stream restarts), and keeps the **last 8 hours**. **Settings → Recording** changes:
 
 - when it records (or **always**),
 - how many hours it keeps,
@@ -101,18 +101,18 @@ Changing the resolution, format or the **Quality** slider makes it **Custom**; t
 
 All off by default, under **Settings → Extras**:
 
-- **Second camera in a corner:** any other connected camera, in the corner and at the width you choose (720p at 30 fps at most, to save USB bandwidth and work). It needs its own USB port. This is the heaviest extra, so try it with your cameras and watch **Box health**.
+- **Second camera in a corner:** any other connected camera, in the corner and at the width you choose (720p at 30 fps at most, to save USB bandwidth and work). It needs its own USB port. With **Camera** on Automatic it is never the main picture, unless it is the only camera connected: then it stands in until the other one is back. This is the heaviest extra, so try it with your cameras and watch **Box health**.
 - **Logo:** upload a PNG (see-through parts stay see-through), pick a corner and a width.
 - **Be right back:** adds a button to the **Live** tab that switches the picture to a card and back at once, without restarting the stream. Upload your own card (PNG or JPEG) or use the plain one. The microphone stays on; mute it on the Live tab if you like.
 
-They're drawn on the graphics chip. If they keep stopping the stream, the box turns them off until it restarts and says so on the timeline. Clocks and alerts belong in Streamlabs or OBS, which do them well.
+They're drawn on the graphics chip. If they keep stopping the stream, the box turns them off and says so on the page and the timeline; they get one more try at the next start of the stream, and restarting the box brings them back. Clocks and alerts belong in Streamlabs or OBS, which do them well.
 
 ## Straight to Twitch
 
 The box can stream to your Twitch channel itself, without Streamlabs or OBS (no overlays or scenes). Add your **stream key** under **Settings → Twitch** (Twitch: Creator Dashboard → Settings → Stream). It's never shown on the page and is hidden in the logs. Then choose a mode:
 
 - **Manual:** **Go live** and **Stop** buttons on the Live tab.
-- **Backup:** if Streamlabs or OBS drops out after streaming for at least 5 minutes, the box takes over until it comes back, for at most 10 minutes by default.
+- **Backup:** if Streamlabs or OBS drops out after streaming for at least 5 minutes and isn't back within 20 seconds, the box takes over until it comes back, for at most 10 minutes by default.
   - Closing Streamlabs at the end of a stream looks the same as a crash, so the box may go live for that time; press **Stop** on the Live tab to end it.
   - Don't use Backup if you sometimes close Streamlabs before ending the stream on Twitch.
 - **Always:** the box is your streamer.
@@ -171,7 +171,7 @@ The box looks after the stream by itself and says on the timeline when it steps 
 
 - **Steady webcam frame rate.** In dim light a webcam normally slows down to let in more light (a C920 drops from 30 to 24 or 15 fps), which looks like stutter. The box turns that off; the picture may be a little darker instead.
 - **Hardware decoding with a fallback.** Webcams send compressed (JPEG) video at full HD. The graphics chip decodes it when it can (**Decoding** on the Status card); if that keeps failing, the processor takes over until the next restart. A small PC's processor can't decode full-HD JPEG at 60 fps smoothly, so without the graphics chip's decoder an automatic frame rate stops at 30 fps, and the Status card says why.
-- **Frame rate steps down when the box can't keep up.** On automatic frame rate, a minute of stutter with the processor above 90% lowers 60 fps to 30 fps until the next restart or settings change. A frame rate you chose is left alone.
+- **Frame rate steps down when the box can't keep up.** On automatic frame rate, a minute of stutter with the processor above 90%, or a stream that has fallen 8 seconds behind, lowers 60 fps to 30 fps (and 30 to 15) until the next restart or settings change. A frame rate you chose is left alone; if it is too much, the stream starts again every 10 minutes or so to catch up, and the page says so.
 - **No power saving where it hurts.** WiFi and USB power saving are off: both cause sudden lag and dropouts.
 - **Room for weak WiFi.** The stream server holds several seconds of video for each viewer, so a short WiFi dip on the streaming computer's side doesn't throw frames away.
 - **Restarts instead of freezes.** The stream restarts by itself if video stops. The PC's hardware watchdog restarts the whole box if the system ever stops answering. If the stream keeps restarting (4 times in an hour), the Status card and the timeline say so.

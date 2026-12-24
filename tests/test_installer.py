@@ -249,3 +249,47 @@ def test_installer_shows_the_hotspot_password(tmp_path):
     assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "Kd7xQm2Pvn"
     (tmp_path / "mnt" / "ezcam.conf").write_text("setup_hotspot_password = ezcamsetup\n")
     assert ensure_box_hotspot_password("/dev/sda4", M(), tmp_path / "mnt") == "ezcamsetup"   # the box's real one
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_reinstalling_repairs_the_data_partition():
+    # The page says "Reinstalling may fix this" when it can't be opened; with two slots it was left as it was.
+    steps = install_steps(AB, "e.raw", "r.raw", "v0.3.0")
+    names = [s[0] for s in steps]
+    assert ["<check-data>", "/dev/sda4"] in steps
+    assert names.index("<check-data>") < names.index("<hotspot-password>")
+    for disk in (BLANK, OLD):
+        assert "<check-data>" not in [s[0] for s in install_steps(disk, "e.raw", "r.raw", "v0.3.0")]
+
+
+class DataMounter:
+    def __init__(self, opens):
+        self.opens = opens
+
+    def mount(self, device, target, readonly):
+        return self.opens.pop(0)
+
+    def unmount(self, target):
+        pass
+
+
+def _data_check(opens):
+    import subprocess
+    from ezcam.installer import check_data
+    ran = []
+
+    def run(args, **kw):
+        ran.append(args)
+        return subprocess.CompletedProcess(args, 1 if args[0] == "e2fsck" else 0)      # 1: errors were corrected
+    return check_data("/dev/sda4", DataMounter(opens), run), ran
+
+
+def test_a_healthy_or_repairable_data_partition_is_kept():
+    made_new, ran = _data_check([True])
+    assert made_new is False and ran == [["e2fsck", "-f", "-y", "/dev/sda4"]]
+
+
+def test_a_data_partition_beyond_repair_is_made_new():
+    made_new, ran = _data_check([False])
+    assert made_new is True and ran[-1] == ["mkfs.ext4", "-F", "-L", "ezcam-data", "/dev/sda4"]

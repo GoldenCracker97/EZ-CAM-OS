@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 from .state import write_bytes_atomic
@@ -17,14 +18,14 @@ SLOWDOWN_CONTROLS = ("exposure_dynamic_framerate", "exposure_auto_priority")
 def hold_frame_rate(dev: str, run=subprocess.run) -> str | None:
     """Turn off the webcam's slow-down in dim light. Returns the control changed, or None."""
     try:
-        listed = run(["v4l2-ctl", "-d", dev, "--list-ctrls"], capture_output=True, text=True, timeout=10).stdout
+        listed = run(["v4l2-ctl", "-d", dev, "--list-ctrls"], capture_output=True, text=True, errors="replace", timeout=10).stdout
         for name in SLOWDOWN_CONTROLS:
             m = re.search(rf"^\s*{name}\s.*\bvalue=(\d+)", listed or "", re.M)
             if m is None:
                 continue
             if m.group(1) == "0":
                 return None
-            done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}=0"], capture_output=True, text=True, timeout=10)
+            done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}=0"], capture_output=True, text=True, errors="replace", timeout=10)
             return name if done.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         pass
@@ -49,13 +50,14 @@ LABELS = dict(CONTROLS)
 # Switching an automatic mode decides whether its manual value is used, so autos go first.
 AUTOS = ("white_balance_automatic", "auto_exposure", "focus_automatic_continuous")
 STORE = Path("/data/camera-controls.json")
+_saving = threading.Lock()
 _LINE = re.compile(r"^\s*(\w+) 0x[0-9a-f]+ \((\w+)\)\s*:(.*)$")
 _MENU = re.compile(r"^\s+(\d+): (.+)$")
 
 
 def list_controls(dev: str, run=subprocess.run) -> list[dict]:
     try:
-        text = run(["v4l2-ctl", "-d", dev, "--list-ctrls-menus"], capture_output=True, text=True, timeout=10).stdout
+        text = run(["v4l2-ctl", "-d", dev, "--list-ctrls-menus"], capture_output=True, text=True, errors="replace", timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     found, current = {}, None
@@ -82,7 +84,7 @@ def set_control(dev: str, name: str, value, run=subprocess.run) -> bool:
     if name not in LABELS or not re.fullmatch(r"-?\d+", str(value)):
         return False
     try:
-        done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}={int(value)}"], capture_output=True, text=True, timeout=10)
+        done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}={int(value)}"], capture_output=True, text=True, errors="replace", timeout=10)
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
@@ -109,19 +111,20 @@ def update_saved(camera_key: str, changes: dict, path: Path = STORE) -> None:
     """Change what is kept for one camera: each value is stored, None removes one, and no changes
     at all forgets the camera. `framerate` and `audio_delay_ms` are kept beside its picture
     settings (never sent to the camera as controls)."""
-    data = _load(path)
-    if not changes:
-        data.pop(camera_key, None)
-    else:
-        entry = data.get(camera_key)
-        entry = dict(entry) if isinstance(entry, dict) else {}
-        for name, value in changes.items():
-            if value is None:
-                entry.pop(name, None)
-            else:
-                entry[name] = max(0, min(2000, int(value))) if name == "audio_delay_ms" else int(value)
-        data[camera_key] = entry
-    _store(data, path)
+    with _saving:                                    # the helper serves several requests at once
+        data = _load(path)
+        if not changes:
+            data.pop(camera_key, None)
+        else:
+            entry = data.get(camera_key)
+            entry = dict(entry) if isinstance(entry, dict) else {}
+            for name, value in changes.items():
+                if value is None:
+                    entry.pop(name, None)
+                else:
+                    entry[name] = max(0, min(2000, int(value))) if name == "audio_delay_ms" else int(value)
+            data[camera_key] = entry
+        _store(data, path)
 
 
 def save_control(camera_key: str, name: str, value: int, path: Path = STORE) -> None:
@@ -133,10 +136,13 @@ def save_framerate(camera_key: str, value: int | None, path: Path = STORE) -> No
     update_saved(camera_key, {"framerate": value}, path)
 
 
+def _between(value, low: int, high: int) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high else None
+
+
 def saved_framerate(camera_key: str, path: Path = STORE) -> int | None:
     entry = _load(path).get(camera_key)
-    value = entry.get("framerate") if isinstance(entry, dict) else None
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return _between(entry.get("framerate") if isinstance(entry, dict) else None, 1, 60)
 
 
 def save_audio_delay(camera_key: str, value: int | None, path: Path = STORE) -> None:
@@ -146,8 +152,7 @@ def save_audio_delay(camera_key: str, value: int | None, path: Path = STORE) -> 
 
 def saved_audio_delay(camera_key: str, path: Path = STORE) -> int | None:
     entry = _load(path).get(camera_key)
-    value = entry.get("audio_delay_ms") if isinstance(entry, dict) else None
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return _between(entry.get("audio_delay_ms") if isinstance(entry, dict) else None, 0, 2000)
 
 
 def _ordered(values: dict) -> list[tuple[str, int]]:

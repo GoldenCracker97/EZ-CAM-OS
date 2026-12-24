@@ -18,21 +18,25 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .audio import LEVELS_PORT, AudioLevels
+from .audio import CONTROL_PORT, LEVELS_PORT, AudioLevels
 from .devices import list_cameras, list_mics
 from .events import event
-from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
+from .health import (Behind, HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .config import load_saved
+from .runner import clear_guards
 from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
-from .graph import PIP_FRAMES_PORT
+from .graph import PIP_FRAMES_PORT, VIDEO_CONTROL_PORT
+from .control import card_command, mic_command, send
 from .apply import mark_restart_asked
-from .paths import AUDIO_STATE, FPS_LIMIT, HEVC_SLOW, TWITCH_CONTROL, HEALTH_STATE, MEDIAMTX_API, PIPELINE_STATE, SAVED_CONFIG, VIEWER_SEEN
+from .alive import ping
+from .paths import (AUDIO_STATE, BRB_STATE, FPS_LIMIT, HEALTH_STATE, HEVC_SLOW, MEDIAMTX_API, NO_VIDEO, PIPELINE_STATE, SAVED_CONFIG,
+                    TWITCH_CONTROL, VIEWER_SEEN)
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
 from .killswitch import is_off as stream_is_off
-from .workspace import busy as workspace_busy
+from .workspace import busy as workspace_busy, duration
 from .live import LIVE_PERIODS, LiveTracker, StreamlabsLive, TwitchThread, load_periods
 
 log = logging.getLogger("ezcam.watchdog")
@@ -50,46 +54,148 @@ class StallDetector:
 
     def _reset(self) -> None:
         self.grace_start: float | None = None
-        self.last_bytes: int | None = None
-        self.last_change = 0.0
+        self.seen: dict[str, tuple[int | None, float]] = {}       # each sign of life, and when it last moved on
         self.started = None
 
-    def update(self, now: float, camera_present: bool, bytes_received: int | None, started=None) -> bool:
+    def update(self, now: float, camera_present: bool, bytes_received: int | None, started=None,
+               frames: int | None = None) -> bool:
         """started: changes at each stream start (the stream runner's state time); a new start
-        gets the full grace again, so a restart is never mistaken for a stall."""
+        gets the full grace again, so a restart is never mistaken for a stall.
+        frames: FFmpeg's own count, None while it says nothing. The surest sign of a picture: the
+        data count jumps back to 0 when the server gives up on a stream, which looks like progress."""
         if not camera_present:
             self._reset()
             return False
         if started != self.started:
             self._reset()
             self.started = started
+        signs = {"data": bytes_received, "frames": frames}
         if self.grace_start is None:
             self.grace_start = now
-            self.last_change = now
-            self.last_bytes = bytes_received
+            self.seen = {name: (value, now) for name, value in signs.items()}
             return False
-        # Any change is progress: MediaMTX restarts the counter at 0 when a new publisher connects.
-        if bytes_received is not None and bytes_received != self.last_bytes:
-            self.last_bytes = bytes_received
-            self.last_change = now
-        if now - self.grace_start >= self.grace_s and now - self.last_change > self.stall_s:
+        # Any change is progress: both counts start at 0 again with the stream.
+        for name, value in signs.items():
+            if value != self.seen[name][0] and value is not None or (name == "frames" and value is None):
+                self.seen[name] = (value, now)
+        still_since = min(at for _, at in self.seen.values())
+        if now - self.grace_start >= self.grace_s and now - still_since > self.stall_s:
             self._reset()
             self.grace_start = now
-            self.last_change = now
+            self.seen = {name: (value, now) for name, value in signs.items()}
             return True
         return False
 
 
-def _read_text(path: str) -> str:
+def _read_file(path: str) -> str:
     with open(path) as f:
         return f.read()
+
+
+class NoVideo:
+    """The restarts of a stream that gives no picture. One is worth a line, but a capture stick
+    whose camera is switched off stays that way for hours: after three tries they come once a
+    minute and leave the timeline alone, until there is video again."""
+
+    LOUD = 3
+
+    def __init__(self):
+        self.tries, self.since = 0, 0.0
+        self.flows = False                       # there was a picture between the last two looks
+        self.before: tuple[int | None, int | None] = (None, None)
+
+    @property
+    def quiet(self) -> bool:
+        return self.tries > self.LOUD
+
+    @property
+    def stall_s(self) -> float:
+        """How long the watchdog waits for video before it tries again."""
+        return 45 if self.tries >= self.LOUD else 10
+
+    def stalled(self, now: float) -> tuple[str, str] | None:
+        """The stream is about to be restarted: what to say about it, if anything."""
+        waited = self.stall_s
+        if not self.tries:
+            self.since = now
+        self.tries += 1
+        if self.tries <= self.LOUD:
+            return f"No video for over {waited}s; restarting the stream", "warning"
+        if self.tries == self.LOUD + 1:
+            return "Still no video from the camera. Is it switched on? Trying again every minute", "warning"
+        return None
+
+    def video(self, now: float) -> tuple[str, str] | None:
+        """There is video: what to say, if its absence was news."""
+        was_quiet, self.tries = self.quiet, 0
+        return (f"The camera sends video again after {duration(now - self.since)}", "info") if was_quiet else None
+
+    def look(self, now: float, received: int | None, frames: int | None = None) -> tuple[str, str] | None:
+        """received: the stream server's byte count; frames: FFmpeg's count, if it reports."""
+        data, count = self.before
+        self.flows = received is not None and data is not None and received > data and (frames is None or frames != count)
+        self.before = received, frames
+        return self.video(now) if self.flows and self.tries else None
+
+
+class LateVideo:
+    """Notices a stream whose first picture comes only long after its start: it had to wait for the
+    camera to be switched on. What the box switched off meanwhile, because streams without a picture
+    look like failing decoding, was not to blame."""
+
+    LATE_S = 10
+    AGAIN_S = 3600             # not more often: a chip that really can't would be tried for ever
+
+    def __init__(self):
+        self.stream, self.since, self.shown = None, 0.0, True
+        self.excused_at: float | None = None
+
+    def update(self, now: float, stream, flows: bool) -> bool:
+        if stream != self.stream:
+            self.stream, self.since, self.shown = stream, now, False
+        if self.shown or not flows:
+            return False
+        self.shown = True
+        return now - self.since >= self.LATE_S and (self.excused_at is None or now - self.excused_at > self.AGAIN_S)
+
+
+class ServerWatch:
+    """Notices a stream server that runs but no longer answers: systemd only restarts one that ended."""
+
+    def __init__(self, silent_s: float = 30):
+        self.silent_s = silent_s
+        self.last: float | None = None
+
+    def update(self, now: float, answered: bool) -> bool:
+        """True: restart it now (it then gets the same time again to start)."""
+        if answered or self.last is None:
+            self.last = now
+        if now - self.last < self.silent_s:
+            return False
+        self.last = now
+        return True
+
+
+class ClockWatch:
+    """Notices when the box's clock is set right (or wrong) while it runs."""
+
+    def __init__(self, step_s: float = 2):
+        self.step_s = step_s
+        self.offset: float | None = None
+
+    def update(self, wall: float, monotonic: float) -> float | None:
+        """By how many seconds the clock was set since the last look, or None."""
+        before, self.offset = self.offset, wall - monotonic
+        step = 0.0 if before is None else self.offset - before
+        return step if abs(step) >= self.step_s else None
 
 
 class HealthReporter:
     """Feeds FFmpeg's progress reports to the monitor, with CPU load, temperature and WiFi signal."""
 
-    def __init__(self, read_text=_read_text, temp=max_temp_c, quiet_s: float = 15):
+    def __init__(self, read_text=_read_file, temp=max_temp_c, quiet_s: float = 15):
         self.monitor = HealthMonitor()
+        self.lag, self.behind, self.stream = Behind(), None, None
         self.read_text = read_text
         self.temp = temp
         self.quiet_s = quiet_s
@@ -104,15 +210,25 @@ class HealthReporter:
         except OSError:
             return ""
 
-    def step(self, now: float, got, expected_fps) -> list[str]:
-        """`got` is (arrival time, report) or None; returns the lines to log."""
+    def forget(self) -> None:
+        """The stream is started again: its numbers so far say nothing about the next one."""
+        self.lag, self.behind = Behind(), None
+        self.monitor.new_stream()
+
+    def step(self, now: float, got, expected_fps, stream=None) -> list[str]:
+        """`got` is (arrival time, report) or None; stream changes at each start of the stream.
+        Returns the lines to log."""
+        if stream != self.stream:
+            self.stream = stream
+            self.forget()
         if got is None:
             if self.last_at is not None and now - self.last_at > self.quiet_s:
                 self.monitor.reset()                 # no reports: the stream stopped
-                self.last_at = self.cpu_before = None
+                self.last_at = self.cpu_before = self.behind = None
             return []
         at, report = got
         self.last_at = at
+        self.behind = self.lag.feed(at, report)
         self.expected_fps = expected_fps
         cpu_now = read_cpu_times(self._read("/proc/stat"))
         cpu = cpu_percent(self.cpu_before, cpu_now)
@@ -131,6 +247,7 @@ class HealthReporter:
         return {"at": wall_now, "cpu_percent": cpu, "temp_c": self.temp(),
                 "mem_used_mb": mem[0] if mem else None, "mem_total_mb": mem[1] if mem else None,
                 "wifi_dbm": wifi_level_dbm(self._read("/proc/net/wireless")),
+                "behind_s": round(self.behind, 1) if self.behind is not None else None,
                 "stream": dict(stream, expected_fps=self.expected_fps) if stream else None}
 
 
@@ -158,10 +275,10 @@ class FpsGuard:
     def __init__(self, hold_s: float = 60, cpu_limit: float = 90, step_to: int = 30):
         self.hold_s, self.cpu_limit, self.step_to = hold_s, cpu_limit, step_to
         self.since = None
-        self.fired = False
 
     def feed(self, now: float, stream: dict | None, cpu, expected_fps, auto: bool) -> int | None:
-        bad = (auto and not self.fired and stream is not None and stream.get("stutter")
+        """auto: the frame rate is automatic and not lowered already (a settings change undoes that)."""
+        bad = (auto and stream is not None and stream.get("stutter")
                and isinstance(cpu, (int, float)) and cpu >= self.cpu_limit
                and isinstance(expected_fps, (int, float)) and expected_fps > self.step_to)
         if not bad:
@@ -171,7 +288,7 @@ class FpsGuard:
             self.since = now
         if now - self.since < self.hold_s:
             return None
-        self.fired = True
+        self.since = None
         return self.step_to
 
 
@@ -181,19 +298,18 @@ class CodecGuard:
     Seen on the Celeron J4005 (UHD 600): HEVC at 1080p60 made the box read the camera at only
     22 of 60 fps while the processor sat at 34%, so FpsGuard (which looks at the processor)
     never stepped in. Here a stutter with the camera read below 85% of its rate for 20 s, while
-    HEVC is in use, is enough. Once per watchdog run; a settings change tries HEVC again.
+    HEVC is in use, is enough. A settings change tries HEVC again.
     """
 
     def __init__(self, hold_s: float = 20, share: float = 0.85):
         self.hold_s, self.share = hold_s, share
         self.since = None
-        self.fired = False
 
     def feed(self, now: float, stream: dict | None, codec, expected_fps) -> bool:
         fps = (stream or {}).get("camera_fps")
-        bad = (not self.fired and codec == "hevc" and bool((stream or {}).get("stutter"))
+        bad = (codec == "hevc" and bool((stream or {}).get("stutter"))
                and isinstance(fps, (int, float)) and isinstance(expected_fps, (int, float))
-               and fps < expected_fps * self.share)
+               and 0 < fps < expected_fps * self.share)           # none at all is the camera's fault
         if not bad:
             self.since = None
             return False
@@ -201,8 +317,95 @@ class CodecGuard:
             self.since = now
         if now - self.since < self.hold_s:
             return False
-        self.fired = True
+        self.since = None
         return True
+
+
+class LagGuard:
+    """Notices a stream that falls further and further behind (see health.Behind), because the box
+    can't keep up with it. One that is catching up, or has no picture at all, is left alone."""
+
+    def __init__(self, limit_s: float = 8, hold_s: float = 10, rest_s: float = 600):
+        self.limit_s, self.hold_s, self.rest_s = limit_s, hold_s, rest_s
+        self.since: float | None = None
+
+    def feed(self, now: float, stream: dict | None, behind: float | None, expected_fps) -> bool:
+        fps = (stream or {}).get("encode_fps")
+        bad = (isinstance(behind, (int, float)) and behind >= self.limit_s and isinstance(fps, (int, float))
+               and isinstance(expected_fps, (int, float)) and 0 < fps < 0.98 * expected_fps)
+        if not bad:
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        if now - self.since < self.hold_s:
+            return False
+        self.since = None
+        return True
+
+    def may_restart(self, started: float | None) -> bool:
+        """Only to catch up: not a stream that was started, in step, a few minutes ago. `started`: wall clock."""
+        return started is None or not 0 <= time.time() - started < self.rest_s
+
+
+def easier(codec, fps, auto: bool, limited: int | None) -> tuple[str, int | None] | None:
+    """What makes the stream easier for the box: H.264 instead of HEVC, then 30 pictures a second, then
+    15. None when nothing is left, or the frame rate is the user's choice. limited: lowered to this already."""
+    if codec == "hevc":
+        return "codec", None
+    if not auto or not isinstance(fps, (int, float)):
+        return None
+    step = 30 if fps > 30.5 and limited is None else 15
+    return ("limit", step) if fps > step + 0.5 and (limited is None or limited > step) else None
+
+
+def catch_up(lag: LagGuard, state: dict, cfg, behind: float | None) -> bool:
+    """The stream is far behind and too slow: make it easier, or start it again in step. False when
+    it goes on as it is, because it was started only minutes ago."""
+    camera, limited = state.get("camera") or {}, read_json(FPS_LIMIT, {})
+    step = easier(state.get("codec"), camera.get("fps"), state.get("framerate_auto", cfg.framerate is None), limited.get("limit"))
+    if step is None:
+        if not lag.may_restart(state.get("updated_at")):
+            return False
+        doing = "restarting it to catch up"
+    elif step[0] == "codec":
+        write_json_atomic(HEVC_SLOW, {"behind_s": behind})
+        doing = "switching it to H.264 until the next settings change"
+    else:
+        write_json_atomic(FPS_LIMIT, {"limit": step[1], "from": limited.get("from") or camera.get("fps")})
+        doing = f"lowering the frame rate to {step[1]} fps until the next restart or settings change"
+    event(f"The box could not keep up, and the stream was {behind or 0:.0f} s behind; {doing}", "warning")
+    mark_restart_asked()
+    subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    return True
+
+
+class ControlsWatch:
+    """What was pressed is what the stream does: Mute, gain and the Be Right Back card. The page sends
+    them to the running stream; pressed in the seconds while it starts, the command is lost, and the
+    page said "muted" while the sound went on. So each is sent once more to every new stream, and
+    again until it is taken (after five tries once a minute: each takes a second)."""
+
+    def __init__(self, send=send):
+        self.send = send
+        self.stream = None
+        self.taken: dict[int, str] = {}
+        self.missed: dict[int, tuple[int, float]] = {}         # tries in vain, and the time of the last one
+
+    def update(self, stream, streaming: bool, wanted: dict[int, str], now: float | None = None) -> None:
+        """stream: changes with each start. wanted: control port -> command."""
+        now = time.monotonic() if now is None else now
+        if stream != self.stream:
+            self.stream, self.taken, self.missed = stream, {}, {}
+        for port, command in wanted.items() if streaming else ():
+            tries, at = self.missed.get(port, (0, 0.0))
+            if self.taken.get(port) == command or (tries >= 5 and now - at < 60):
+                continue
+            if self.send(port, command):
+                self.taken[port] = command
+                self.missed.pop(port, None)
+            else:
+                self.missed[port] = (tries + 1, now)
 
 
 class RestartWatch:
@@ -229,10 +432,10 @@ class RestartWatch:
         return None
 
 
-def _n_restarts() -> int | None:
+def _n_restarts(unit: str = "ezcam-pipeline.service") -> int | None:
     try:
-        out = subprocess.run(["systemctl", "show", "-p", "NRestarts", "--value", "ezcam-pipeline.service"],
-                             capture_output=True, text=True, timeout=10).stdout.strip()
+        out = subprocess.run(["systemctl", "show", "-p", "NRestarts", "--value", unit],
+                             capture_output=True, text=True, errors="replace", timeout=10).stdout.strip()
         return int(out)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -355,22 +558,31 @@ class TwitchRunner:
     REASONS = {"always": "always on", "manual": "started on the page",
                "backup": "backup: Streamlabs or OBS dropped out"}
 
-    def __init__(self, run=subprocess.run):
-        self.run = run
+    def __init__(self, run=subprocess.run, restarts=lambda: _n_restarts("ezcam-twitch.service")):
+        self.run, self.restarts = run, restarts
         self.control = TwitchControl()
         self.live = False
         self.reason = None
         self.stops_seen = 0
+        self._forget()
 
-    def update(self, now: float, cfg, viewer: bool, streaming: bool, control: dict, live: bool | None = None) -> None:
+    def _forget(self) -> None:
+        self.refused = False
+        self.looked, self.counted, self.drops = float("-inf"), None, []
+
+    def update(self, now: float, cfg, viewer: bool, streaming: bool | None, control: dict, live: bool | None = None) -> None:
         self.control.manual = bool(control.get("manual"))
         if int(control.get("stop_backup") or 0) > self.stops_seen:
             self.stops_seen = int(control.get("stop_backup") or 0)
             self.control.stop_backup()
         want = self.control.decide(now, cfg, viewer, streaming, live)
         if want == self.live:
+            if want and now - self.looked >= 5:
+                self.looked = now
+                self._look(now)
             return
         self.live = want
+        self._forget()
         if want:
             self.reason = cfg.twitch_mode
             self.run(["systemctl", "--no-block", "start", "ezcam-twitch.service"])
@@ -381,26 +593,52 @@ class TwitchRunner:
             self.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])
             event("Stopped streaming to Twitch from the box")
 
+    def _look(self, now: float) -> None:
+        """With a wrong stream key Twitch hangs up at once, and the service starts again and again:
+        that is not live, whatever the box wants."""
+        n = self.restarts()
+        if n is None:
+            return
+        self.drops += [now] * max(0, n - (n if self.counted is None else self.counted))
+        self.counted = n
+        self.drops = [t for t in self.drops if now - t <= 90]
+        if not self.refused and len(self.drops) >= 3:
+            self.refused = True
+            event("Twitch does not take the stream: the connection keeps ending. Is the stream key right, and does the "
+                  "internet work? The box goes on trying", "warning")
+        elif self.refused and (not self.drops or now - self.drops[-1] > 45):
+            self.refused, self.drops = False, []
+            event("Twitch takes the stream now")
+
     def state(self) -> dict:
-        return {"live": self.live, "reason": self.reason}
+        return {"live": self.live, "reason": self.reason, "refused": self.refused}
 
 
 class RecordingControl:
     """Switches backup recording on while Streamlabs or OBS is connected (recording_mode
     "streaming"), through the stream server's API. Looks again every `check_s`, because a
-    restarted stream server comes back with recording off."""
+    restarted stream server comes back with recording off.
 
-    def __init__(self, get_state, set_record, check_s: float = 30):
-        self.get_state, self.set_record, self.check_s = get_state, set_record, check_s
+    It goes on for `hold_s` after they drop out: that may be the network failing, which is what the
+    backup is for, and a stream restart then leaves no gap."""
+
+    def __init__(self, get_state, set_record, check_s: float = 6, hold_s: float = 300):
+        self.get_state, self.set_record, self.check_s, self.hold_s = get_state, set_record, check_s, hold_s
         self.on = None
         self.checked = None
+        self.wanted_at: float | None = None          # when a viewer (or being live) last asked for it
 
     def update(self, now: float, cfg, viewer: bool, data_ok: bool, live: bool | None = None) -> None:
         if cfg.recording_mode == "always" and cfg.recording:
-            self.on = self.checked = None            # look at once when that is changed
+            self.on, self.checked, self.wanted_at = data_ok, None, None      # look at once when that is changed
             return                                   # the stream server records by itself
         want = want_recording(cfg, viewer, data_ok, live)
         by_live = live is not None and cfg.live_detection != "off" and cfg.live_record_only
+        if want:
+            self.wanted_at = now
+        elif (self.on and self.wanted_at is not None and now - self.wanted_at < self.hold_s
+              and cfg.recording and data_ok and not by_live):
+            want = True
         if want == self.on and self.checked is not None and now - self.checked < self.check_s:
             return
         self.checked = now
@@ -411,9 +649,12 @@ class RecordingControl:
             if want:
                 event(f"Recording started: keeping the last {cfg.recording_keep_hours} h on the box")
             elif self.on:
-                event(("Recording stopped: no longer live" if by_live else
-                       "Recording stopped: Streamlabs or OBS disconnected") if cfg.recording and data_ok
-                      else "Recording stopped")
+                why = ("" if not (cfg.recording and data_ok) else ": no longer live" if by_live else
+                       "" if self.wanted_at is None else
+                       f": Streamlabs or OBS has been gone for {round(self.hold_s / 60)} minutes")
+                event("Recording stopped" + why)
+        if not want:
+            self.wanted_at = None
         self.on = want
 
 
@@ -439,21 +680,38 @@ def _api_set_record(record: bool, api: str = MEDIAMTX_API) -> bool:
 class SrtWatch:
     """The SRT viewers' link quality since the last look: packets resent, lost and too late."""
 
+    GONE_S = 15         # a viewer who stopped answering is disconnected well before that
+
     def __init__(self):
         self.before: dict[str, dict] | None = None      # None: the first look only takes a baseline
+        self.loss: tuple[float, set[str], dict] | None = None       # when, whose, the totals
 
-    def update(self, conns: list[dict]) -> dict | None:
+    def update(self, conns: list[dict], now: float | None = None) -> dict | None:
         readers = [c for c in conns if c.get("state") == "read"]
         totals = {"viewers": len(readers), "resent": 0, "lost": 0, "dropped": 0, "rtt_ms": 0}
-        now = {}
+        seen, losers = {}, set()
         for c in readers:
             old = c if self.before is None else self.before.get(c["id"], {})
+            dropped = totals["dropped"]
             for key, field in (("resent", "packetsRetrans"), ("lost", "packetsSendLoss"), ("dropped", "packetsSendDrop")):
                 totals[key] += max(0, int(c.get(field) or 0) - int(old.get(field) or 0))
             totals["rtt_ms"] = max(totals["rtt_ms"], round(float(c.get("msRTT") or 0)))
-            now[c["id"]] = c
-        self.before = now
+            seen[c["id"]] = c
+            if totals["dropped"] > dropped:
+                losers.add(c["id"])
+        self.before = seen
+        if losers:
+            self.loss = (time.monotonic() if now is None else now, losers, totals)
         return totals if readers else None
+
+    def real_loss(self, now: float, conns) -> dict | None:
+        """The last loss, once, if a viewer who had it is still there a while later. The last packets
+        to a computer that is shut down or put to sleep are never answered either: that is no bad WiFi.
+        `conns` asks the stream server."""
+        if self.loss is None or now - self.loss[0] < self.GONE_S:
+            return None
+        (_, losers, totals), self.loss = self.loss, None
+        return totals if losers & {c["id"] for c in conns() if c.get("state") == "read"} else None
 
 
 def srt_drop_line(srt: dict | None, latency_ms: int) -> str | None:
@@ -461,6 +719,15 @@ def srt_drop_line(srt: dict | None, latency_ms: int) -> str | None:
         return None
     return (f"An SRT viewer lost {srt['dropped']} packets that could not be resent in time ({latency_ms} ms allowed, "
             f"{srt['rtt_ms']} ms round trip). Raise the SRT delay under Settings, Stream, or improve the WiFi")
+
+
+def cleanup_lines(deleted: int, old: int, live: int) -> list[tuple[str, str]]:
+    """What the clean-up says: deleting what is past its keep time is routine, making room is not."""
+    files = lambda n: f"{n} file{'' if n == 1 else 's'}"            # noqa: E731
+    said = [(old, f"Recordings: deleted {old} old file{'' if old == 1 else 's'}, as set under Settings, Recording", "info"),
+            (deleted - old - live, f"Recordings: deleted {files(deleted - old - live)} to keep space free", "warning"),
+            (live, f"Recordings: deleted {files(live)} made while you were live, to keep space free", "warning")]
+    return [(line, level) for n, line, level in said if n > 0]
 
 
 def fetch_srt_conns(api: str = MEDIAMTX_API, timeout: float = 2) -> list[dict]:
@@ -521,13 +788,16 @@ class ViewerDropWatch:
 
     def follow(self) -> None:
         """Read the stream server's log as it is written (in a background thread)."""
-        try:
-            proc = subprocess.Popen(["journalctl", "-u", "mediamtx", "-f", "-n", "0", "-o", "cat"],
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        except OSError:
-            return
-        for line in proc.stdout:
-            self.feed(line, time.monotonic())
+        while True:
+            try:
+                proc = subprocess.Popen(["journalctl", "-u", "mediamtx", "-f", "-n", "0", "-o", "cat"],
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+            except OSError:
+                return
+            for line in proc.stdout:
+                self.feed(line, time.monotonic())
+            proc.wait()                              # it ends when the journal is restarted: follow the new one
+            time.sleep(10)
 
 
 class DeviceWatch:
@@ -611,6 +881,8 @@ def health_line(snapshot: dict) -> str:
               f"{s['dropped']} dropped in {s['seconds']} s") if s and s.get("expected_fps") else "no stream"
     if isinstance(snapshot.get("pip_fps"), (int, float)):
         stream += f", second camera {snapshot['pip_fps']:g} fps"
+    if (snapshot.get("behind_s") or 0) >= 1:
+        stream += f", {snapshot['behind_s']:g} s behind"
     box = []
     if snapshot.get("cpu_percent") is not None:
         box.append(f"CPU {snapshot['cpu_percent']}%")
@@ -670,12 +942,16 @@ def main() -> int:
     event(*hang_protection_line())
     health_logged = time.monotonic()
     safe = Safely()
+    server, no_video, clock, controls, late = ServerWatch(), NoVideo(), ClockWatch(), ControlsWatch(), LateVideo()
+    lag = LagGuard()
+    NO_VIDEO.unlink(missing_ok=True)
     while True:
+        ping()                                       # WatchdogSec in the unit: a watchdog that hangs is restarted
         try:
             health_logged, cleaned, srt_last, mic_was_silent, restarts_checked = _loop_once(
                 safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch, recorder, twitch,
                 levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-                pip_frames=pip_frames, live_watch=live_watch)
+                pip_frames=pip_frames, live_watch=live_watch, server=server, no_video=no_video, clock=clock, controls=controls, late=late, lag=lag)
         except Exception as e:                       # noqa: BLE001 - last resort: never let the watchdog die
             safe.run("loop", _raise, e)
             time.sleep(INTERVAL_S)
@@ -685,10 +961,17 @@ def _raise(e: Exception):
     raise e
 
 
+def watch_server(server: ServerWatch | None, answered: bool) -> None:
+    if server is not None and server.update(time.monotonic(), answered):
+        event("The stream server no longer answers; restarting it", "warning")
+        mark_restart_asked()                         # the stream follows it, which is no failure of the stream
+        subprocess.run(["systemctl", "--no-block", "restart", "mediamtx.service"])
+
+
 def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch,
                recorder, twitch,
                levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-               pip_frames=None, live_watch=None):
+               pip_frames=None, live_watch=None, server=None, no_video=None, clock=None, controls=None, late=None, lag=None):
     """One pass of the watchdog. Each job runs through `safe`, so one failing job (a bad answer
     from the stream server, a device that vanished mid-read) never stops the stall check."""
     state = read_json(PIPELINE_STATE, {})
@@ -705,14 +988,43 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     for line in safe.run("devices", lambda: devices.update([c.name for c in list_cameras()],
                                                             [m.name for m in list_mics()]), default=[]):
         event(line)
-    if not paused and detector.update(time.monotonic(), camera is not None, received, started=state.get("updated_at")):
-        event(f"No video for over {detector.stall_s}s; restarting the stream", "warning")
+    safe.run("stream server watch", watch_server, server, info is not None)
+    no_video = no_video or NoVideo()
+    frames = listener.frames() if listener is not None else None
+    line = no_video.look(time.monotonic(), received, frames)
+    if line:
+        event(*line)
+    detector.stall_s = no_video.stall_s
+    if not paused and detector.update(time.monotonic(), camera is not None, received, started=state.get("updated_at"),
+                                      frames=frames):
+        line = no_video.stalled(time.monotonic())
+        if line:
+            event(*line)
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if late is not None and late.update(time.monotonic(), state.get("updated_at"), no_video.flows) \
+            and camera is not None and not paused and clear_guards():
+        late.excused_at = time.monotonic()
+        event("It was the camera: hardware decoding, the second camera, logo and Be Right Back card are back on")
+        mark_restart_asked()
+        subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if no_video.quiet != NO_VIDEO.exists():
+        safe.run("no video mark", NO_VIDEO.touch if no_video.quiet else NO_VIDEO.unlink)
+    step = clock.update(time.time(), time.monotonic()) if clock is not None else None
+    if step and camera is not None and not paused:
+        # FFmpeg stamps picture and sound with the clock's time: after a jump the picture freezes, or
+        # the same frame is sent thousands of times.
+        by = f"{abs(step):.0f} s" if abs(step) < 90 else duration(abs(step))
+        event(f"The box's clock was set {by} {'ahead' if step > 0 else 'back'}; restarting the "
+              "stream so picture and sound go on in step")
+        mark_restart_asked()
+        subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+        # It is busy making up for the jump and hears no request to stop: the stream would be gone for 8 s more.
+        subprocess.run(["systemctl", "kill", "--signal=KILL", "ezcam-pipeline.service"])
     if listener is None:
         time.sleep(INTERVAL_S)
     else:
         got = listener.wait(INTERVAL_S)          # this is also the pause between checks
-        for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
+        for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps"), state.get("updated_at")):
             level = timeline_level(line)
             if level is None:
                 log.info(line)
@@ -732,6 +1044,11 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     if dropped:
         event(dropped, "warning")
     cfg = load_saved(SAVED_CONFIG).config                 # read once per pass
+    if controls is not None:
+        wanted = {CONTROL_PORT: mic_command(cfg)}
+        if (state.get("extras") or {}).get("brb"):           # only then the card is part of the stream
+            wanted[VIDEO_CONTROL_PORT] = card_command(bool(read_json(BRB_STATE, {}).get("on")))
+        safe.run("controls", controls.update, state.get("updated_at"), bool(camera and info and info.get("ready")), wanted)
     data_ok = os.path.ismount(SAVED_CONFIG.parent)
     live = None
     if live_watch is not None:
@@ -740,21 +1057,20 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         for line, level in lines:
             event(line, level)
     safe.run("recording", recorder.update, now, cfg, viewers.connected, data_ok, live)
-    safe.run("twitch", twitch.update, now, cfg, viewers.connected, bool(info and info.get("ready")),
-             read_json(TWITCH_CONTROL, {}), live)
+    streaming = False if paused else None if info is None else bool(info.get("ready"))
+    safe.run("twitch", twitch.update, now, cfg, viewers.connected, streaming, read_json(TWITCH_CONTROL, {}), live)
     snapshot["twitch"] = safe.run("twitch", twitch.state)
     if data_ok and now - cleaned >= 60:
         cleaned = now
         live_on = cfg.live_detection != "off"
+        deleted_old: list[str] = []
         deleted_live: list[str] = []
         n = safe.run("recording cleanup", lambda: cleanup(
             RECORDINGS_DIR, cfg.recording_max_gb, keep_hours=cfg.recording_keep_hours,
             live_periods=load_periods(LIVE_PERIODS) if live_on else (),
-            live_keep_days=cfg.live_keep_days if live_on else 0, deleted_live=deleted_live), default=0)
-        if n:
-            event(f"Recordings: deleted {n} old files (age limit or to keep space free)", "warning")
-        if deleted_live:
-            event(f"Recordings: deleted {len(deleted_live)} live recordings to keep space free", "warning")
+            live_keep_days=cfg.live_keep_days if live_on else 0, deleted_live=deleted_live, deleted_old=deleted_old), default=0)
+        for line, level in cleanup_lines(n, len(deleted_old), len(deleted_live)):
+            event(line, level)
     snapshot["srt"] = srt_last                   # updated once a minute below
     silent_s = levels.silent_for(now)
     quiet = (state.get("audio") or {}).get("kind") in ("usb-mic", "webcam-mic", "camera-audio") and not cfg.mic_muted
@@ -766,7 +1082,10 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     safe.run("snapshot", write_snapshot, snapshot)
     # automatic: neither this camera nor the general setting fixes the frame rate
     auto = state.get("framerate_auto", cfg.framerate is None) and not FPS_LIMIT.exists()
-    step = None if paused else safe.run("frame rate guard", guard.feed, now, reporter.monitor.latest,
+    # The guards go by the time of the report, not of this look: when the stream stops, its last
+    # report would otherwise count on and on, and the box be blamed for a hung stream server.
+    seen = reporter.last_at
+    step = None if paused else safe.run("frame rate guard", guard.feed, seen, reporter.monitor.latest,
                                         snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
     if step:
         fps = (camera or {}).get("fps")
@@ -775,7 +1094,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
               f"frame rate to {step} fps until the next restart or settings change", "warning")
         mark_restart_asked()                     # a change on purpose, not a failed start
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
-    if not paused and safe.run("codec guard", codec_guard.feed, now, reporter.monitor.latest, state.get("codec"),
+        reporter.forget()                        # one guard acts, and none goes by what was before
+    elif not paused and safe.run("codec guard", codec_guard.feed, seen, reporter.monitor.latest, state.get("codec"),
                                (camera or {}).get("fps"), default=False):
         write_json_atomic(HEVC_SLOW, {"fps": (reporter.monitor.latest or {}).get("camera_fps")})
         event(f"HEVC could not keep up: the camera was read at {(reporter.monitor.latest or {}).get('camera_fps')} "
@@ -783,14 +1103,20 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
               "warning")
         mark_restart_asked()
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+        reporter.forget()
+    # Without a graphics chip, the virtual machine of the tests (test_camera) is always too slow.
+    elif lag is not None and not paused and not cfg.test_camera and safe.run(
+            "lag guard", lag.feed, seen, reporter.monitor.latest, snapshot.get("behind_s"), (camera or {}).get("fps"), default=False):
+        if catch_up(lag, state, cfg, snapshot.get("behind_s")):
+            reporter.forget()
     if time.monotonic() - health_logged >= HEALTH_LOG_S:
         health_logged = time.monotonic()
         srt_last = safe.run("srt", lambda: srt_watch.update(fetch_srt_conns()))   # once a minute
         snapshot["srt"] = srt_last
         log.info(health_line(snapshot))
-        late = safe.run("srt", srt_drop_line, srt_last, cfg.srt_latency_ms)
-        if late:
-            event(late, "warning")
+    too_late = safe.run("srt", srt_drop_line, safe.run("srt", srt_watch.real_loss, time.monotonic(), fetch_srt_conns), cfg.srt_latency_ms)
+    if too_late:
+        event(too_late, "warning")
     return health_logged, cleaned, srt_last, mic_was_silent, restarts_checked
 
 

@@ -24,10 +24,11 @@ from typing import Callable
 from .apply import run_actions
 from .camctl import STORE, update_saved
 from .config import OWNER_ONLY_KEYS, load_saved, parse, to_text
-from .configsource import apply_text
+from .configsource import apply_text, still_true
 from .events import event
-from .paths import RUN_DIR, SAVED_CONFIG, SAVED_DIR
+from .paths import CONFIG_STATE, RUN_DIR, SAVED_CONFIG, SAVED_DIR
 from .recordings import RECORDINGS_DIR
+from .state import read_json, write_json_atomic
 from .update import valid_version
 
 log = logging.getLogger("ezcam.actions")
@@ -57,6 +58,7 @@ class Env:
     saved_dir: Path = SAVED_DIR
     saved_config: Path = SAVED_CONFIG
     camera_store: Path = STORE
+    config_state: Path = CONFIG_STATE
     current_recordings: Callable[[], set] = field(default=lambda: _current_recordings())
     workspace: object = None         # (queue, sources_root) for the real box, made on first use
 
@@ -107,6 +109,7 @@ def handle(req, env: Env) -> dict:
             current = load_saved(env.saved_config).config
             kept = replace(asked, **{k: getattr(current, k) for k in OWNER_ONLY_KEYS})
             result = apply_text(to_text(kept), env.saved_config)
+            _settle_warnings(env.config_state, result)
             return {"ok": True, "changed": sorted(result.changed), "warnings": result.warnings}
         if name == "camera_settings":
             a = _args(args, {"camera": str, "changes": dict})
@@ -136,6 +139,18 @@ def handle(req, env: Env) -> dict:
         what = req.get("action") if isinstance(req, dict) else type(req).__name__
         event(f"Helper refused a request from the status page ({what}: {e})", "warning")
         return {"ok": False, "error": "Refused"}
+
+
+def _settle_warnings(path: Path, result) -> None:
+    """The page's warnings about the settings: without those that this save has dealt with."""
+    state = read_json(path, {})
+    if not state:
+        return
+    before = [w for w in state.get("warnings") or [] if isinstance(w, str)]
+    new = {**state, "warnings": still_true(before, result.config, result.changed),
+           "source": "saved" if state.get("source") == "default" else state.get("source")}
+    if new != state:
+        write_json_atomic(path, new)
 
 
 def _delete(names: list, pattern: re.Pattern, folder: Path, keep=frozenset()) -> dict:

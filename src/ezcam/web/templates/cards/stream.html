@@ -10,7 +10,7 @@
       </select>
     </label>
     <label>Stream password {{ warn("stream_password") }} <span id="stream_password_state" class="hint"></span>
-      <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+      <input name="stream_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     <p><button type="button" id="make_stream_password" class="quiet">Make one for me</button>
       <span id="make_stream_password_result" class="hint">You never need to type it: Copy on the Live tab puts it into the address.</span></p>
     <label class="check"><input name="remove_stream_password" type="checkbox" data-clears="stream_password"> Remove the stream password</label>

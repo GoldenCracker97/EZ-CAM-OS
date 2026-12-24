@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs in the container: the live preview in a real Firefox for 40 seconds, with only the page's login.
+"""Runs in the container: the whole page in a real Firefox, then the live preview for 40 seconds, with only the page's login.
 
 Every other browser check uses Chromium. Firefox counts no frames for a live connection, and that made
 the page think the picture was frozen and start it again every 26 seconds, on a real box.
@@ -56,6 +56,62 @@ class Marionette:
         return result
 
 
+def walk_through(drive):
+    """The whole computer page: every tab and topic, copying the address, a saved setting. No errors."""
+    failed = 0
+    js = lambda script, *args: drive("WebDriver:ExecuteScript", {"script": script, "args": list(args)})["value"]      # noqa: E731
+    find = lambda css: next(iter(drive("WebDriver:FindElement", {"using": "css selector", "value": css})["value"].values()))      # noqa: E731
+
+    def check(name, ok, detail=""):
+        nonlocal failed
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} Firefox: {name}{'' if ok else ': ' + str(detail)[:500]}", flush=True)
+
+    def click(css):
+        drive("WebDriver:ElementClick", {"id": find(css)})
+        time.sleep(0.4)
+    server = subprocess.Popen([sys.executable, ROOT / "tests/ui/sample_server.py", "8096"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(3)
+        drive("WebDriver:SetWindowRect", {"width": 1300, "height": 950})
+        drive("WebDriver:Navigate", {"url": "http://127.0.0.1:8096/#live"})
+        time.sleep(3)
+        check("the status is shown", js("return document.querySelector('#live').textContent") == "Streaming", js("return document.querySelector('#live').textContent"))
+        for tab in ("settings", "recordings", "system", "live"):
+            click(f"#tab-{tab}")
+            wide = js("return document.documentElement.scrollWidth - innerWidth")
+            shown = js("return [...document.querySelectorAll('.panel')].filter((e) => !e.hidden).map((e) => e.id)")
+            check(f"the {tab} tab opens and fits", shown == [f"panel-{tab}"] and wide <= 0, (shown, wide))
+        js("location.hash = '#live/address'")
+        time.sleep(0.5)
+        click("#copy")
+        time.sleep(1)
+        js("const t = document.createElement('textarea'); t.id = 'paste_here'; t.style.cssText = 'position:fixed;top:0;left:0;width:300px;height:80px;z-index:99999'; document.body.append(t); t.focus()")
+        drive("WebDriver:ElementSendKeys", {"id": find("#paste_here"), "text": "\ue009v\ue000"})
+        time.sleep(0.5)
+        pasted = js("const t = document.querySelector('#paste_here'), v = t.value; t.remove(); return v")
+        check("Copy gives the real address", pasted.startswith("rtsp") and pasted.endswith("/camera") and "PASSWORD" not in pasted, repr(pasted))
+        js("location.hash = '#settings/stream'")
+        time.sleep(0.5)
+        field = find("[name=video_bitrate_mbps]")
+        drive("WebDriver:ElementClear", {"id": field})
+        drive("WebDriver:ElementSendKeys", {"id": field, "text": "14"})
+        time.sleep(0.5)
+        check("a change brings up the save bar", js("return !document.querySelector('#savebar').hidden"), js("return document.querySelector('#savebar_text').textContent"))
+        click("#savebar_save")
+        drive("WebDriver:AcceptAlert")                       # the sample box is live, so it asks first
+        time.sleep(5)                                        # it says "Saved." for three seconds first
+        sent = js("return performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/settings'))")
+        kept = js("return document.querySelector('[name=video_bitrate_mbps]').value")
+        check("and is saved", sent and kept == "14" and js("return document.querySelector('#savebar').hidden"), (sent, kept))
+        errors = js("return window.pageErrors || ['not counted']")
+        check("no errors on the page", not errors, errors)
+    finally:
+        server.terminate()
+        server.wait(20)
+    return failed
+
+
 def main():
     profile = Path(tempfile.mkdtemp())
     (profile / "user.js").write_text(PREFS)
@@ -66,6 +122,7 @@ def main():
     try:
         time.sleep(5)
         drive = Marionette()
+        failed = walk_through(drive)
         drive("WebDriver:Navigate", {"url": f"http://x:page-pw@127.0.0.1:{PORT}/api/status"})
         drive("WebDriver:Navigate", {"url": f"http://127.0.0.1:{PORT}/#live"})
         started, asked, state = None, None, {}
@@ -77,11 +134,11 @@ def main():
                 started, asked = time.time(), state["asked"]
         if started is None:
             print(f"FAIL the preview never played in Firefox: {state}")
-            return 1
+            return 1 + failed
         steady = state["asked"] == asked and state["width"] > 0 and not state["note"]
         print(f"{'ok  ' if steady else 'FAIL'} the preview plays in Firefox and stays connected for 40 seconds: "
               f"started {state['asked'] - asked} more times, {state}")
-        return 0 if steady else 1
+        return failed + (not steady)
     finally:
         for p in (fox, page):
             p.terminate()

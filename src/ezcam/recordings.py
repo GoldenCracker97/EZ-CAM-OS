@@ -57,7 +57,10 @@ def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None, per
     out = []
     files = _files(folder)
     for i, p in enumerate(files):
-        st = p.stat()
+        try:
+            st = p.stat()
+        except OSError:                              # deleted while this list is made
+            continue
         y, mo, d, h, mi, s = _NAME.match(p.name).groups()[:6]
         start_ts = _start_ts(p.name)
         out.append({"name": p.name, "start": f"{y}-{mo}-{d} {h}:{mi}:{s}", "size": st.st_size,
@@ -136,13 +139,23 @@ def group_streams(items: list[dict], gap_s: float = 30) -> list[dict]:
 
 
 def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usage, keep_hours: int = 0,
-            now: float | None = None, live_periods=(), live_keep_days: int = 0, deleted_live: list | None = None) -> int:
+            now: float | None = None, live_periods=(), live_keep_days: int = 0, deleted_live: list | None = None,
+            deleted_old: list | None = None) -> int:
     """Delete recordings older than keep_hours (those made while you were live: older than
     live_keep_days), then the oldest until they fit `max_gb` (0: no cap) and a tenth of the
-    partition is free; space wins over live. Never the newest file, which may still be written.
-    Returns how many; names of live recordings deleted for space go into `deleted_live`."""
+    partition is free; space wins over live. Never the newest file, nor one written to just now:
+    after the clock was set right, the one being recorded can have an old name.
+    Returns how many; names of live recordings deleted for space go into `deleted_live`, names of
+    those past their keep time into `deleted_old`."""
     now = time.time() if now is None else now
-    files = _files(folder)[:-1]
+
+    def being_written(p: Path) -> bool:
+        try:
+            return abs(now - p.stat().st_mtime) < 60
+        except OSError:
+            return False
+
+    files = [p for p in _files(folder)[:-1] if not being_written(p)]
     removed = 0
 
     def is_live(p: Path) -> bool:
@@ -156,6 +169,8 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
                     p.unlink(missing_ok=True)
                     files.remove(p)
                     removed += 1
+                    if deleted_old is not None:
+                        deleted_old.append(p.name)
             except OSError:
                 pass
     for p in files:
@@ -164,6 +179,8 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
         if not over_cap and free >= FREE_SHARE * total:
             break
         try:
+            if not over_cap and p.stat().st_nlink > 1:
+                continue                         # the Workspace queue holds it too: deleting it here frees nothing
             if deleted_live is not None and is_live(p):
                 deleted_live.append(p.name)
             p.unlink(missing_ok=True)
@@ -175,8 +192,9 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
 
 def disk_usage(folder: Path = RECORDINGS_DIR, disk=shutil.disk_usage) -> dict:
     """The data partition's space and how much of it the recordings use, in bytes."""
+    there = next((f for f in (folder, *folder.parents) if f.exists()), folder)      # made with the first recording
     try:
-        total, used, free = disk(folder if folder.exists() else folder.parent)
+        total, used, free = disk(there)
     except OSError:
         total = used = free = 0
     size = 0

@@ -43,10 +43,13 @@ class AudioSource:
 
 
 def _read(path: Path) -> str:
+    """A name or number the kernel gives for a device. It cuts long camera names at 31 bytes, which can
+    split a letter, and passes on whatever else the maker put in: only what can be shown is kept."""
     try:
-        return path.read_text().strip()
+        text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return ""
+    return "".join(c for c in text if c.isprintable()).strip()
 
 
 def _usb_device(node: Path) -> Path | None:
@@ -130,11 +133,15 @@ def list_mics(sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc")) ->
     return sorted(result, key=lambda m: m.usb_path)
 
 
-def select_camera(cameras: list[Camera], setting: str, in_use: str | None = None) -> tuple[Camera | None, bool]:
+def select_camera(cameras: list[Camera], setting: str, in_use: str | None = None,
+                  corner: str = "") -> tuple[Camera | None, bool]:
     """in_use: the id of the camera streaming now. On automatic it stays, so plugging in another
-    webcam never takes over a live stream; only a capture device goes before a webcam."""
+    webcam never takes over a live stream; only a capture device goes before a webcam.
+    corner: the name of the camera chosen for the corner picture. On automatic it is the main one
+    only while there is no other: it stands in, and gives way when the main camera is back."""
     def auto() -> Camera | None:
-        first = [c for c in cameras if c.kind == "camlink"] or cameras
+        main = [c for c in cameras if c.name.lower() != corner.lower()] or cameras
+        first = [c for c in main if c.kind == "camlink"] or main
         return next((c for c in first if c.id == in_use), first[0] if first else None)
 
     if setting.lower() == "auto":

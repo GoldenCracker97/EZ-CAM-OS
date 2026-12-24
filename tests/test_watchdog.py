@@ -1,3 +1,5 @@
+import pytest
+
 from ezcam.watchdog import StallDetector
 
 
@@ -132,7 +134,7 @@ def test_snapshot_for_the_status_page_has_box_and_stream_numbers():
     rep.step(5.0, (5.0, report(150)), 30)
     snap = rep.snapshot(1002.0)
     assert snap == {"at": 1002.0, "cpu_percent": 55.0, "temp_c": 44.4, "mem_used_mb": 2000, "mem_total_mb": 8000,
-                    "wifi_dbm": -61,
+                    "wifi_dbm": -61, "behind_s": None,
                     "stream": {"camera_fps": 30.0, "encode_fps": 30.0, "repeated": 0, "dropped": 0, "seconds": 5,
                                "stutter": False, "expected_fps": 30}}
 
@@ -153,7 +155,7 @@ def test_snapshot_survives_unreadable_files():
 
     snap = HealthReporter(read_text=broken, temp=lambda: None).snapshot(5.0)
     assert snap == {"at": 5.0, "cpu_percent": None, "temp_c": None, "mem_used_mb": None, "mem_total_mb": None,
-                    "wifi_dbm": None, "stream": None}
+                    "wifi_dbm": None, "behind_s": None, "stream": None}
 
 
 # ---------- timeline and the regular health line ----------
@@ -375,10 +377,11 @@ def test_recording_follows_the_streaming_software(caplog):
         rc.update(5.0, Config(), viewer=True, data_ok=True)
         rc.update(10.0, Config(), viewer=True, data_ok=True)
         rc.update(15.0, Config(), viewer=False, data_ok=True)
+        rc.update(320.0, Config(), viewer=False, data_ok=True)
     assert api.patches == [True, False]
     lines = [r.message for r in caplog.records]
     assert "Recording started: keeping the last 8 h on the box" in lines
-    assert "Recording stopped: Streamlabs or OBS disconnected" in lines
+    assert "Recording stopped: Streamlabs or OBS has been gone for 5 minutes" in lines
 
 
 def test_recording_is_switched_back_on_after_the_stream_server_restarts():
@@ -446,7 +449,7 @@ def test_twitch_runner_starts_and_stops_the_service(caplog):
                    ["systemctl", "--no-block", "stop", "ezcam-twitch.service"]]
     assert [r.message for r in caplog.records] == ["Live on Twitch from the box (started on the page)",
                                                    "Stopped streaming to Twitch from the box"]
-    assert t.state() == {"live": False, "reason": None}
+    assert t.state() == {"live": False, "reason": None, "refused": False}
 
 
 # ---------- one failing job never stops the watchdog (v0.2.0) ----------
@@ -493,7 +496,7 @@ def test_one_pass_survives_failing_jobs_and_still_checks_for_stalls(monkeypatch,
     class Detector:
         stall_s = 20
 
-        def update(self, now, has_camera, received, started=None):
+        def update(self, now, has_camera, received, started=None, frames=None):
             seen.append(received)
             return False
 
@@ -676,3 +679,599 @@ def test_live_watch_follows_the_settings_and_never_blocks(tmp_path):
     assert address_fn() == "192.168.1.20"                 # the computer watching the stream
     lw.update(3, Config(live_detection="streamlabs", streamlabs_token="t", streamlabs_address="10.0.0.5"), [])
     assert made[-1].args[0]() == "10.0.0.5"               # a manual address wins
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_backup_recording_goes_on_when_obs_drops_out(caplog):
+    # From a real box: the backup stopped 2 s after OBS was gone, so a network failure left a hole in
+    # the backup exactly when it was needed.
+    import logging
+
+    from ezcam.config import Config
+    api = FakeApi()
+    rc = RecordingControl(api.get, api.patch)
+    with caplog.at_level(logging.INFO):
+        rc.update(0.0, Config(), viewer=True, data_ok=True)
+        for t in range(10, 300, 10):
+            rc.update(float(t), Config(), viewer=False, data_ok=True)
+        rc.update(300.0, Config(), viewer=True, data_ok=True)          # back again: one recording, no gap
+        rc.update(310.0, Config(), viewer=False, data_ok=True)
+        assert api.patches == [True]
+        rc.update(620.0, Config(), viewer=False, data_ok=True)
+    assert api.patches == [True, False]
+    assert [r.message for r in caplog.records][-1] == "Recording stopped: Streamlabs or OBS has been gone for 5 minutes"
+
+
+def test_recording_stops_at_once_when_it_is_meant_to(caplog):
+    import logging
+
+    from ezcam.config import Config
+    for cfg, live, line in ((Config(recording=False), None, "Recording stopped"),
+                            (Config(live_detection="twitch", live_record_only=True), False, "Recording stopped: no longer live")):
+        api = FakeApi()
+        rc = RecordingControl(api.get, api.patch)
+        with caplog.at_level(logging.INFO):
+            caplog.clear()
+            rc.update(0.0, Config(live_detection=cfg.live_detection), viewer=True, data_ok=True, live=None if live is None else True)
+            rc.update(10.0, cfg, viewer=True, data_ok=True, live=live)
+        assert api.patches == [True, False] and [r.message for r in caplog.records][-1] == line
+
+
+def test_turning_recording_off_is_on_the_timeline_from_always_on_too(caplog):
+    import logging
+
+    from ezcam.config import Config
+    api = FakeApi(record=True)
+    rc = RecordingControl(api.get, api.patch)
+    with caplog.at_level(logging.INFO):
+        rc.update(0.0, Config(recording_mode="always"), viewer=False, data_ok=True)
+        rc.update(5.0, Config(recording_mode="always", recording=False), viewer=False, data_ok=True)
+    assert api.patches == [False] and [r.message for r in caplog.records] == ["Recording stopped"]
+
+
+def test_recording_is_back_soon_after_the_stream_server_restarted():
+    from ezcam.config import Config
+    api = FakeApi()
+    rc = RecordingControl(api.get, api.patch)
+    rc.update(0.0, Config(), viewer=True, data_ok=True)
+    api.record = False                                                 # a restarted stream server
+    rc.update(8.0, Config(), viewer=True, data_ok=True)
+    assert api.patches == [True, True]
+
+
+def test_guards_step_in_again_after_a_settings_change():
+    # "...until the next settings change": after one, 60 fps or HEVC was tried again, and nobody stepped in.
+    from ezcam.watchdog import CodecGuard
+    g, slow = CodecGuard(), {"stutter": True, "camera_fps": 22.6}
+    assert g.feed(0, slow, "hevc", 60.0) is False and g.feed(21, slow, "hevc", 60.0) is True
+    assert g.feed(25, slow, "h264", 60.0) is False                     # switched
+    assert g.feed(100, slow, "hevc", 60.0) is False and g.feed(121, slow, "hevc", 60.0) is True
+    f = FpsGuard()
+    for t in (0, 30):
+        assert f.feed(t, {"stutter": True}, 95, 60, True) is None
+    assert f.feed(61, {"stutter": True}, 95, 60, True) == 30
+    assert f.feed(70, {"stutter": True}, 95, 60, False) is None        # while lowered, "auto" is off
+    assert f.feed(200, {"stutter": True}, 95, 60, True) is None and f.feed(261, {"stutter": True}, 95, 60, True) == 30
+
+
+def test_a_silent_stream_server_is_restarted():
+    # Alive but not answering: only the stream was restarted, every 25 s, to no avail.
+    from ezcam.watchdog import ServerWatch
+    w = ServerWatch()
+    assert w.update(0, True) is False
+    assert [w.update(t, False) for t in range(2, 30, 2)] == [False] * 14
+    assert w.update(33, False) is True
+    assert w.update(35, False) is False                                # it gets time to start
+    assert w.update(60, False) is False and w.update(66, False) is True
+    assert w.update(70, True) is False and w.update(75, False) is False
+
+
+def test_a_camera_without_a_picture_does_not_flood_the_timeline():
+    # A capture stick whose camera is switched off for the night: 3 lines every 25 s, for hours.
+    from ezcam.watchdog import NoVideo
+    n = NoVideo()
+    said = [n.stalled(t) for t in range(0, 25 * 5, 25)]
+    assert [level for _, level in said[:3]] == ["warning"] * 3 and "restarting the stream" in said[0][0]
+    assert "every minute" in said[3][0] and said[4] is None
+    assert n.quiet is True and n.stall_s == 45
+    assert n.video(5000) == ("The camera sends video again after 1 h 23 m", "info")
+    assert n.quiet is False and n.stall_s == 10 and n.video(5010) is None
+    n.stalled(6000)                                                    # one hiccup needs no "again" line
+    assert n.video(6010) is None
+
+
+def test_viewer_drops_are_followed_again_when_the_journal_restarts(monkeypatch):
+    import ezcam.watchdog as wd
+    starts = []
+
+    class Proc:
+        def __init__(self, *a, **k):
+            starts.append(k.get("errors"))
+            self.stdout = iter(["x [session ab12] reader is too slow, discarding 5 frames\n"])
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(wd.subprocess, "Popen", Proc)
+    naps = []
+
+    def nap(s):
+        naps.append(s)
+        if len(naps) == 3:
+            raise SystemExit
+    monkeypatch.setattr(wd.time, "sleep", nap)
+    w = wd.ViewerDropWatch()
+    try:
+        w.follow()
+    except SystemExit:
+        pass
+    assert len(starts) == 3 and starts[0] == "replace" and w.frames == 15
+
+
+def test_a_step_of_the_clock_is_noticed():
+    from ezcam.watchdog import ClockWatch
+    c = ClockWatch()
+    assert c.update(1000.0, 10.0) is None
+    assert c.update(1002.1, 12.0) is None                              # a little drift is normal
+    assert round(c.update(4604.0, 14.0)) == 3600
+    assert c.update(4606.0, 16.0) is None
+    assert round(c.update(4600.0, 18.0)) == -8
+
+
+def _pass(monkeypatch, tmp_path, **more):
+    """One pass of the real loop with a streaming camera; returns what it ran and said."""
+    import json
+
+    import ezcam.watchdog as wd
+    ran, said = [], []
+    monkeypatch.setattr(wd.subprocess, "run", lambda args, **k: ran.append(args))
+    monkeypatch.setattr(wd, "event", lambda text, level="info": said.append(text))
+    for name, value in (("fetch_path_info", {"bytesReceived": 5000, "ready": True}), ("outside_readers", []),
+                        ("list_cameras", []), ("list_mics", []), ("fetch_srt_conns", []), ("_n_restarts", None),
+                        ("workspace_busy", None), ("stream_is_off", False)):
+        monkeypatch.setattr(wd, name, lambda *a, _v=more.pop(name, value), **k: _v)
+    monkeypatch.setattr(wd, "INTERVAL_S", 0)
+    monkeypatch.setattr(wd, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(wd, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(wd, "HEALTH_STATE", tmp_path / "health.json")
+    monkeypatch.setattr(wd, "NO_VIDEO", tmp_path / "no-video")
+    monkeypatch.setattr(wd, "VIEWER_SEEN", tmp_path / "seen")
+    (tmp_path / "pipeline.json").write_text(json.dumps({"status": "starting", "updated_at": 1.0, "camera": {"fps": 60.0}, **more.pop("state", {})}))
+    wd._loop_once(wd.Safely(), more.pop("detector", wd.StallDetector()), wd.HealthReporter(), more.pop("listener", None), wd.ViewerWatch(),
+                  wd.DeviceWatch(), wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(),
+                  wd.RecordingControl(lambda: None, lambda on: True), wd.TwitchRunner(run=lambda *a, **k: None),
+                  wd.AudioLevels(), wd.RestartWatch(), 0.0, 0.0, None, False, 0.0, **more)
+    return ran, said
+
+
+RESTART_STREAM = ["systemctl", "--no-block", "restart", "ezcam-pipeline.service"]
+RESTART_SERVER = ["systemctl", "--no-block", "restart", "mediamtx.service"]
+
+
+def test_the_loop_restarts_the_stream_when_the_clock_was_set(monkeypatch, tmp_path):
+    from ezcam.watchdog import ClockWatch
+    clock = ClockWatch()
+    clock.offset = -5.0                                   # the clock then jumps to today
+    ran, said = _pass(monkeypatch, tmp_path, clock=clock)
+    assert RESTART_STREAM in ran and any("clock was set" in s and "ahead" in s for s in said)
+    assert ran.index(RESTART_STREAM) < ran.index(["systemctl", "kill", "--signal=KILL", "ezcam-pipeline.service"])
+    ran, said = _pass(monkeypatch, tmp_path, clock=clock)
+    assert RESTART_STREAM not in ran
+    clock.offset += 12
+    ran, said = _pass(monkeypatch, tmp_path, clock=clock)
+    assert any("clock was set 12 s back" in s for s in said)
+
+
+def test_the_loop_restarts_a_silent_stream_server(monkeypatch, tmp_path):
+    from ezcam.watchdog import ServerWatch
+    server = ServerWatch()
+    server.last = -1000.0
+    ran, said = _pass(monkeypatch, tmp_path, server=server, fetch_path_info=None)
+    assert RESTART_SERVER in ran and any("stream server no longer answers" in s for s in said)
+    ran, _ = _pass(monkeypatch, tmp_path, server=ServerWatch())
+    assert RESTART_SERVER not in ran
+
+
+def test_the_loop_keeps_a_dark_camera_off_the_timeline(monkeypatch, tmp_path):
+    from ezcam.watchdog import NoVideo
+
+    class Stalled:
+        stall_s = 10
+
+        def update(self, *a, **k):
+            return True
+    n = NoVideo()
+    lines = [_pass(monkeypatch, tmp_path, detector=Stalled(), no_video=n, fetch_path_info={"bytesReceived": 0})[1] for _ in range(6)]
+    assert [len(x) for x in lines] == [1, 1, 1, 1, 0, 0] and (tmp_path / "no-video").exists()
+    ran, said = _pass(monkeypatch, tmp_path, no_video=n, fetch_path_info={"bytesReceived": 9000, "ready": True})
+    assert any("sends video again" in s for s in said) and not (tmp_path / "no-video").exists()
+
+
+def test_services_say_that_they_work(tmp_path):
+    import socket
+
+    from ezcam.alive import ping
+    assert ping({}) is False
+    path = str(tmp_path / "notify")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.bind(path)
+        s.settimeout(2)
+        assert ping({"NOTIFY_SOCKET": path}) is True and s.recv(100) == b"WATCHDOG=1"
+    assert ping({"NOTIFY_SOCKET": str(tmp_path / "gone")}) is False
+
+
+# ---------- a camera that hangs in the middle of a stream ----------
+
+def test_a_picture_that_stands_still_is_a_stall_even_if_data_arrives():
+    d = StallDetector()
+    assert not any(d.update(t, True, t * 1000, frames=t * 30) for t in range(0, 40, 2))
+    assert [t for t in range(40, 60, 2) if d.update(t, True, t * 1000, frames=38 * 30)] == [50]
+
+
+def test_the_server_giving_up_on_a_hanging_stream_is_no_progress():
+    # Its count jumps back to 0 after ten seconds without data: the restart came ten seconds later for it.
+    d = StallDetector()
+    assert not any(d.update(t, True, t * 1000, frames=t * 30) for t in range(0, 40, 2))
+    assert [t for t in range(40, 60, 2) if d.update(t, True, 38000 if t < 48 else 0, frames=38 * 30)] == [50]
+
+
+def test_both_signs_must_move_on_and_a_silent_ffmpeg_is_judged_by_its_data():
+    d = StallDetector()
+    assert [t for t in range(0, 18, 2) if d.update(t, True, 5000, frames=t * 30)] == [16]     # counted, but nothing arrives
+    d = StallDetector()
+    assert not any(d.update(t, True, t * 1000) for t in range(0, 100, 2))
+    assert not any(d.update(t, True, t * 1000, frames=None if t % 8 else 77) for t in range(100, 200, 2))
+
+
+def test_the_loop_restarts_a_hanging_camera(monkeypatch, tmp_path):
+    import ezcam.watchdog as wd
+
+    class Reports:
+        count = 100
+
+        def frames(self):
+            return self.count
+
+        def wait(self, s):
+            return None
+    now, detector, reports = [1000.0], StallDetector(), Reports()
+    monkeypatch.setattr(wd.time, "monotonic", lambda: now[0])
+    ran = []
+    for n in range(30):
+        now[0] += 2
+        reports.count += 60 if n < 15 else 0
+        ran.append(RESTART_STREAM in _pass(monkeypatch, tmp_path, detector=detector, listener=reports,
+                                           fetch_path_info={"bytesReceived": n * 9000, "ready": True})[0])
+    assert True not in ran[:19] and ran[20]
+
+
+def test_video_is_back_only_with_new_frames():
+    from ezcam.watchdog import NoVideo
+    n = NoVideo()
+    for t in range(4):
+        n.stalled(t)
+    assert n.look(10, 1000, frames=50) is None and n.look(12, 2000, frames=50) is None and n.quiet
+    assert "sends video again" in n.look(14, 3000, frames=80)[0]
+
+
+def test_codec_guard_does_not_blame_hevc_for_a_dark_camera():
+    from ezcam.watchdog import CodecGuard
+    g = CodecGuard()
+    dark = {"stutter": True, "camera_fps": 0.0}
+    assert not any(g.feed(t, dark, "hevc", 60) for t in range(0, 120, 5))
+
+
+# ---------- straight to Twitch: honest about a connection that is refused ----------
+
+def test_a_stream_that_twitch_keeps_refusing_is_not_called_live(monkeypatch):
+    # With a wrong key Twitch hangs up at once and the service starts again, for hours; the page said "Live from the box".
+    import ezcam.watchdog as wd
+    from ezcam.config import Config
+    from ezcam.status import twitch_label
+    said, restarts = [], [0]
+    monkeypatch.setattr(wd, "event", lambda text, level="info": said.append((text, level)))
+    t = wd.TwitchRunner(run=lambda args, **kw: None, restarts=lambda: restarts[0])
+    cfg = Config(twitch_mode="manual", twitch_stream_key="live_1")
+    now = 0.0
+
+    def go(seconds, hang_up_every=None):
+        nonlocal now
+        for _ in range(int(seconds / 2)):
+            now += 2
+            if hang_up_every and now % hang_up_every == 0:
+                restarts[0] += 1
+            t.update(now, cfg, False, True, {"manual": True})
+    go(60)
+    assert twitch_label(cfg, t.state()) == "Live from the box" and len(said) == 1
+    go(60, hang_up_every=10)
+    assert t.state()["live"] and "stream key" in twitch_label(cfg, t.state())
+    assert [level for _, level in said] == ["info", "warning"] and "live_1" not in str(said)
+    go(300, hang_up_every=10)
+    assert len(said) == 2                                               # said once
+    go(60)
+    assert twitch_label(cfg, t.state()) == "Live from the box" and len(said) == 3 and said[2][1] == "info"
+    restarts[0] += 1                                                    # one drop of the connection is no refusal
+    go(60)
+    assert len(said) == 3
+    t.update(now + 2, cfg, False, True, {"manual": False})
+    assert t.state() == {"live": False, "reason": None, "refused": False}
+
+
+# ---------- Mute, gain and the Be Right Back card always reach the stream ----------
+
+def test_a_mute_pressed_while_the_stream_starts_is_not_lost():
+    # FFmpeg wasn't listening yet: the page said "muted" and the sound went on until the next change.
+    from ezcam.watchdog import ControlsWatch
+    sent, listening = [], [False]
+    c = ControlsWatch(send=lambda port, command: sent.append((port, command)) or listening[0])
+    muted = {5555: "volume@mic volume 0.000"}
+    c.update("start 1", False, muted)
+    assert sent == []                                                   # nothing runs yet
+    c.update("start 1", True, muted)
+    c.update("start 1", True, muted)
+    assert len(sent) == 2                                               # not taken: tried again
+    listening[0] = True
+    for _ in range(5):
+        c.update("start 1", True, muted)
+    assert len(sent) == 3                                               # taken: once is enough
+    c.update("start 1", True, {5555: "volume@mic volume 1.000", 5556: "streamselect map 1"})
+    assert sent[3:] == [(5555, "volume@mic volume 1.000"), (5556, "streamselect map 1")]
+    c.update("start 2", True, muted)
+    assert sent[-1] == (5555, "volume@mic volume 0.000") and len(sent) == 6       # and again for a new stream
+
+
+def test_a_stream_that_never_listens_is_not_asked_every_two_seconds():
+    from ezcam.watchdog import ControlsWatch
+    asked = []
+    c = ControlsWatch(send=lambda port, command: asked.append(command) and False)
+    for now in range(0, 600, 2):
+        c.update("start 1", True, {5555: "a"}, now=now)
+    assert 12 <= len(asked) <= 16                                       # five times at once, then once a minute
+    c.update("start 2", True, {5555: "a"}, now=601)
+    assert len(asked) <= 17 and asked[-1] == "a"
+
+
+def test_the_loop_checks_what_was_pressed(monkeypatch, tmp_path):
+    import json
+
+    import ezcam.watchdog as wd
+    from ezcam.config import Config, to_text
+    (tmp_path / "ezcam.conf").write_text(to_text(Config(mic_muted=True, brb_enabled=True)))
+    monkeypatch.setattr(wd, "BRB_STATE", tmp_path / "brb.json")
+    (tmp_path / "brb.json").write_text(json.dumps({"on": True}))
+    sent = []
+    c = wd.ControlsWatch(send=lambda port, command: sent.append(command) or True)
+    _pass(monkeypatch, tmp_path, controls=c)
+    assert "volume@mic volume 0.000" in sent and "streamselect map 1" not in sent       # this stream has no card in it
+    _pass(monkeypatch, tmp_path, controls=c, state={"extras": {"brb": True}})
+    assert sent[-1] == "streamselect map 1"
+    n = len(sent)
+    _pass(monkeypatch, tmp_path, controls=c, state={"extras": {"brb": True}}, fetch_path_info={"bytesReceived": 0, "ready": False})
+    assert len(sent) == n
+
+
+def test_one_unanswered_question_does_not_cut_the_broadcast_to_twitch(monkeypatch, tmp_path):
+    # Found by tests/life.py: the stream server was busy for a moment, and viewers on Twitch lost the picture.
+    from ezcam.config import Config
+    from ezcam.watchdog import TwitchRunner
+    ran = []
+    t = TwitchRunner(run=lambda args, **k: ran.append(args[2]), restarts=lambda: 0)
+    cfg = Config(twitch_mode="always", twitch_stream_key="live_1")
+    t.update(0, cfg, False, None, {})                      # nothing known yet: not live
+    assert ran == []
+    t.update(2, cfg, False, True, {})
+    t.update(4, cfg, False, None, {})                      # no answer: no news
+    assert ran == ["start"] and t.live
+    t.update(6, cfg, False, False, {})                     # an answer: there is no stream
+    t.update(8, cfg, False, None, {})
+    assert ran == ["start", "stop"] and not t.live
+
+    seen = []
+    import ezcam.watchdog as wd
+    monkeypatch.setattr(wd.TwitchRunner, "update", lambda self, now, cfg, viewer, streaming, *a, **k: seen.append(streaming))
+    _pass(monkeypatch, tmp_path)
+    _pass(monkeypatch, tmp_path, fetch_path_info=None)
+    _pass(monkeypatch, tmp_path, fetch_path_info=None, stream_is_off=True)          # the stop button: that is known
+    assert seen == [True, None, False]
+
+
+def test_a_picture_long_after_the_start_means_that_the_camera_was_off(monkeypatch, tmp_path):
+    from ezcam.watchdog import LateVideo
+    late = LateVideo()
+    assert not late.update(0, "a", False) and not late.update(4, "a", True)                      # as usual
+    assert not late.update(60, "a", True)
+    assert not late.update(100, "b", False) and late.update(112, "b", True)                      # the camera was just switched on
+    assert not late.update(114, "b", True)                                                       # said once
+    # Where the graphics chip really can't, and pictures always come late, this must not go round in circles.
+    late.excused_at = 112
+    late.update(200, "c", False)
+    assert not late.update(220, "c", True)
+    late.update(4000, "d", False)
+    assert late.update(4020, "d", True)
+
+    import ezcam.watchdog as wd
+
+    class Late:
+        excused_at = None
+
+        def update(self, *_a):
+            return True
+    for was_off in (True, False):
+        monkeypatch.setattr(wd, "clear_guards", lambda: was_off)
+        late = Late()
+        ran, said = _pass(monkeypatch, tmp_path, late=late)
+        assert (RESTART_STREAM in ran) is was_off and any("It was the camera" in s for s in said) is was_off
+        assert (late.excused_at is not None) is was_off
+    monkeypatch.setattr(wd, "clear_guards", lambda: True)
+    assert _pass(monkeypatch, tmp_path, late=Late(), stream_is_off=True)[0] == []
+
+
+# ---------- a stream that falls further and further behind (v0.3.0) ----------
+
+def test_a_stream_that_falls_behind_is_noticed():
+    # Seen in a VM without a graphics chip: 8 of 30 fps, and after 5 minutes the stream was 4 minutes behind.
+    from ezcam.watchdog import LagGuard
+    g = LagGuard()
+    slow = {"encode_fps": 25.0}
+    assert not g.feed(0, slow, 3.0, 30.0) and not g.feed(5, slow, 7.9, 30.0)
+    assert not g.feed(10, slow, 9.0, 30.0) and not g.feed(15, slow, 10.0, 30.0)
+    assert g.feed(20, slow, 11.0, 30.0)                                                  # 10 seconds later it is still so
+    assert not g.feed(25, slow, 12.0, 30.0)                                              # said once; then from the beginning
+    assert not any(g.feed(t, {"encode_fps": 45.0}, 20.0, 30.0) for t in range(40, 80, 5))         # it is catching up by itself
+    assert not any(g.feed(t, {"encode_fps": 0.0}, 60.0, 30.0) for t in range(80, 120, 5))         # no picture: not the box's fault
+    assert not any(g.feed(t, slow, None, 30.0) or g.feed(t, None, 20.0, 30.0) for t in range(120, 160, 5))
+
+
+def test_what_the_box_does_about_it():
+    from ezcam.watchdog import easier
+    assert easier("hevc", 60.0, True, None) == ("codec", None)
+    assert easier("h264", 60.0, True, None) == ("limit", 30) and easier("h264", 59.94, True, None) == ("limit", 30)
+    assert easier("h264", 30.0, True, 30) == ("limit", 15) and easier("h264", 25.0, True, None) == ("limit", 15)
+    assert easier("h264", 30.0, True, 15) is None                                         # this camera has no slower mode
+    assert easier("h264", 15.0, True, 15) is None
+    assert easier("h264", 60.0, False, None) is None                                      # chosen by the user: it stays
+
+
+def test_the_guards_go_by_the_time_of_the_report(monkeypatch, tmp_path):
+    # Found by a simulated life: the stream server hung, the watchdog restarted the stream, and the last
+    # report from before that was held against the box again and again until the 10 seconds were over.
+    import ezcam.watchdog as wd
+    given = []
+    _numbers(monkeypatch, wd)
+    for guard in ("FpsGuard", "CodecGuard", "LagGuard"):
+        real = getattr(wd, guard)
+        monkeypatch.setattr(wd, guard, type(guard, (real,), {"feed": lambda self, at, *a, _real=real: given.append(at) or _real.feed(self, at, *a)}))
+    lag = wd.LagGuard()
+    for _ in range(3):
+        assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=lag, state={"codec": "hevc", "framerate_auto": True})[0]
+    assert given == [123.0] * 9
+
+
+def _numbers(monkeypatch, wd):
+    """A reporter whose newest report, a bad one, came at 123.0."""
+    made = []
+
+    class Reporter(wd.HealthReporter):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.last_at, self.behind = 123.0, 10.0
+            self.monitor.latest = {"camera_fps": 5.0, "encode_fps": 5.0, "stutter": True}
+            made.append(self)
+    monkeypatch.setattr(wd, "HealthReporter", Reporter)
+    return made
+
+
+@pytest.mark.parametrize("acts", ["FpsGuard", "CodecGuard", "LagGuard"])
+def test_one_guard_acts_and_then_all_start_from_scratch(monkeypatch, tmp_path, acts):
+    # Two of them restarted the stream one after the other, two seconds apart, for the same reason.
+    import ezcam.watchdog as wd
+    monkeypatch.setattr(wd, "FPS_LIMIT", tmp_path / "fps_limit.json")
+    monkeypatch.setattr(wd, "HEVC_SLOW", tmp_path / "hevc_slow.json")
+    made = _numbers(monkeypatch, wd)
+    order = ["FpsGuard", "CodecGuard", "LagGuard"]
+    for guard in order[order.index(acts):]:                         # this one and those after it would act
+        monkeypatch.setattr(wd, guard, type(guard, (getattr(wd, guard),), {"feed": lambda self, *a, _g=guard: 30 if _g == "FpsGuard" else True}))
+    ran, _said = _pass(monkeypatch, tmp_path, lag=wd.LagGuard(), state={"codec": "hevc", "framerate_auto": True})
+    assert ran.count(RESTART_STREAM) == 1
+    assert made[-1].monitor.latest is None and made[-1].behind is None
+
+
+def test_a_guard_that_leaves_the_stream_alone_keeps_its_numbers(monkeypatch, tmp_path):
+    # Else the page says "in step" although the stream is behind, and every stutter is announced as a new one.
+    import ezcam.watchdog as wd
+    made = _numbers(monkeypatch, wd)
+    lag = type("Lagging", (wd.LagGuard,), {"feed": lambda self, *_a: True})()
+    ran, _said = _pass(monkeypatch, tmp_path, lag=lag, state={"codec": "h264", "framerate_auto": False, "updated_at": wd.time.time() - 60})
+    assert RESTART_STREAM not in ran and made[-1].monitor.latest and made[-1].behind == 10.0
+
+
+def test_the_loop_makes_it_easier_or_catches_up(monkeypatch, tmp_path):
+    import json
+
+    import ezcam.watchdog as wd
+    from ezcam.config import Config, to_text
+
+    class Lagging(wd.LagGuard):
+        def feed(self, *_a):
+            return True
+
+    monkeypatch.setattr(wd, "FPS_LIMIT", tmp_path / "fps_limit.json")
+    monkeypatch.setattr(wd, "HEVC_SLOW", tmp_path / "hevc_slow.json")
+    guard = Lagging()
+    conf = tmp_path / "ezcam.conf"
+    conf.write_text(to_text(Config()))
+    ran, said = _pass(monkeypatch, tmp_path, lag=guard, state={"codec": "h264", "framerate_auto": True})
+    assert ran.count(RESTART_STREAM) == 1 and "30 fps" in said[-1]
+    assert json.loads((tmp_path / "fps_limit.json").read_text()) == {"limit": 30, "from": 60.0}
+    state = {"codec": "h264", "framerate_auto": True, "camera": {"fps": 30.0}}
+    ran, said = _pass(monkeypatch, tmp_path, lag=guard, state=state)
+    assert json.loads((tmp_path / "fps_limit.json").read_text()) == {"limit": 15, "from": 60.0} and "15 fps" in said[-1]
+    # Nothing left to make easier: start again in step, but not all the time.
+    ran, said = _pass(monkeypatch, tmp_path, lag=guard, state=state)
+    assert ran.count(RESTART_STREAM) == 1 and "catch up" in said[-1]
+    # (Also after the watchdog itself was restarted: a new guard knows no more than this.)
+    state["updated_at"] = wd.time.time() - 500
+    assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=Lagging(), state=state)[0]
+    state["updated_at"] = wd.time.time() + 5000                    # the clock was set back: that must not stop it for hours
+    assert RESTART_STREAM in _pass(monkeypatch, tmp_path, lag=Lagging(), state=state)[0]
+    ran, said = _pass(monkeypatch, tmp_path, lag=Lagging(), state={"codec": "hevc", "framerate_auto": False})
+    assert ran.count(RESTART_STREAM) == 1 and (tmp_path / "hevc_slow.json").exists() and "H.264" in said[-1]
+    # A virtual machine without a graphics chip is always too slow: its tests are about other things.
+    conf.write_text(to_text(Config(test_camera=True)))
+    assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=Lagging(), state={"codec": "hevc"})[0]
+
+
+def test_a_new_stream_is_never_measured_against_the_one_before():
+    # tests/life.py: after a stream of 3 seconds, the next one already had more pictures at its first report.
+    r = HealthReporter(read_text=lambda _p: "", temp=lambda: None)
+
+    def report(now, frame, out_s, stream):
+        return r.step(now, (now, {"frame": frame, "dup": 0, "drop": 0, "out_s": out_s}), 30.0, stream=stream)
+    for n in range(4):
+        assert report(5 * n, 150 * n + 1, 5.0 * n, "a") == []
+    report(100, 60, 2.0, "b")                                              # a short one, long after
+    said = [line for n in range(6) for line in report(300 + 5 * n, 90 + 150 * n, 3.0 + 5 * n, "c")]
+    assert not [line for line in said if "tutter" in line] and r.behind == 0
+
+
+# ---------- a viewer who leaves is no bad WiFi; the normal clean-up is no warning (v0.3.0) ----------
+
+def test_packets_lost_to_a_viewer_who_leaves_are_not_blamed_on_the_wifi():
+    # Seen on a real box: the computer with OBS was shut down; 53 packets "too late", gone 8 seconds later.
+    w = SrtWatch()
+    w.update([conn("a", 0, 0, 0)], now=0)
+    assert w.update([conn("a", 0, 0, 53)], now=60)["dropped"] == 53
+    asked = []
+
+    def nobody():
+        asked.append(1)
+        return []
+    assert w.real_loss(65, nobody) is None and not asked            # too early to tell
+    assert w.real_loss(76, nobody) is None and asked == [1]
+    assert w.real_loss(81, nobody) is None and asked == [1]         # settled: not asked again
+
+
+def test_packets_lost_to_a_viewer_who_stays_are_reported_once():
+    w = SrtWatch()
+    w.update([conn("a", 0, 0, 0), conn("b", 0, 0, 0)], now=0)
+    w.update([conn("a", 9, 9, 7), conn("b", 0, 0, 0)], now=60)
+    there = lambda: [conn("a", 9, 9, 7)]                            # noqa: E731
+    assert w.real_loss(76, there)["dropped"] == 7
+    assert w.real_loss(81, there) is None
+    w.update([conn("a", 9, 9, 9), conn("b", 0, 0, 0)], now=120)     # another loss; this time only the other one stays
+    assert w.real_loss(136, lambda: [conn("b", 0, 0, 0)]) is None
+
+
+@pytest.mark.parametrize("old, space, live, lines", [
+    (1, 0, 0, [("Recordings: deleted 1 old file, as set under Settings, Recording", "info")]),
+    (3, 0, 0, [("Recordings: deleted 3 old files, as set under Settings, Recording", "info")]),
+    (0, 1, 0, [("Recordings: deleted 1 file to keep space free", "warning")]),
+    (2, 3, 1, [("Recordings: deleted 2 old files, as set under Settings, Recording", "info"),
+               ("Recordings: deleted 2 files to keep space free", "warning"),
+               ("Recordings: deleted 1 file made while you were live, to keep space free", "warning")]),
+    (0, 0, 0, []),
+])
+def test_what_the_clean_up_says(old, space, live, lines):
+    from ezcam.watchdog import cleanup_lines
+    assert cleanup_lines(old + space, old, live) == lines

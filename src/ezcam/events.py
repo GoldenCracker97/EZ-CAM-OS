@@ -13,6 +13,8 @@ import os
 import socket
 import sys
 
+from .paths import NO_VIDEO, RESTART_ASKED
+
 IDENTIFIER = "ezcam-event"
 JOURNAL_SOCKET = "/run/systemd/journal/socket"
 _LEVELS = {"info": (6, logging.INFO), "warning": (4, logging.WARNING), "error": (3, logging.ERROR)}
@@ -24,7 +26,7 @@ def event(message: str, level: str = "info") -> None:
     """Record one timeline line. Never raises: logging must not break what it describes."""
     text = " ".join(str(message).split())          # one line: a line break would start a new journal field
     priority, levelno = _LEVELS.get(level, _LEVELS["info"])
-    payload = f"MESSAGE={text}\nPRIORITY={priority}\nSYSLOG_IDENTIFIER={IDENTIFIER}\n".encode()
+    payload = f"MESSAGE={text}\nPRIORITY={priority}\nSYSLOG_IDENTIFIER={IDENTIFIER}\n".encode(errors="replace")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
             s.sendto(payload, JOURNAL_SOCKET)
@@ -46,9 +48,15 @@ def main(argv: list[str] | None = None, environ=None) -> int:
     if not argv:
         return 2
     if argv == ["--stream-stopped"]:
-        result = (os.environ if environ is None else environ).get("SERVICE_RESULT", "success")
-        event(stream_stopped_message(os.environ if environ is None else environ),
-              "info" if result == "success" else "warning")
+        environ = os.environ if environ is None else environ
+        if environ.get("SERVICE_RESULT") == "signal" and RESTART_ASKED.exists():     # ended on purpose, at once
+            environ = {}
+        if environ.get("SERVICE_RESULT", "success") != "success":
+            event(stream_stopped_message(environ), "warning")
+        elif NO_VIDEO.exists():                      # tried again and again without a picture: once was enough
+            log.info(stream_stopped_message(environ))
+        else:
+            event(stream_stopped_message(environ))
     else:
         event(" ".join(argv))
     return 0

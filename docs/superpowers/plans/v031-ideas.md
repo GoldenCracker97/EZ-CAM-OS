@@ -28,3 +28,6 @@ new features wait here until v0.3.0 is out and stable.
   arrive, and players line them up by that. New would be a check on the status page: how far apart the
   two stamps are, so drift during a long stream shows. The delay inside a camera or microphone, before
   anything reaches the box, can't be seen this way; the lip-sync test measures that.
+- **Say when the drive reports errors.** The system notices damaged tables on the data partition while it runs, goes on
+  without them, and mends them at the next start. The page could say "restart the box when it suits you". Found while
+  damaging a virtual box on purpose for v0.3.0.

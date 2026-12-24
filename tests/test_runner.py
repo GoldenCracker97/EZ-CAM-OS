@@ -1,3 +1,6 @@
+import json
+import os
+
 import pytest
 
 from ezcam import runner
@@ -480,7 +483,6 @@ def test_a_camera_with_its_own_sound_delay_uses_it():
 # ---------- the graphics-chip check is kept between starts (v0.2.3) ----------
 
 def test_a_hardware_encoder_result_is_reused_at_the_next_start(tmp_path, monkeypatch):
-    from ezcam.encoder import to_dict
     monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "run.json")
     monkeypatch.setattr(runner, "ENCODER_KEPT", tmp_path / "kept.json")
     monkeypatch.setattr(runner, "encoder_key", lambda: "v0.2.3|6.12|8086:3185")
@@ -561,3 +563,230 @@ def test_runner_waits_while_workspace_busy(monkeypatch, tmp_path):
     with pytest.raises(StopLoop):
         runner.main()
     assert read_json(tmp_path / "pipeline.json", {})["status"] == "workspace"
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def qm_both_sizes(dev):
+    return [Mode("MJPG", 1920, 1080, 30.0), Mode("MJPG", 1280, 720, 30.0)], False
+
+
+def _pip_plan(extras=True, modes=qm_both_sizes):
+    return plan_pipeline(Config(pip_camera=WEBCAM.name), [CAMLINK, WEBCAM], [], modes, VAAPI, want_extras=extras)
+
+
+def test_plan_notes_which_second_camera_it_saw():
+    p = _pip_plan()
+    assert p.state["pip"]["name"] == WEBCAM.name and p.state["pip_seen"][0] == WEBCAM.id
+    assert p.state["pip"].items() >= {"id": WEBCAM.id, "dev": WEBCAM.dev, "kind": "webcam"}.items()
+    off = _pip_plan(extras=False)                        # switched off after failures: seen, but not in the stream
+    assert "pip" not in off.state and off.state["pip_seen"][0] == WEBCAM.id
+    gone = plan_pipeline(Config(pip_camera=WEBCAM.name), [CAMLINK], [], qm_camlink, VAAPI, want_extras=True)
+    assert gone.state["pip_seen"] is None
+
+
+def test_the_second_camera_keeps_its_frame_rate_in_dim_light_too(monkeypatch, tmp_path):
+    # From a real box: a C920 in the corner ran at 24 of 30 fps in the evening, and without its saved picture settings.
+    held, applied = [], []
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    (tmp_path / "ezcam.conf").write_text(f"wifi_ssid = Home\npip_camera = {WEBCAM.name}\n")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [CAMLINK, WEBCAM])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "query_modes", qm_both_sizes)
+    monkeypatch.setattr(runner, "_encoder", lambda: VAAPI)
+    monkeypatch.setattr(runner, "hold_frame_rate", lambda dev: held.append(dev))
+    monkeypatch.setattr(runner, "apply_saved", lambda dev, key: applied.append((dev, key)) or 0)
+
+    def stop(*a):
+        raise StopLoop
+    monkeypatch.setattr(runner.os, "execvp", stop)
+    with pytest.raises(StopLoop):
+        runner.main()
+    assert held == ["/dev/video2"]                      # the Cam Link has no such control
+    assert applied == [("/dev/video0", "0fd9:0066"), ("/dev/video2", "046d:085e")]
+
+
+def test_a_clock_set_right_after_power_on_is_no_quick_failure(monkeypatch, tmp_path):
+    # The network time arrives after the stream started: with the wall clock, hours of streaming looked like seconds.
+    wall, up = [1_000_000.0], [100.0]
+    monkeypatch.setattr(runner.time, "time", lambda: wall[0])
+    monkeypatch.setattr(runner.time, "monotonic", lambda: up[0])
+    state, cache = tmp_path / "hw.json", tmp_path / "enc.json"
+    for _ in range(4):
+        runner.note_stream_start(True, path=state)
+        wall[0] -= 3600
+        up[0] += 3600
+        assert runner.guard_hw_decode(HWDEC, path=state, cache=cache).mjpeg_hw_decode is True
+
+
+def test_a_dark_camera_is_not_blamed_on_the_decoder_or_the_extras(tmp_path, monkeypatch):
+    # Hung or switched off for a minute: afterwards the processor decoded its video, at 30 fps at most,
+    # and the second camera, logo and card were gone, all until the box restarted.
+    from ezcam.encoder import from_dict
+    state, cache, extras, dark = (tmp_path / n for n in ("hw", "encoder", "extras", "no-video"))
+    monkeypatch.setattr(runner, "NO_VIDEO", dark)
+    enc, t = HWDEC, 100.0
+    for _ in range(4):
+        enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
+        allowed = runner.guard_extras(True, now=t, path=extras)
+        runner.note_stream_start(enc.mjpeg_hw_decode, now=t, path=state)
+        runner.note_extras_start(allowed, now=t, path=extras)
+        t += 20
+    assert enc.mjpeg_hw_decode is False and allowed is False                  # the fourth start went without them ...
+    dark.touch()                                                              # ... and had no picture either
+    said = []
+    monkeypatch.setattr(runner, "event", lambda text, level="info": said.append(text))
+    for _ in range(3):
+        enc = runner.guard_hw_decode(from_dict(read_json(cache, {})), now=t, path=state, cache=cache)
+        assert enc == HWDEC == from_dict(read_json(cache, {}))
+        assert runner.guard_extras(True, now=t, path=extras) is True
+        runner.note_stream_start(True, now=t, path=state)
+        runner.note_extras_start(True, now=t, path=extras)
+        t += 60
+    assert len(said) == 2 and all(line.startswith("It was the camera") for line in said)
+    cannot = EncoderChoice("vaapi", "iHD", False)                             # a chip that never could stays as it is
+    assert runner.guard_hw_decode(cannot, now=t, path=tmp_path / "other", cache=cache) == cannot
+
+
+def test_the_main_camera_is_never_the_one_chosen_for_the_corner():
+    brio = Camera("046d:085e@2-4", "Logitech BRIO", "/dev/video0", "webcam", "2-4", "046d", "085e")
+    p = plan_pipeline(Config(pip_camera=brio.name), [brio, WEBCAM], [], qm_both_sizes, VAAPI, want_extras=True)
+    assert p.state["camera"]["name"] == WEBCAM.name and p.state["pip"]["name"] == brio.name
+
+
+def test_plan_says_when_the_extras_are_switched_off():
+    assert _pip_plan(extras=False).state["extras_off"] is True
+    assert _pip_plan().state["extras_off"] is False
+    assert plan_pipeline(Config(), [CAMLINK], [], qm_camlink, VAAPI).state["extras_off"] is False
+
+
+# ---------- a pulled plug or a restarted stream server is no failure of the graphics chip (found by tests/life.py) ----------
+
+def test_a_long_good_run_clears_the_count_however_it_ended(tmp_path):
+    path = tmp_path / "extras.json"
+    for deliberate in (True, False):
+        path.write_text(json.dumps({"quick_fails": 2, "last_start": 100.0}))
+        assert runner.guard_extras(True, now=5000.0, path=path, deliberate=deliberate)
+        assert read_json(path, {})["quick_fails"] == 0
+    path.write_text(json.dumps({"quick_fails": 2, "last_start": 100.0}))
+    assert runner.guard_extras(True, now=110.0, path=path, deliberate=True)                # stopped on purpose soon after:
+    assert read_json(path, {})["quick_fails"] == 2                                          # says nothing either way
+
+
+def test_the_end_of_a_stream_whose_device_was_pulled_out_is_excused(monkeypatch, tmp_path):
+    YETI = Mic("Yeti", "Yeti", "plughw:CARD=Yeti,DEV=0", "1-5", "b58e", "9e84")
+    numbers = {CAMLINK.usb_path: "3", WEBCAM.usb_path: "4", YETI.usb_path: "5"}
+    plugged = numbers.get
+    monkeypatch.setattr(runner, "plug_number", lambda path: numbers.get(path))
+    monkeypatch.setattr(runner, "MEDIAMTX_CONFIG", tmp_path / "mediamtx.yml")
+    p = plan_pipeline(Config(pip_camera=WEBCAM.name), [CAMLINK, WEBCAM], [YETI], qm_both_sizes, VAAPI, want_extras=True)
+    last, all_there = p.state, ([CAMLINK, WEBCAM], [YETI])
+    assert last["pip"] and last["audio"]["id"] and not runner.outside_cause(last, *all_there, plugged=plugged)
+    assert runner.outside_cause(last, [WEBCAM], [YETI], plugged=plugged)                    # the camera is gone
+    assert runner.outside_cause(last, [CAMLINK], [YETI], plugged=plugged)                   # the one in the corner
+    assert not runner.outside_cause({**last, "pip": None}, [CAMLINK], [YETI], plugged=plugged)       # which was not in the stream
+    assert runner.outside_cause(last, [CAMLINK, WEBCAM], [], plugged=plugged)               # the microphone
+    numbers[CAMLINK.usb_path] = "9"
+    assert runner.outside_cause(last, *all_there, plugged=plugged)                          # pulled out and plugged in again
+    numbers[CAMLINK.usb_path] = "3"
+    assert not runner.outside_cause({}, *all_there, plugged=plugged)
+    (tmp_path / "mediamtx.yml").write_text("x")                                             # written at each start of the server
+    os.utime(tmp_path / "mediamtx.yml", (last["updated_at"] - 60,) * 2)
+    assert not runner.outside_cause(last, *all_there, plugged=plugged)
+    os.utime(tmp_path / "mediamtx.yml", (last["updated_at"] + 5,) * 2)
+    assert runner.outside_cause(last, *all_there, plugged=plugged)
+
+
+def test_the_stream_waits_for_the_stream_server():
+    slept, answers = [], iter([False, False, True])
+    assert runner.wait_for_server(answers=lambda: next(answers), sleep=slept.append) is True and len(slept) == 2
+    assert runner.wait_for_server(answers=lambda: False, sleep=slept.append, now=lambda: float(len(slept))) is False      # not for ever
+
+
+def test_an_excused_end_is_not_counted(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "_encoder", lambda: VAAPI)
+    monkeypatch.setattr(runner, "guard_hw_decode", lambda enc, deliberate: seen.update(hw=deliberate) or enc)
+    monkeypatch.setattr(runner, "guard_extras", lambda wanted, deliberate: seen.update(extras=deliberate) or True)
+
+    def stop(_s):
+        raise StopLoop
+    monkeypatch.setattr(runner.time, "sleep", stop)
+    for gone in (True, False):
+        (tmp_path / "pipeline.json").write_text(json.dumps({"camera": {"id": "x", "plug": "1"} if gone else None, "updated_at": 1.0}))
+        with pytest.raises(StopLoop):
+            runner.main()
+        assert seen == {"hw": gone, "extras": gone}
+
+
+# ---------- switched off by mistake: one more try, and back on when it was the camera ----------
+
+def test_what_was_switched_off_gets_one_more_try_at_the_next_ordinary_start(tmp_path):
+    path = tmp_path / "extras.json"
+
+    def start(now, deliberate=False):
+        used = runner.guard_extras(True, now=now, path=path, deliberate=deliberate)
+        runner.note_extras_start(used, now=now, path=path)
+        return used
+    assert [start(t) for t in (0, 20, 40)] == [True, True, True] and start(60) is False        # three quick failures
+    assert start(75) is False                                      # it goes on failing without them too: not now
+    assert start(1000) is True                                     # it ran well since: one more try,
+    assert start(1010) is False                                    # which fails at once: off,
+    assert start(5000) is False and start(9000, deliberate=True) is False                       # and now for good
+    path.unlink()
+    [start(t) for t in (0, 20, 40, 60)]
+    assert start(70, deliberate=True) is True                      # a changed setting is an ordinary start as well
+    assert start(500) is True and [start(t) for t in (900, 910, 920)] == [True, True, True]      # it works: all is forgotten
+
+
+def test_hardware_decoding_gets_one_more_try_too(tmp_path):
+    path, cache = tmp_path / "hw.json", tmp_path / "encoder.json"
+    enc = [EncoderChoice("vaapi", "iHD", True)]
+
+    def start(now, deliberate=False):
+        enc[0] = runner.guard_hw_decode(enc[0], now=now, path=path, cache=cache, deliberate=deliberate)
+        runner.note_stream_start(enc[0].mjpeg_hw_decode, now=now, path=path)
+        return enc[0].mjpeg_hw_decode
+    assert [start(t) for t in (0, 20, 40, 60, 75)] == [True, True, True, False, False]
+    assert start(1000) is True and read_json(cache, {})["mjpeg_hw_decode"] is True
+    assert start(1010) is False and start(5000) is False and start(9000, deliberate=True) is False
+
+
+def test_it_was_the_camera(tmp_path, monkeypatch):
+    for name in ("HWDECODE_STATE", "EXTRAS_STATE", "ENCODER_CACHE"):
+        monkeypatch.setattr(runner, name, tmp_path / name)
+    assert runner.clear_guards() is False                                                        # nothing is off
+    (tmp_path / "HWDECODE_STATE").write_text(json.dumps({"off": True, "final": True}))
+    (tmp_path / "ENCODER_CACHE").write_text(json.dumps({"kind": "vaapi", "driver": "iHD", "mjpeg_hw_decode": False, "hevc": True}))
+    assert runner.clear_guards() is True and runner.clear_guards() is False
+    assert read_json(tmp_path / "ENCODER_CACHE", {})["mjpeg_hw_decode"] is True
+    (tmp_path / "ENCODER_CACHE").write_text(json.dumps({"kind": "vaapi", "driver": "x", "mjpeg_hw_decode": False}))
+    (tmp_path / "EXTRAS_STATE").write_text(json.dumps({"off": True}))
+    assert runner.clear_guards() is True
+    assert read_json(tmp_path / "ENCODER_CACHE", {})["mjpeg_hw_decode"] is False                 # a chip that can't: stays
+
+
+def test_the_stream_server_is_waited_for_before_its_restart_is_judged(monkeypatch, tmp_path):
+    """Both come back 2 seconds after a crash. Looked at too early, the end counted as a failure of the stream."""
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [WEBCAM])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "_encoder", lambda: VAAPI)
+    numbers = runner.plug_number(WEBCAM.usb_path)
+    (tmp_path / "pipeline.json").write_text(json.dumps({"camera": {"id": WEBCAM.id, "plug": numbers}, "updated_at": 1000.0}))
+    monkeypatch.setattr(runner, "wait_for_server", lambda: (tmp_path / "mediamtx.yml").write_text("started again"))
+    seen = []
+
+    def judged(enc, deliberate):
+        seen.append(deliberate)
+        raise StopLoop
+    monkeypatch.setattr(runner, "guard_hw_decode", judged)
+    with pytest.raises(StopLoop):
+        runner.main()
+    assert seen == [True]

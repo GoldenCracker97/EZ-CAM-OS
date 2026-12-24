@@ -88,6 +88,11 @@ class WebSocket:
 
 def connect(host: str, port: int, path: str, timeout: float = 10) -> WebSocket:
     sock = socket.create_connection((host, port), timeout=timeout)
+    # Hours can pass without a word. A computer that went to sleep or crashed says no goodbye: the
+    # system asks after 30 s of silence, and ends the connection when nothing answers within a minute.
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for option, value in ((socket.TCP_KEEPIDLE, 30), (socket.TCP_KEEPINTVL, 10), (socket.TCP_KEEPCNT, 3)):
+        sock.setsockopt(socket.IPPROTO_TCP, option, value)
     key = base64.b64encode(os.urandom(16)).decode()
     sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                   f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())

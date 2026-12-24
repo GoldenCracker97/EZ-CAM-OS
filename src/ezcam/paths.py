@@ -11,6 +11,7 @@ ENCODER_CACHE = RUN_DIR / "encoder.json"
 HWDECODE_STATE = RUN_DIR / "hwdecode.json"
 FPS_LIMIT = RUN_DIR / "fps_limit.json"
 HEVC_SLOW = RUN_DIR / "hevc_slow.json"     # HEVC could not keep up: H.264 until a settings change
+NO_VIDEO = RUN_DIR / "no-video"             # the camera gives no picture; its restarts are kept off the timeline
 HEALTH_STATE = RUN_DIR / "health.json"
 AUDIO_STATE = RUN_DIR / "audio.json"
 OVERLAYS_DIR = Path("/data/overlays")       # the logo and Be Right Back card uploaded on the page

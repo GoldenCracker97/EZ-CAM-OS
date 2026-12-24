@@ -120,7 +120,7 @@ def devices_report(sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc"
     out += "\nSound cards:\n" + (_indent(cards) if cards.strip() else "  (none found)\n")
     for name, dev in cameras:
         try:
-            formats = run(["v4l2-ctl", "-d", dev, "--list-formats-ext"], capture_output=True, text=True,
+            formats = run(["v4l2-ctl", "-d", dev, "--list-formats-ext"], capture_output=True, text=True, errors="replace",
                           timeout=10).stdout
         except (OSError, subprocess.SubprocessError):
             formats = ""
@@ -139,7 +139,10 @@ def format_timeline(journal_json: str) -> str:
         try:
             entry = json.loads(raw)
             when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(entry["__REALTIME_TIMESTAMP"]) / 1e6))
-            message = str(entry["MESSAGE"])
+            message = entry["MESSAGE"]
+            if isinstance(message, list):        # bytes: the journal does this for unprintable characters
+                message = "".join(c for c in bytes(message).decode(errors="replace") if c.isprintable())
+            message = str(message)
             problem = int(entry.get("PRIORITY", 6)) <= 4
         except (ValueError, KeyError, TypeError):
             continue

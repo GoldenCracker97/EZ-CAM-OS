@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -29,6 +28,12 @@ def _kf_escape(value: str) -> str:
     return s
 
 
+def _kf_ssid(name: str) -> str:
+    """A WiFi name as the numbers of its bytes, which NetworkManager also reads. As text it takes
+    "12;34;" for such a list and drops backslashes before semicolons."""
+    return "".join(f"{b};" for b in name.encode())
+
+
 def _uuid(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{name}.ezcam"))
 
@@ -44,7 +49,7 @@ def render_wifi_keyfile(cfg: Config) -> str:
         "\n"
         "[wifi]\n"
         "mode=infrastructure\n"
-        f"ssid={_kf_escape(cfg.wifi_ssid)}\n"
+        f"ssid={_kf_ssid(cfg.wifi_ssid)}\n"
         + {"5": "band=a\n", "2.4": "band=bg\n"}.get(cfg.wifi_band, "")      # auto: either band
         + "\n"
     )
@@ -58,18 +63,19 @@ def render_wifi_keyfile(cfg: Config) -> str:
 HOTSPOT_PASSWORD_FILE = SAVED_CONFIG.parent / "hotspot-password"
 
 
-def _own_password(path: Path) -> str | None:
+def own_password(path: Path = HOTSPOT_PASSWORD_FILE) -> str | None:
+    """The kept password; None when there is none, or only what a power cut left of it."""
     try:
-        kept = Path(path).read_text().strip()
+        kept = Path(path).read_text(errors="replace").strip()
     except OSError:
         return None
-    return kept if 8 <= len(kept) <= 63 else None
+    return kept if 8 <= len(kept) <= 63 and kept.isascii() and kept.isalnum() else None
 
 
 def hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
     """The setup hotspot's password: the setting if one is set, else this box's own once it has
     one (see make_hotspot_password), else the shared one every box starts with."""
-    return cfg.setup_hotspot_password or _own_password(path) or OLD_HOTSPOT_DEFAULT
+    return cfg.setup_hotspot_password or own_password(path) or OLD_HOTSPOT_DEFAULT
 
 
 def make_hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:
@@ -78,7 +84,7 @@ def make_hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> st
     password can then be seen: when it is written on the settings stick, or the box is on a
     network and the status page shows it. Until then the shared one stays: someone who mistyped
     the WiFi password at the setup page must get back into the hotspot."""
-    pw = cfg.setup_hotspot_password or _own_password(path)
+    pw = cfg.setup_hotspot_password or own_password(path)
     if pw:
         return pw
     pw = make_password(10)
@@ -164,8 +170,17 @@ def sync_connections(nmcli_device_text: str, wifi_configured: bool, run=subproce
 
 
 def _split_terse(line: str) -> list[str]:
-    """Split one line of `nmcli -t` output on unescaped colons."""
-    return [p.replace("\\:", ":").replace("\\\\", "\\") for p in re.split(r"(?<!\\):", line)]
+    """Split one line of `nmcli -t` output on its colons; a backslash marks the next character as text."""
+    parts, escaped = [""], False
+    for c in line:
+        if escaped or c not in "\\:":
+            parts[-1] += c
+            escaped = False
+        elif c == ":":
+            parts.append("")
+        else:
+            escaped = True
+    return parts
 
 
 def _devices(text: str) -> list[list[str]]:
@@ -222,15 +237,19 @@ class HotspotController:
     - Start it after `grace_s` without a network (at once if no WiFi is set up).
     - While it runs with nobody connected, every `hotspot_period_s` drop it for
       `wifi_try_s` to retry the configured WiFi.
-    - Never drop it while a phone or laptop is connected to it.
+    - A phone or laptop on it gets `client_hold_s` in peace, enough to set up the WiFi. Then the
+      configured WiFi is tried all the same: phones rejoin networks they know by themselves, and one
+      that sat on the hotspot kept the box offline long after the router was back.
     """
 
     def __init__(self, grace_s: float = 90, hotspot_period_s: float = 180, wifi_try_s: float = 45,
-                 retry_start_s: float = 30):
+                 retry_start_s: float = 30, client_hold_s: float = 900):
         self.grace_s = grace_s
         self.hotspot_period_s = hotspot_period_s
         self.wifi_try_s = wifi_try_s
         self.retry_start_s = retry_start_s
+        self.client_hold_s = client_hold_s
+        self.joined: float | None = None       # since when somebody has been on the hotspot
         self.last_ok: float | None = None
         self.phase = "normal"  # normal | hotspot | trying
         self.phase_start = 0.0
@@ -253,14 +272,19 @@ class HotspotController:
             if self.phase != "hotspot":
                 self.phase, self.phase_start = "hotspot", now
             self.hotspot_seen = True
-            if clients > 0:
+            if clients == 0:
+                self.joined = None
+            elif self.joined is None:
+                self.joined = now
+            if clients > 0 and now - self.joined < self.client_hold_s:
                 self.phase_start = now
                 return "none"
-            if wifi_configured and now - self.phase_start >= self.hotspot_period_s:
+            if wifi_configured and (clients > 0 or now - self.phase_start >= self.hotspot_period_s):
                 self.phase, self.phase_start = "trying", now
                 return "stop_hotspot"
             return "none"
 
+        self.joined = None
         if self.phase == "trying":
             return self._start(now) if now - self.phase_start >= self.wifi_try_s else "none"
         if self.phase == "hotspot" and self.hotspot_seen:

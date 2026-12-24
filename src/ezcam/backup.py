@@ -9,7 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from .config import KEYS, OWNER_ONLY_KEYS, Config, load_saved, parse, to_text
+from .config import KEYS, OWNER_ONLY_KEYS, Config, load_saved, parse, split_lines, to_text
 
 SECRET_KEYS = ("wifi_password", "web_password", "stream_password", "ssh_password", "setup_hotspot_password",
                "twitch_stream_key", "twitch_client_secret", "streamlabs_token")
@@ -62,11 +62,11 @@ def merge_backup(text: str, current: Config) -> Config:
     """This box's settings with the backup's put in. Settings the backup doesn't mention (it is from
     an older version) stay; ones this box doesn't know are ignored; bad values refuse the lot."""
     given = {}
-    for line in text.splitlines():
+    for line in split_lines(text):
         key = line.split("=", 1)[0].strip().lower()
         if "=" in line and key in KEYS and key not in KEPT_KEYS:
             given[key] = line
-    lines = to_text(current).splitlines()
+    lines = split_lines(to_text(current))
     out = [given.pop(line.split("=", 1)[0].strip(), line) if "=" in line and not line.startswith("#") else line
            for line in lines]
     merged = parse("\n".join([*out, *given.values()]) + "\n")
@@ -100,9 +100,9 @@ def read_backup(data: bytes) -> Backup:
             if not isinstance(controls, dict):
                 raise not_ours
         overlays = {n: z.read(f"overlays/{n}") for n in OVERLAY_NAMES if f"overlays/{n}" in names}
-    except (zipfile.BadZipFile, KeyError, ValueError, UnicodeDecodeError) as e:
-        if isinstance(e, BackupError):
-            raise
+    except BackupError:
+        raise
+    except Exception as e:                             # damaged or locked zip files fail in many ways
         raise not_ours from e
     merge_backup(text, Config())                       # bad values: refused before anything else
     return Backup(text, controls, overlays, info)

@@ -15,6 +15,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ import time
 from pathlib import Path
 
 from .paths import RENDER_NODE, WORKSPACE_BUSY
-from .state import read_json, write_json_atomic
+from .state import fsync_dir, read_json, write_json_atomic
 
 PRESETS = {
     "smaller": {"label": "Smaller", "resolution": "1080p60", "codec": "hevc", "mbps": 6},
@@ -96,6 +97,19 @@ def output_name(start_ts: float, seconds: float, preset_slug: str, taken: set[st
     return name
 
 
+def _sound(job) -> bool:
+    """A job as add_job writes it. A damaged queue file must stop neither the queue nor the page."""
+    def number(x) -> bool:
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+    return (isinstance(job, dict) and isinstance(job.get("id"), str) and isinstance(job.get("state"), str)
+            and isinstance(job.get("settings"), dict) and isinstance(job["settings"].get("preset"), str)
+            and validate_settings(job["settings"]) is None
+            and isinstance(job.get("pieces"), list) and all(isinstance(p, str) for p in job["pieces"])
+            and isinstance(job.get("trim"), list) and len(job["trim"]) == 2 and all(map(number, job["trim"]))
+            and number(job.get("stream_start_ts")) and number(job.get("estimate_bytes")))
+
+
 class Queue:
     """The job list, shared by the page and the job service; locked while either changes it."""
 
@@ -104,7 +118,7 @@ class Queue:
 
     def load(self) -> list[dict]:
         jobs = read_json(self.path, {}).get("jobs")
-        return jobs if isinstance(jobs, list) else []
+        return [j for j in jobs if _sound(j)] if isinstance(jobs, list) else []
 
     def save(self, jobs: list[dict]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +135,9 @@ class Queue:
                 yield
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
+
+
+_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 
 
 def _new_id() -> str:
@@ -162,6 +179,20 @@ def remove_links(sources_root: Path, job_id: str) -> None:
         for p in folder.iterdir():
             p.unlink(missing_ok=True)
         folder.rmdir()
+
+
+def sweep_links(sources_root: Path, jobs: list[dict], now: float | None = None, min_age_s: float = 600) -> None:
+    """Links of a job that is done, or that never got into the queue (the power went out while it was
+    added), only hold on to the space of the recordings. A fresh folder may be a job being added."""
+    keep, now = {j["id"] for j in jobs if j["state"] != "done"}, time.time() if now is None else now
+    try:
+        folders = [p for p in Path(sources_root).iterdir() if _ID.match(p.name) and p.name not in keep]
+    except OSError:
+        return
+    for folder in folders:
+        with contextlib.suppress(OSError):
+            if now - folder.stat().st_mtime > min_age_s:
+                remove_links(sources_root, folder.name)
 
 
 def remove_job(queue: Queue, sources_root: Path, job_id: str) -> bool:
@@ -232,7 +263,7 @@ def _settings_text(s: dict) -> str:
     return f"{name}, {s['resolution']} {'HEVC' if s['codec'] == 'hevc' else 'H.264'}, {float(s['mbps']):g} Mbps"
 
 
-def _duration(seconds: float) -> str:
+def duration(seconds: float) -> str:
     h, m = divmod(round(seconds / 60), 60)
     return f"{h} h {m:02d} m" if h else f"{m} m"
 
@@ -265,6 +296,13 @@ def restore(env) -> None:
                     (Path(env.saved_dir) / (j["output"] + ".part")).unlink(missing_ok=True)
                     j["output"] = None
         env.queue.save(jobs)
+        sweep_links(env.sources_root, jobs)
+
+
+def _write_out(path: Path) -> None:
+    """Wait until a finished file is on the drive: until then a power cut may lose it, for up to half a minute."""
+    with open(path, "rb") as f:
+        os.fsync(f.fileno())
 
 
 def _save_speed(env, kind: str, speed: float) -> None:
@@ -332,14 +370,26 @@ def run_queue(env) -> int:
                 return 0
             elapsed = max(1e-6, env.now() - started)
             if code == 0 and part.exists():
+                try:
+                    _write_out(part)                 # before anything it replaces is deleted
+                except OSError as e:
+                    code, error = 1, str(e)
+            if code == 0 and part.exists():
                 part.rename(saved / name)
+                fsync_dir(saved)
                 size = (saved / name).stat().st_size
                 _update(env.queue, job["id"], state="done", percent=100, left_s=0, size=size)
                 _save_speed(env, "shrink" if shrink else "join", seconds / elapsed)
-                env.event(f"Workspace: {_label(job)} done: {name} ({size / 1e9:.1f} GB, {_duration(elapsed)})")
+                env.event(f"Workspace: {_label(job)} done: {name} ({size / 1e9:.1f} GB, {duration(elapsed)})")
                 if job.get("delete_originals"):
-                    for p in job["pieces"]:
-                        (Path(env.recordings_dir) / p).unlink(missing_ok=True)
+                    # FFmpeg also reports success when a piece could not be read and the rest is missing.
+                    got = env.seconds_of(saved / name)
+                    if got is not None and got >= seconds - max(5, seconds * 0.01):
+                        for p in job["pieces"]:
+                            (Path(env.recordings_dir) / p).unlink(missing_ok=True)
+                    else:
+                        env.event(f"Workspace: {name} is shorter than expected, so the original recordings were kept. "
+                                  "Check it before deleting them", "warning")
                 remove_links(env.sources_root, job["id"])
             else:
                 part.unlink(missing_ok=True)
@@ -390,11 +440,20 @@ class RealEnv:
             try:
                 out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                       "stream=height", "-of", "csv=p=0", str(first)],
-                                     capture_output=True, text=True, timeout=30).stdout.strip()
+                                     capture_output=True, text=True, errors="replace", timeout=30).stdout.strip()
                 return int(out.splitlines()[0])
             except (OSError, ValueError, IndexError, subprocess.SubprocessError):
                 pass
         return 1080
+
+    def seconds_of(self, path: Path) -> float | None:
+        """How long a video is, or None when it can't be told."""
+        try:
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                                 capture_output=True, text=True, errors="replace", timeout=60).stdout.strip()
+            return float(out.splitlines()[0])
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return None
 
     def now(self) -> float:
         return time.monotonic()
@@ -407,7 +466,7 @@ class RealEnv:
         total = None
         if "-to" in cmd and "-ss" in cmd:
             total = float(cmd[cmd.index("-to") + 1]) - float(cmd[cmd.index("-ss") + 1])
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
         errors: list[str] = []
         reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
         reader.start()

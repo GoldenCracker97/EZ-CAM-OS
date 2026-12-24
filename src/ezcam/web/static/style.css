@@ -1,19 +1,20 @@
 /* Colours. --accent-ink is the text on accent-coloured buttons, --on/--off are the pills
-   (white text), --warn is warning text, --heading the small card headings. */
+   (white text), --warn is warning text, --sign the ⚠ icons, --heading the small card headings.
+   tests/ui/themes.js checks that every text can be read in every theme. */
 :root {
   --bg: #f4f2ee; --card: #ffffff; --ink: #1d1b18; --muted: #6b665e; --line: #e2ddd4;
-  --accent: #c2410c; --accent-ink: #ffffff; --on: #15803d; --off: #9a3412; --warn: #9a3412; --heading: var(--muted);
+  --accent: #c2410c; --accent-ink: #ffffff; --on: #15803d; --off: #9a3412; --warn: #9a3412; --heading: var(--muted); --sign: #8f5400;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #161514; --card: #201f1d; --ink: #f1eee9; --muted: #a39d93; --line: #34312d; --accent: #fb923c;
-    --accent-ink: #1c0f04; --warn: #f4a27f; }
+    --accent-ink: #1c0f04; --warn: #f4a27f; --sign: #f5b83d; }
 }
 /* Themes chosen in Settings (the names are in config.py). They look the same on every device. */
 :root[data-theme="christmas"] {
   --bg: #f6f3ec; --card: #fffdf8; --ink: #1f2a22; --muted: #5d6b60; --line: #e3ddcd;
-  --accent: #b91c1c; --accent-ink: #ffffff; --on: #166534; --off: #b91c1c; --warn: #b91c1c; --heading: #166534;
+  --accent: #b91c1c; --accent-ink: #ffffff; --on: #166534; --off: #b91c1c; --warn: #b91c1c; --heading: #166534; --sign: #8f5400;
   color-scheme: light;
 }
 :root[data-theme="christmas"] header {          /* a candy-cane stripe under the header */
@@ -22,13 +23,13 @@
 :root[data-theme="christmas"] h1 { color: #166534; }
 :root[data-theme="purple-green"] {
   --bg: #150d26; --card: #20143a; --ink: #f2ecfd; --muted: #b3a4d6; --line: #3a2b61;
-  --accent: #4ade80; --accent-ink: #0c2415; --on: #15803d; --off: #be123c; --warn: #fda4af; --heading: #b79cff;
+  --accent: #4ade80; --accent-ink: #0c2415; --on: #15803d; --off: #be123c; --warn: #fda4af; --heading: #b79cff; --sign: #f5b83d;
   color-scheme: dark;
 }
 :root[data-theme="purple-green"] h1 { color: #b79cff; }
 :root[data-theme="orange-black"] {
   --bg: #0a0a0a; --card: #151515; --ink: #f5f5f4; --muted: #a8a29e; --line: #2b2927;
-  --accent: #ff7a1a; --accent-ink: #140a00; --on: #15803d; --off: #b91c1c; --warn: #fca5a5; --heading: #ff9a4d;
+  --accent: #ff7a1a; --accent-ink: #140a00; --on: #15803d; --off: #b91c1c; --warn: #fca5a5; --heading: #ff9a4d; --sign: #f5b83d;
   color-scheme: dark;
 }
 :root[data-theme="orange-black"] h1 { color: #ff7a1a; }
@@ -98,6 +99,8 @@ code { font-size: 1rem; padding: .4rem .6rem; border: 1px solid var(--line); bor
 label { display: block; margin-bottom: .75rem; font-size: .9rem; }
 label > input, label > select { display: block; width: 100%; min-width: 0; margin-top: .25rem; }   /* never wider than its card */
 input, select { max-width: 100%; font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+/* An iPhone zooms into the page when a field with smaller text is tapped */
+@media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 button { font: inherit; font-weight: 600; padding: .45rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 button.quiet { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .hint { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; }
@@ -139,7 +142,7 @@ table.report thead th { font-size: .75rem; color: var(--muted); font-weight: 600
 .meter-peak { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); transition: left .2s linear; }
 .mic-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .mic-row .grow { flex: 1; min-width: 12rem; }
-button.on { background: var(--warn); color: #fff; border-color: var(--warn); }
+button.on { background: var(--warn); color: var(--accent-ink); border-color: var(--warn); }
 input[type=range] { accent-color: var(--accent); width: 100%; }
 
 /* Camera picture controls */
@@ -156,9 +159,12 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 
 /* ---------- Phone page: one screen per tab, nothing scrolls (iPhone 16: 393 x 659) ---------- */
 body[data-view="phone"] { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
-body[data-view="phone"] header { padding: .45rem .9rem 0; flex: none; }
+body[data-view="phone"] header { padding: .45rem max(.9rem, env(safe-area-inset-right)) 0 max(.9rem, env(safe-area-inset-left)); flex: none; }
 body[data-view="phone"] h1 { font-size: 1.1rem; margin-bottom: .4rem; }
-main.phone { flex: 1; overflow: hidden; padding: .6rem .75rem calc(60px + env(safe-area-inset-bottom)); min-height: 0; }
+/* Everything fits an iPhone 16 and nothing scrolls there. Sideways or on a smaller phone it can't: then it
+   scrolls, between the header and the tab bar, instead of being cut off. */
+main.phone { flex: 1; overflow: hidden auto; overscroll-behavior: contain; min-height: 0; margin-bottom: calc(56px + env(safe-area-inset-bottom));
+  padding: .6rem max(.75rem, env(safe-area-inset-right)) 4px max(.75rem, env(safe-area-inset-left)); }
 main.phone .panel { display: flex; flex-direction: column; gap: .6rem; height: 100%; }
 main.phone .panel[hidden] { display: none; }
 main.phone .card { display: none; }
@@ -183,12 +189,13 @@ main.phone #card-preview p { margin: 0; }
 #panel-live .tile { min-height: 44px; padding: .55rem .75rem; font-size: .95rem; }
 /* an opened card fills the space between its top bar and the tab bar */
 body.sheet main.phone .card.open { display: block; position: fixed; inset: 48px 0 calc(56px + env(safe-area-inset-bottom)) 0;
-  border-radius: 0; border: 0; overflow: hidden; padding: .75rem 1rem 3rem; z-index: 5; }
+  border-radius: 0; border: 0; overflow: hidden auto; overscroll-behavior: contain; scroll-padding-bottom: 3rem; z-index: 5;
+  padding: .75rem max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left)); }
 body.sheet main.phone .card.open h2 { display: none; }
 body.sheet main.phone .card.open label { margin-bottom: .55rem; }
 body.sheet main.phone .card.open .save-result { display: block; }
 .sheet-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; z-index: 6; display: flex; align-items: center; gap: .5rem;
-  padding: 0 .6rem; background: var(--card); border-bottom: 1px solid var(--line); }
+  padding: 0 max(.6rem, env(safe-area-inset-right)) 0 max(.6rem, env(safe-area-inset-left)); background: var(--card); border-bottom: 1px solid var(--line); }
 .sheet-bar[hidden], .sheet-pager[hidden] { display: none; }
 #sheet_title { flex: 1; text-align: center; font-weight: 600; font-size: .9rem; line-height: 1.2; max-height: 2.4em; overflow: hidden; }
 .sheet-bar button { padding: .4rem .8rem; }
@@ -218,6 +225,12 @@ body[data-view="phone"][data-tab="system"]:not(.sheet) .switch-view { display: b
 /* Download and Delete side by side in the recordings list */
 #recordings td.actions { white-space: nowrap; }
 #recordings td.actions button { margin-left: .6rem; }
+/* ... and one above the other on a phone, where they were cut off at the edge */
+main.phone #recordings td.actions { white-space: normal; }
+main.phone #recordings td.actions > * { display: block; margin: .3rem 0 .3rem auto; }
+main.phone #recordings td:first-child { overflow-wrap: anywhere; }
+main.phone #recordings td:nth-child(2) { white-space: nowrap; }
+main.phone .badge { overflow-wrap: anywhere; }
 button.small { padding: .15rem .55rem; font-size: .8rem; }
 
 
@@ -228,7 +241,7 @@ button.small { padding: .15rem .55rem; font-size: .8rem; }
 .busy[hidden] { display: none; }
 .badge { display: inline-block; padding: .05rem .45rem; border-radius: 999px; font-size: .78rem; line-height: 1.4;
          border: 1px solid currentColor; opacity: .85; white-space: nowrap; }
-.badge.saved { background: var(--accent, #2f6fde); border-color: transparent; color: #fff; opacity: 1; }
+.badge.saved { background: var(--accent); border-color: transparent; color: var(--accent-ink); opacity: 1; }
 .ws-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem 1rem; align-items: end; }
 .ws-grid .ws-wide { grid-column: 1 / -1; }
 .ws-grid [hidden] { display: none; }
@@ -269,16 +282,19 @@ main.phone #card-preview > * { flex: none; }
 main.phone #card-preview .preview { flex: 0 1 auto; min-height: 0; aspect-ratio: 16 / 9; width: 100%; }
 main.phone .preview video { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; }
 body[data-view="phone"] header:has(#live_badge:not([hidden])) .rec-text { display: none; }
+/* On the narrowest phones, or with a wide font, the camera's state gives way before the page gets wider than the
+   screen: a page wider than the screen can be pushed sideways, and the tab bar no longer sits under the finger. */
+body[data-view="phone"] header #live { flex: 0 1 auto; min-width: 3.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 main.phone #card-preview .rec-line { margin: .3rem 0 -.35rem; }
 fieldset.when-on { border: 1px solid var(--line, #8884); border-radius: .5rem; padding: .5rem .75rem; margin: .5rem 0; }
 .when-twitch[hidden], .when-streamlabs[hidden], .when-on[hidden] { display: none; }
 
 /* ---------- ⚠ next to disruptive settings: a bubble explains it ---------- */
-.warn { position: relative; display: inline-block; margin: 0 .25rem; color: #b26b00; cursor: help;
+.warn { position: relative; display: inline-block; margin: 0 .25rem; color: var(--sign); cursor: help;
         font-weight: 600; line-height: 1; }
 .warn .bubble { display: none; position: absolute; z-index: 60; bottom: calc(100% + .45rem); left: -.6rem;
                 width: max-content; max-width: min(20rem, 80vw); padding: .55rem .7rem; border-radius: .5rem;
-                background: var(--card, #fff); color: var(--text, #222); border: 1px solid #b26b00;
+                background: var(--card); color: var(--ink); border: 1px solid var(--sign);
                 box-shadow: 0 4px 16px #0003; font-size: .85rem; font-weight: 400; line-height: 1.35;
                 text-align: left; white-space: normal; text-transform: none; letter-spacing: normal; }
 .warn:hover .bubble, .warn:focus-visible .bubble, .warn.open .bubble { display: block; }

@@ -9,3 +9,5 @@ Type=oneshot
 # One plug makes several events, each restarting this unit: only the last one, a second later, looks.
 ExecStartPre=/usr/bin/sleep 1
 ExecStart=/usr/bin/python3 -m ezcam.replug
+# Stopped by the next event of the same plug: that is how it should be, not a failure for the log.
+SuccessExitStatus=SIGTERM

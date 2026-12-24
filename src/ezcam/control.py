@@ -38,5 +38,13 @@ def send(port: int, command: str, timeout_ms: int = 1000) -> bool:
         return False
 
 
+def mic_command(cfg: Config) -> str:
+    return f"volume@mic volume {mic_volume(cfg):.3f}"
+
+
+def card_command(on: bool) -> str:
+    return f"streamselect map {1 if on else 0}"
+
+
 def set_mic(cfg: Config) -> bool:
-    return send(CONTROL_PORT, f"volume@mic volume {mic_volume(cfg):.3f}")
+    return send(CONTROL_PORT, mic_command(cfg))

@@ -23,9 +23,37 @@ FFMPEG_REPORT_S = 0.5
 def parse_progress(text: str) -> dict | None:
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     try:
-        return {"frame": int(fields["frame"]), "dup": int(fields["dup_frames"]), "drop": int(fields["drop_frames"])}
+        report = {"frame": int(fields["frame"]), "dup": int(fields["dup_frames"]), "drop": int(fields["drop_frames"])}
     except (KeyError, ValueError):
         return None
+    out = fields.get("out_time_us", "")              # how much video there is so far; "N/A" at first
+    return dict(report, out_s=int(out) / 1_000_000 if out.isdigit() else None)
+
+
+class Behind:
+    """How far the stream has fallen behind real time.
+
+    FFmpeg fills what the camera could not deliver with repeated pictures and encodes those too. On a box
+    that is a little too slow, every second of video therefore takes longer than a second, and viewers see
+    the past: at 55 of 60 pictures a second, 5 minutes of it after an hour. The camera's time stamps
+    and `now` come from the same clock, so in step the difference between them stays as it is."""
+
+    def __init__(self):
+        self.best: float | None = None           # the smallest difference of this stream: in step
+        self.frame = 0
+        self.now: float | None = None            # the answer so far
+
+    def feed(self, now: float, report: dict) -> float | None:
+        if report["frame"] == self.frame:
+            return self.now                      # no new picture: the camera is dark, which is no news about the box
+        if report["frame"] < self.frame:
+            self.best = None                     # a new stream
+        self.frame, self.now = report["frame"], None
+        if report.get("out_s") is not None:
+            late = now - report["out_s"]
+            self.best = late if self.best is None else min(self.best, late)
+            self.now = late - self.best
+        return self.now
 
 
 class ProgressListener:
@@ -34,6 +62,7 @@ class ProgressListener:
     def __init__(self, port: int = PROGRESS_PORT, every: float = PROGRESS_PERIOD_S):
         self.every = every                           # FFmpeg reports more often than is of use here
         self.last: tuple[float, dict] | None = None
+        self.newest: tuple[float, dict] | None = None
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((PROGRESS_HOST, port))
         self.sock.setblocking(False)
@@ -52,6 +81,12 @@ class ProgressListener:
             if time.monotonic() >= end:
                 return None
 
+    def frames(self, now: float | None = None, fresh_s: float = 5) -> int | None:
+        """How many frames FFmpeg has sent so far; None unless it reported just now. It also reports
+        while it waits for a camera that hangs: then the count stays the same."""
+        now = time.monotonic() if now is None else now
+        return self.newest[1]["frame"] if self.newest and now - self.newest[0] < fresh_s else None
+
     def _receive(self, timeout: float) -> tuple[float, dict] | None:
         newest = None
         ready, _, _ = select.select([self.sock], [], [], timeout)
@@ -62,7 +97,7 @@ class ProgressListener:
                 break
             report = parse_progress(data.decode(errors="replace"))
             if report is not None:
-                newest = (time.monotonic(), report)
+                newest = self.newest = (time.monotonic(), report)
             ready, _, _ = select.select([self.sock], [], [], 0)
         return newest
 
@@ -164,6 +199,11 @@ class HealthMonitor:
         self.sum_start: float | None = None
         self._clear_summary()
 
+    def new_stream(self) -> None:
+        """The next report comes from another FFmpeg. Its count alone doesn't tell: after a very short
+        stream, the next one can have more pictures at its first report."""
+        self._rebaseline()
+
     def _rebaseline(self) -> None:
         self.latest: dict | None = None       # the newest interval, for the status page
         self.prev: tuple[float, dict] | None = None
@@ -221,6 +261,8 @@ class HealthMonitor:
         return out
 
     def _judge(self, now, dt, frames, dup, drop, camera_frames, expected_fps, cpu, temp, wifi) -> list[str]:
+        if not frames and not dup and not drop:
+            return []                                 # no picture at all: the watchdog restarts the stream and says so
         limit = max(5, round(STUTTER_SHARE * expected_fps * dt)) if expected_fps else 5
         slow_encode = bool(expected_fps) and frames / dt < 0.9 * expected_fps
         bad = dup >= limit or drop >= limit or slow_encode
