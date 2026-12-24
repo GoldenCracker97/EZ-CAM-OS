@@ -8,6 +8,7 @@
     tests/vm/dev.py --stop       stop it
     tests/vm/dev.py --break [WAYS]   break the running VM on purpose (tests/vm/break_it.py) and see it mend itself
     tests/vm/dev.py --power-cut N    pull its plug N times while it writes, and check what is left
+    tests/vm/dev.py --damage         damage its data partition, pull its plug, and see it mend itself at the next start
     tests/vm/dev.py --plug IMAGE     plug a USB stick (an image file) into the running VM
     tests/vm/dev.py --sticks         settings sticks in every format, and one with two partitions, as from a Mac
 
@@ -243,6 +244,25 @@ def power_cuts(times: int) -> int:
     return wrong
 
 
+def damaged_data() -> int:
+    """Overwrite the data partition's table of used blocks under the running box, and pull the plug."""
+    ssh = connect(60)
+    print("before:", flush=True)
+    root(ssh, "ls /data; grep -c = /data/ezcam.conf")
+    root(ssh, """d=$(readlink -f /dev/disk/by-partlabel/ezcam-data); sync
+for b in $(dumpe2fs $d 2>/dev/null | grep -oE "[Bb]lock bitmap at [0-9]+" | grep -oE "[0-9]+$" | head -8); do dd if=/dev/urandom of=$d bs=4096 seek=$b count=1 conv=notrunc,fsync status=none; done
+debugfs -w -R "set_super_value state 2" $d 2>/dev/null; sync; e2fsck -n $d 2>&1 | tail -3""")
+    stop(signal.SIGKILL)
+    time.sleep(1)
+    power_on()
+    ssh = connect(240 * SLOW)
+    time.sleep(20)
+    return root(ssh, """journalctl -b -o cat --no-pager | grep -iE "fsck|e2fsck|ezcam-data" | head -12 | cut -c1-160
+findmnt -n -o TARGET,OPTIONS /data | cut -c1-90; ls /data; grep -c = /data/ezcam.conf
+findmnt -n -o OPTIONS /data | grep -q "^rw" && touch /data/written && rm /data/written && grep -q "wifi_ssid = ." /data/ezcam.conf \
+  && e2fsck -n $(readlink -f /dev/disk/by-partlabel/ezcam-data) 2>&1 | tail -1 && echo "ok   the box mended its data partition by itself" || { echo "FAIL the data partition is not usable"; exit 1; }""")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--keep", action="store_true")
@@ -251,6 +271,7 @@ def main() -> int:
     ap.add_argument("--stop", action="store_true")
     ap.add_argument("--break", dest="ways", nargs="*")
     ap.add_argument("--power-cut", type=int, metavar="N")
+    ap.add_argument("--damage", action="store_true")
     ap.add_argument("--plug", type=Path, metavar="IMAGE")
     ap.add_argument("--sticks", action="store_true")
     ap.add_argument("--source", type=Path, default=ROOT, help="another checkout, to see whether an old version had a bug")
@@ -263,6 +284,8 @@ def main() -> int:
         return 0
     if a.look:
         return root(connect(60), a.look)
+    if a.damage:
+        return damaged_data()
     if a.power_cut:
         if not (WORK / "pid").exists():
             start()

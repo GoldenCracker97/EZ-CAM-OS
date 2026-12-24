@@ -588,7 +588,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         state = update_state()
         age = time.time() - (state["checked_at"] or 0)
         limit = UPDATE_RETRY_S if state["reason"] == NOT_READY else UPDATE_CHECK_MAX_AGE_S
-        if state["phase"] not in UPDATE_BUSY_PHASES and age > limit:
+        outdated = state["reason"] == ON_TRIAL and state["booted"] and state["accepted"] == state["booted"]
+        if state["phase"] not in UPDATE_BUSY_PHASES and (age > limit or outdated):
             system.start_update_check()      # runs in the background; the page polls for the result
         return jsonify(state)
 

@@ -110,7 +110,8 @@ def main() -> int:
         dev.start(old)
     try:
         serve(new[0], [*new[1:], (NEW / "SHA256SUMS").resolve()])
-        check(f"{old[0]} starts", wait(runs(old[0]), 8), ask("/api/update"))
+        there = "--resume" in sys.argv and runs(new[0])()            # a test that was stopped after the first update
+        check(f"{old[0]} starts", there or wait(runs(old[0]), 8), ask("/api/update"))
         changes = {"video_bitrate_mbps": 7, "recording_mode": "always", "theme": "orange-black", "audio_delay_ms": 120, "logo_corner": "top-left"}
         now = (ask("/api/status") or {}).get("settings", {})
         answer = ask("/api/settings", {k: v for k, v in changes.items() if k in now})
@@ -127,10 +128,13 @@ def main() -> int:
             now_there = json.dumps(ask("/api/recordings"))
             check(f"{where}: the recordings are there", all(n in now_there for n in names), (names, now_there))
             check(f"{where}: the timeline goes back to the first start", old[0] in str(ask("/api/logs?view=timeline&lines=1000")))
-            check(f"{where}: it streams", wait(lambda: (ask("/api/status") or {}).get("bitrate_mbps"), 4), ask("/api/status"))
+            # not by its bitrate: on a VM without KVM the easy test picture needs next to none
+            streams = lambda: ((s := ask("/api/status") or {}).get("health") or {}).get("encode_fps") and s["camera_status"] == "streaming"      # noqa: E731
+            check(f"{where}: it streams", wait(streams, 4), ask("/api/status"))
             bad = [line for line in str(ask("/api/logs?view=timeline&lines=1000")).splitlines() if "damaged" in line.lower() or "ignored" in line.lower()]
             check(f"{where}: nothing was found damaged or ignored", not bad, bad)
-        install(new[0])
+        if not there:
+            install(new[0])
         same(new[0])
         answer = ask("/api/update/go-back", {"version": old[0], "confirm": True})
         check(f"going back to {old[0]} starts", isinstance(answer, dict) and answer.get("ok"), answer)

@@ -2263,3 +2263,15 @@ def test_a_phones_keyboard_leaves_names_and_keys_as_they_are_typed():
             for needed in ('autocapitalize="none"', 'autocorrect="off"', 'spellcheck="false"'):
                 assert needed in field, (page.name, field)
     assert seen >= 15
+
+
+def test_an_answer_from_during_the_trial_is_not_kept(client, fake):
+    # After going back a version the page said "still being checked, try again in a few minutes" for six hours.
+    from ezcam.update import ON_TRIAL
+    fake.update = {"phase": "idle", "available": True, "can_install": False, "reason": ON_TRIAL, "checked_at": time.time(),
+                   "latest": "v9.9.9", "booted": "v1", "accepted": None}
+    client.get("/api/update")
+    assert fake.update_checks == 0                               # it is on trial
+    fake.update["accepted"] = "v1"
+    client.get("/api/update")
+    assert fake.update_checks == 1                               # accepted: look again now
