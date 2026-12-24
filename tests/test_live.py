@@ -275,3 +275,51 @@ def test_damaged_live_periods_do_not_stop_the_watchdog(tmp_path):
         t = LiveTracker(tmp_path / "live.json", tmp_path / "p.json")
         t.update(100, TW, True, None)
         assert load_periods(tmp_path / "p.json")[-1] == (100, None), text
+
+
+def test_a_streaming_pc_that_vanished_is_noticed():
+    # Asleep or crashed while live, it says no goodbye. Nobody spoke on this connection for hours in the best of
+    # times, so the box believed "live" for good. The network layer now asks, and gives up after a minute.
+    import socket
+    import threading
+
+    from ezcam import wsclient
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def answer():
+        c, _ = server.accept()
+        key = c.recv(4096).split(b"Sec-WebSocket-Key: ")[1].split(b"\r\n")[0]
+        accept = wsclient.base64.b64encode(wsclient.hashlib.sha1(key + wsclient.GUID.encode()).digest())
+        c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+        c.recv(1)
+    threading.Thread(target=answer, daemon=True).start()
+    ws = wsclient.connect("127.0.0.1", server.getsockname()[1], "/", 5)
+    option = lambda level, name: ws.sock.getsockopt(level, name)                  # noqa: E731
+    assert option(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
+    waits = option(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) + option(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL) * option(socket.IPPROTO_TCP, socket.TCP_KEEPCNT)
+    assert waits <= 60
+    ws.sock.close()
+
+
+def test_a_connection_that_died_ends_the_session():
+    from ezcam import wsclient
+
+    class Dead:
+        """What the system says: first that the other side doesn't answer any more, then the end."""
+        says = [TimeoutError(110, "Connection timed out"), b""]
+
+        def settimeout(self, s):
+            pass
+
+        def recv(self, n):
+            said = self.says.pop(0)
+            if isinstance(said, Exception):
+                raise said
+            return said
+    ws = wsclient.WebSocket(Dead())
+    assert ws.recv_text(30) is None
+    try:
+        ws.recv_text(30)
+        raise AssertionError("still thinks it is connected")
+    except ConnectionError:
+        pass
