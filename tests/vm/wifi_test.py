@@ -85,11 +85,14 @@ def router(dev, name, password, wpa3=False):
     """The house's WiFi: an access point with DHCP."""
     end("router")
     ssid = name.encode().hex()
-    keys = ('key_mgmt=SAE\n  ieee80211w=2\n  sae_password="%s"' % password if wpa3 else
+    keys = ('key_mgmt=SAE\n  proto=RSN\n  pairwise=CCMP\n  group=CCMP\n  ieee80211w=2\n  sae_password="%s"' % password if wpa3 else
             "key_mgmt=NONE" if not password else f"key_mgmt=WPA-PSK\n  proto=RSN\n  pairwise=CCMP\n  psk={psk(name, password)}")
     (WORK / "router.conf").write_text(f"ctrl_interface=/run/wifi-test/ctl-router\nnetwork={{\n  ssid={ssid}\n  mode=2\n  frequency=2437\n  {keys}\n}}\n")
     start("router", "wpa_supplicant", "-i", dev, "-c", str(WORK / "router.conf"))
     time.sleep(2)
+    up = "AP-ENABLED" in (WORK / "router-wpa_supplicant.log").read_text(errors="replace").rsplit("Successfully initialized", 1)[-1]
+    if not up:
+        print("     the pretend router did not start: " + (WORK / "router-wpa_supplicant.log").read_text(errors="replace")[-400:], flush=True)
     inside("router", "ip", "address", "replace", "10.77.0.1/24", "dev", dev)
     start("router", "dnsmasq", "--no-daemon", "--conf-file=/dev/null", "--port=0", f"--interface={dev}", "--dhcp-authoritative",
           f"--dhcp-leasefile={WORK}/leases", "--dhcp-range=10.77.0.50,10.77.0.99,1h")
