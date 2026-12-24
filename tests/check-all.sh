@@ -40,11 +40,16 @@ box() {
   docker run --rm --init --shm-size 1g -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD":/src:ro -w /src ezcam-test sh -c \
     'ffmpeg -version | head -n 1; python3 -m pytest -q -p no:cacheprovider; a=$?; python3 tests/box/stream.py; b=$?; python3 tests/box/firefox.py; c=$?; python3 tests/box/webkit.py; d=$?; exit $((a + b + c + d))'
 }
+lives() { # eight pretend boxes, other ones every day; the unit tests always play the same three
+  local first=$((10#$(date +%j) * 10))
+  seq "$first" $((first + 7)) | xargs -P 4 -I{} python3 tests/life.py {} 80
+}
 vm() { tests/vm/dev.py; }
 
 part unit-tests unit &
 part unit-tests-ordinary-user unit_plain_user &
 wait
+part lives-in-fast-forward lives
 part box-versions box &
 { part browser browser; part browser-wide-font browser_wide_font; } &
 wait

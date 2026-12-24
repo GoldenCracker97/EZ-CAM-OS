@@ -28,6 +28,8 @@ SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
 
 **Before a pull request**, `tests/check-all.sh` runs everything that can be checked without a real box: the unit tests, the browser checks with a usual and a wide font, everything that uses FFmpeg with the box's own version, a real Firefox and Safari's engine (in Docker), and a booted box with the current source, where pretend USB microphones and a webcam are plugged in and out while it streams. `--quick` leaves the virtual machine out.
 
+**A box's life in fast forward.** `python3 tests/life.py [seed] [rounds]` runs the box's real control logic (stream starter, watchdog, plug logic, settings, recording, Twitch, stop button) on a pretend box with its own clock: weeks in a minute. Random things happen to it, and after each round it must do exactly what its settings say. A finding names the seed; the same seed plays the same life again, and `--say` tells it line by line. `tests/test_network_life.py` does the same with WiFi, router, cable and phone, and `tests/test_update_powercut.py` cuts the power at every step of an update.
+
 **A booted box in minutes.** `tests/vm/dev.py --keep` boots the newest image built here and copies the current source in; `tests/vm/dev.py --run "journalctl -u ezcam-pipeline"` copies it in again and runs a command there as root. `--source <folder>` takes another checkout, to see whether an old version had a bug too. A change to the package list or the kernel needs a new build.
 
 **Breaking it on purpose.** With that VM running:
