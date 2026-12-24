@@ -10,6 +10,7 @@ setup hotspot. The VM's network cable is pulled while that is tested, so its ans
 """
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -91,9 +92,8 @@ def router(dev, name, password, wpa3=False):
             "key_mgmt=NONE" if not password else f"key_mgmt=WPA-PSK\n  proto=RSN\n  pairwise=CCMP\n  psk={psk(name, password)}")
     (WORK / "router.conf").write_text(f"ctrl_interface=/run/wifi-test/ctl-router\nnetwork={{\n  ssid={ssid}\n  mode=2\n  frequency=2437\n  {keys}\n}}\n")
     start("router", "wpa_supplicant", "-i", dev, "-c", str(WORK / "router.conf"))
-    time.sleep(2)
-    up = "AP-ENABLED" in (WORK / "router-wpa_supplicant.log").read_text(errors="replace").rsplit("Successfully initialized", 1)[-1]
-    if not up:
+    log = WORK / "router-wpa_supplicant.log"
+    if wait(lambda: "AP-ENABLED" in log.read_text(errors="replace").rsplit("Successfully initialized", 1)[-1], 10 * SLOW) is None:
         print("     the pretend router did not start: " + (WORK / "router-wpa_supplicant.log").read_text(errors="replace")[-400:], flush=True)
     inside("router", "ip", "address", "replace", "10.77.0.1/24", "dev", dev)
     start("router", "dnsmasq", "--no-daemon", "--conf-file=/dev/null", "--port=0", f"--interface={dev}", "--dhcp-authoritative",
@@ -131,7 +131,11 @@ print(a.read().decode(errors="replace")); print(a.status, a.headers.get("Locatio
 """
 
 
-def on_wifi(dev):
+def on_wifi(dev, name=None):
+    """An address from the router; with a name, also that it is this WiFi (iw writes odd letters as \\xNN)."""
+    said_name = re.search(r"SSID: (.*)", sh("iw", "dev", dev, "link"))
+    if name is not None and (said_name is None or said_name.group(1).encode("latin-1", "replace").decode("unicode_escape").encode("latin-1") != name.encode()):
+        return False
     return "10.77.0." in sh("ip", "-4", "address", "show", "dev", dev)
 
 
@@ -139,7 +143,7 @@ def joins(dev, router_dev, name, password, wpa3=False):
     router(router_dev, name, password, wpa3)
     label = f"“{name}” with “{password}”{' (WPA3)' if wpa3 else ''}"
     answer = json.loads(ask("/api/settings", {"wifi_ssid": name, "wifi_password": password, "wifi_security": "wpa3" if wpa3 else "auto"}))
-    took = wait(lambda: on_wifi(dev), 45 * SLOW) if answer.get("ok") else None
+    took = wait(lambda: on_wifi(dev, name), 45 * SLOW) if answer.get("ok") else None
     check(f"the box joins {label}" + (f" after {took:.0f} s" if took else ""), took is not None,
           (answer, sh("nmcli", "-t", "device"), sh("journalctl", "-u", "NetworkManager", "-u", "wpa_supplicant", "-n", "12", "-o", "cat", "--no-pager")))
     return took is not None

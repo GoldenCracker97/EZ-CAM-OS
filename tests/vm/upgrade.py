@@ -2,7 +2,8 @@
 """The step every box in use takes: from a published release to the version built here, with the
 page's own buttons, and back again. Settings, recordings and logs must come along.
 
-    tests/vm/upgrade.py FOLDER      FOLDER holds a release's ezcam-root-*.raw.zst, ezcam-uki-*.efi and SHA256SUMS
+    tests/vm/upgrade.py FOLDER             FOLDER holds a release's ezcam-root-*.raw.zst, ezcam-uki-*.efi and SHA256SUMS
+    tests/vm/upgrade.py FOLDER --resume    go on with a VM that is running that release already
 
 The new version is taken from out/ (scripts/build.sh). Uses tests/vm/dev.py's VM, so set EZCAM_VM and
 EZCAM_VM_PORTS to run it beside another one.
@@ -92,7 +93,7 @@ def serve(version: str, files: list[Path]) -> None:
 
 def install(version):
     ask("/api/update/check", {})
-    offered = wait(lambda: (ask("/api/update") or {}).get("available") == version, 3)
+    offered = wait(lambda: (u := ask("/api/update") or {}).get("available") and u.get("latest") == version, 3)
     check(f"{version} is offered", offered, ask("/api/update"))
     answer = ask("/api/update/install", {"version": version, "confirm": True})
     check("the install starts", isinstance(answer, dict) and answer.get("ok"), answer)
@@ -104,8 +105,9 @@ def main() -> int:
     new = release_in(NEW)
     if old[0] == new[0]:
         sys.exit("Both are the same version")
-    dev.stop()
-    dev.start(old)
+    if "--resume" not in sys.argv:
+        dev.stop()
+        dev.start(old)
     try:
         serve(new[0], [*new[1:], (NEW / "SHA256SUMS").resolve()])
         check(f"{old[0]} starts", wait(runs(old[0]), 8), ask("/api/update"))
