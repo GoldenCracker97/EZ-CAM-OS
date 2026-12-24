@@ -102,7 +102,7 @@ def test_ffmpeg_reports_progress_to_the_health_monitor():
     cmd = build_ffmpeg_command("/dev/video0", Mode("YUYV", 1920, 1080, 30.0), False,
                                AudioSource("silent", None), EncoderChoice("software", None, False), 12)
     i = cmd.index("-progress")
-    assert cmd[i:i + 4] == ["-progress", "udp://127.0.0.1:9998", "-stats_period", "5"]
+    assert cmd[i:i + 4] == ["-progress", "udp://127.0.0.1:9998", "-stats_period", "0.5"]
     assert i < cmd.index("-f")                       # a global option: it goes before the inputs
 
 

@@ -14,7 +14,10 @@ from pathlib import Path
 
 PROGRESS_HOST = "127.0.0.1"
 PROGRESS_PORT = 9998
-PROGRESS_PERIOD_S = 5
+PROGRESS_PERIOD_S = 5        # stutter is judged over this long
+# FFmpeg (7) looks for the stop signal only when it reports: at 5 s, every restart of the stream kept
+# viewers waiting up to 5 s longer.
+FFMPEG_REPORT_S = 0.5
 
 
 def parse_progress(text: str) -> dict | None:
@@ -28,14 +31,28 @@ def parse_progress(text: str) -> dict | None:
 class ProgressListener:
     """Receives FFmpeg's progress reports on a local UDP port."""
 
-    def __init__(self, port: int = PROGRESS_PORT):
+    def __init__(self, port: int = PROGRESS_PORT, every: float = PROGRESS_PERIOD_S):
+        self.every = every                           # FFmpeg reports more often than is of use here
+        self.last: tuple[float, dict] | None = None
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((PROGRESS_HOST, port))
         self.sock.setblocking(False)
         self.port = self.sock.getsockname()[1]
 
     def wait(self, timeout: float) -> tuple[float, dict] | None:
-        """Wait up to `timeout` seconds; returns (arrival time, newest report) or None."""
+        """Wait up to `timeout` seconds; returns (arrival time, newest report) or None. One report every
+        `every` seconds, and the first of a restarted FFmpeg (it counts from zero again) at once."""
+        end = time.monotonic() + timeout
+        while True:
+            got = self._receive(max(0.0, end - time.monotonic()))
+            if got and (self.last is None or got[0] - self.last[0] > self.every - FFMPEG_REPORT_S / 2
+                        or got[1]["frame"] < self.last[1]["frame"]):
+                self.last = got
+                return got
+            if time.monotonic() >= end:
+                return None
+
+    def _receive(self, timeout: float) -> tuple[float, dict] | None:
         newest = None
         ready, _, _ = select.select([self.sock], [], [], timeout)
         while ready:

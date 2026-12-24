@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import Config, load_saved
-from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, mic_id, select_camera
+from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, mic_id, plug_number, select_camera
 from .audio import audio_filter
 from .camctl import apply_saved, camera_key, hold_frame_rate, saved_audio_delay, saved_framerate
 from .graph import DEFAULT_BRB, Extras, png_size
@@ -62,7 +62,7 @@ def plan_pipeline(
         "camera_fallback": fallback,
         "camera_setting": cfg.camera,
         "audio": {"kind": audio.kind, "name": audio.mic.name if audio.mic else None,
-                  "id": mic_id(audio.mic)},
+                  "id": mic_id(audio.mic), "plug": plug_number(audio.mic.usb_path) if audio.mic else None},
         "audio_fallback": audio_fallback,
         "audio_setting": cfg.mic,
         "encoder": enc.kind,
@@ -103,7 +103,8 @@ def plan_pipeline(
         # graphics chip's decoder, an automatic frame rate stops at 30.
         state["decode_cap"] = {"limit": CPU_DECODE_MAX_FPS, "from": mode.fps}
         mode = choose_mode(modes, CPU_DECODE_MAX_FPS)
-    state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind, "dev": camera.dev}
+    state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind, "dev": camera.dev,
+                       "plug": plug_number(camera.usb_path)}
     if mode is None:
         state["status"] = "no_mode"
         return PipelinePlan(None, state)

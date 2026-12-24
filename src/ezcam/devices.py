@@ -64,6 +64,11 @@ def _usb_device(node: Path) -> Path | None:
     return None
 
 
+def plug_number(usb_path: str, sys_root: Path = Path("/sys")) -> str | None:
+    """The number the kernel gave this USB device when it was plugged in: a new one every time."""
+    return _read(Path(sys_root) / "bus" / "usb" / "devices" / usb_path / "devnum") or None
+
+
 def list_cameras(sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev")) -> list[Camera]:
     base = Path(sys_root) / "class" / "video4linux"
     if not base.is_dir():
