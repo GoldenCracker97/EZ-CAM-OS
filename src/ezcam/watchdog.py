@@ -313,20 +313,28 @@ class ControlsWatch:
     """What was pressed is what the stream does: Mute, gain and the Be Right Back card. The page sends
     them to the running stream; pressed in the seconds while it starts, the command is lost, and the
     page said "muted" while the sound went on. So each is sent once more to every new stream, and
-    again until it is taken."""
+    again until it is taken (after five tries once a minute: each takes a second)."""
 
     def __init__(self, send=send):
         self.send = send
         self.stream = None
         self.taken: dict[int, str] = {}
+        self.missed: dict[int, tuple[int, float]] = {}         # tries in vain, and the time of the last one
 
-    def update(self, stream, streaming: bool, wanted: dict[int, str]) -> None:
+    def update(self, stream, streaming: bool, wanted: dict[int, str], now: float | None = None) -> None:
         """stream: changes with each start. wanted: control port -> command."""
+        now = time.monotonic() if now is None else now
         if stream != self.stream:
-            self.stream, self.taken = stream, {}
+            self.stream, self.taken, self.missed = stream, {}, {}
         for port, command in wanted.items() if streaming else ():
-            if self.taken.get(port) != command and self.send(port, command):
+            tries, at = self.missed.get(port, (0, 0.0))
+            if self.taken.get(port) == command or (tries >= 5 and now - at < 60):
+                continue
+            if self.send(port, command):
                 self.taken[port] = command
+                self.missed.pop(port, None)
+            else:
+                self.missed[port] = (tries + 1, now)
 
 
 class RestartWatch:

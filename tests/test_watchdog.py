@@ -1019,6 +1019,17 @@ def test_a_mute_pressed_while_the_stream_starts_is_not_lost():
     assert sent[-1] == (5555, "volume@mic volume 0.000") and len(sent) == 6       # and again for a new stream
 
 
+def test_a_stream_that_never_listens_is_not_asked_every_two_seconds():
+    from ezcam.watchdog import ControlsWatch
+    asked = []
+    c = ControlsWatch(send=lambda port, command: asked.append(command) and False)
+    for now in range(0, 600, 2):
+        c.update("start 1", True, {5555: "a"}, now=now)
+    assert 12 <= len(asked) <= 16                                       # five times at once, then once a minute
+    c.update("start 2", True, {5555: "a"}, now=601)
+    assert len(asked) <= 17 and asked[-1] == "a"
+
+
 def test_the_loop_checks_what_was_pressed(monkeypatch, tmp_path):
     import json
 
