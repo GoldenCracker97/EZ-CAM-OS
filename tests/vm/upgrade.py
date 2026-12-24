@@ -10,6 +10,7 @@ EZCAM_VM_PORTS to run it beside another one.
 import functools
 import http.server
 import json
+import re
 import ssl
 import subprocess
 import sys
@@ -98,14 +99,6 @@ def install(version):
     check(f"the box runs {version} and accepted it", wait(runs(version), 20), (ask("/api/update"), ask("/api/logs?view=timeline")))
 
 
-def kept():
-    """What must be the same before and after."""
-    s = ask("/api/status") or {}
-    files = [f["name"] for r in (ask("/api/recordings") or {}).get("streams", []) for f in r.get("files", [r]) if "name" in f] \
-        if isinstance(ask("/api/recordings"), dict) else []
-    return s.get("settings", {}), files
-
-
 def main() -> int:
     old = release_in(Path(sys.argv[1]).resolve())
     new = release_in(NEW)
@@ -116,14 +109,13 @@ def main() -> int:
     try:
         serve(new[0], [*new[1:], (NEW / "SHA256SUMS").resolve()])
         check(f"{old[0]} starts", wait(runs(old[0]), 8), ask("/api/update"))
-        changes = {"video_bitrate_mbps": 7, "recording_mode": "always", "theme": "halloween", "audio_delay_ms": 120, "logo_corner": "top-left"}
+        changes = {"video_bitrate_mbps": 7, "recording_mode": "always", "theme": "orange-black", "audio_delay_ms": 120, "logo_corner": "top-left"}
         now = (ask("/api/status") or {}).get("settings", {})
         answer = ask("/api/settings", {k: v for k, v in changes.items() if k in now})
         check("settings are changed on its page", isinstance(answer, dict) and answer.get("ok"), answer)
-        print("     recordings:", json.dumps(ask("/api/recordings"))[:300])
         time.sleep(100 * min(dev.SLOW, 2))
         before = ask("/api/status")["settings"], json.dumps(ask("/api/recordings"))
-        names = sorted(set(__import__("re").findall(r"\d{4}-\d\d-\d\d_[\d-]+\.mp4", before[1])))
+        names = sorted(set(re.findall(r"\d{4}-\d\d-\d\d_[\d-]+\.mp4", before[1])))
         check("it has recordings", names, before[1])
 
         def same(where):

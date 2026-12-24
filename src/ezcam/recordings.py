@@ -186,8 +186,9 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
 
 def disk_usage(folder: Path = RECORDINGS_DIR, disk=shutil.disk_usage) -> dict:
     """The data partition's space and how much of it the recordings use, in bytes."""
+    there = next((f for f in (folder, *folder.parents) if f.exists()), folder)      # made with the first recording
     try:
-        total, used, free = disk(folder if folder.exists() else folder.parent)
+        total, used, free = disk(there)
     except OSError:
         total = used = free = 0
     size = 0

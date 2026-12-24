@@ -386,3 +386,10 @@ def test_a_recording_deleted_while_the_list_is_made(tmp_path, monkeypatch):
         return found
     monkeypatch.setattr(recordings, "_files", files)
     assert [f["name"] for f in list_recordings(tmp_path)] == ["2026-12-24_11-00-00-000000.mp4"]
+
+
+def test_the_storage_meter_works_before_the_first_recording(tmp_path):
+    # The stream server makes the folders with the first recording; until then a fresh box said "0 GB free".
+    asked = []
+    got = disk_usage(tmp_path / "recordings" / "camera", disk=lambda folder: asked.append(folder) or (100, 40, 60))
+    assert asked == [tmp_path] and got == {"total": 100, "used": 40, "free": 60, "recordings": 0}
