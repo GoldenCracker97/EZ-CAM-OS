@@ -1,6 +1,6 @@
 <div align="center">
 
-# EZ-RTSP-OS
+# EZ-CAM-OS
 
 **Turn a small mini PC into a plug-and-play camera box for live streaming.**<br>
 Plug in a camera and a mic, power it on, and Streamlabs or OBS picks up the picture and sound over your WiFi.
