@@ -616,3 +616,29 @@ def test_a_clock_set_right_after_power_on_is_no_quick_failure(monkeypatch, tmp_p
         wall[0] -= 3600
         up[0] += 3600
         assert runner.guard_hw_decode(HWDEC, path=state, cache=cache).mjpeg_hw_decode is True
+
+
+def test_a_dark_camera_is_not_blamed_on_the_decoder_or_the_extras(tmp_path, monkeypatch):
+    # Hung or switched off for a minute: afterwards the processor decoded its video, at 30 fps at most,
+    # and the second camera, logo and card were gone, all until the box restarted.
+    from ezcam.encoder import from_dict
+    state, cache, extras, dark = (tmp_path / n for n in ("hw", "encoder", "extras", "no-video"))
+    monkeypatch.setattr(runner, "NO_VIDEO", dark)
+    enc, t = HWDEC, 100.0
+    for _ in range(4):
+        enc = runner.guard_hw_decode(enc, now=t, path=state, cache=cache)
+        allowed = runner.guard_extras(True, now=t, path=extras)
+        runner.note_stream_start(enc.mjpeg_hw_decode, now=t, path=state)
+        runner.note_extras_start(allowed, now=t, path=extras)
+        t += 20
+    assert enc.mjpeg_hw_decode is False and allowed is False                  # the fourth start went without them ...
+    dark.touch()                                                              # ... and had no picture either
+    for _ in range(3):
+        enc = runner.guard_hw_decode(from_dict(read_json(cache, {})), now=t, path=state, cache=cache)
+        assert enc == HWDEC == from_dict(read_json(cache, {}))
+        assert runner.guard_extras(True, now=t, path=extras) is True
+        runner.note_stream_start(True, now=t, path=state)
+        runner.note_extras_start(True, now=t, path=extras)
+        t += 60
+    cannot = EncoderChoice("vaapi", "iHD", False)                             # a chip that never could stays as it is
+    assert runner.guard_hw_decode(cannot, now=t, path=tmp_path / "other", cache=cache) == cannot

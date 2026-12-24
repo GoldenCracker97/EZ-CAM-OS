@@ -266,6 +266,9 @@ def guard_extras(wanted: bool, now: float | None = None, path=None, deliberate: 
     if not wanted:
         return False
     path = EXTRAS_STATE if path is None else path
+    if NO_VIDEO.exists():                        # tried without them too: the camera itself sends nothing
+        write_json_atomic(path, {})
+        return True
     now = time.monotonic() if now is None else now
     state = read_json(path, {})
     if state.get("off"):
@@ -293,20 +296,27 @@ def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cac
 
     It passes its start-up check, but a camera's real video could still upset it. When
     streams with it stop within seconds of starting, three times in a row, it is turned
-    off until the box restarts.
+    off until the box restarts, or until it is clear that it was the camera (no picture without it either).
     """
-    if not enc.mjpeg_hw_decode:
-        return enc
     path = HWDECODE_STATE if path is None else path
     cache = ENCODER_CACHE if cache is None else cache
-    now = time.monotonic() if now is None else now
     state = read_json(path, {})
+    if NO_VIDEO.exists():
+        if state.get("off"):
+            enc = replace(enc, mjpeg_hw_decode=True)
+            write_json_atomic(cache, to_dict(enc))
+        write_json_atomic(path, {})
+        return enc
+    if not enc.mjpeg_hw_decode:
+        return enc
+    now = time.monotonic() if now is None else now
     fails = _quick_fails(state, now, deliberate)
     write_json_atomic(path, {"quick_fails": fails, "last_start": None})
     if fails < QUICK_FAILS_ALLOWED:
         return enc
     enc = replace(enc, mjpeg_hw_decode=False)
     write_json_atomic(cache, to_dict(enc))
+    write_json_atomic(path, {"off": True})
     event("Hardware JPEG decoding kept failing; the processor decodes the camera's video until the box "
           "restarts", "warning")
     return enc

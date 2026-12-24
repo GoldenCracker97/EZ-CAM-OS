@@ -52,32 +52,35 @@ class StallDetector:
 
     def _reset(self) -> None:
         self.grace_start: float | None = None
-        self.last_bytes: int | None = None
-        self.last_change = 0.0
+        self.seen: dict[str, tuple[int | None, float]] = {}       # each sign of life, and when it last moved on
         self.started = None
 
-    def update(self, now: float, camera_present: bool, bytes_received: int | None, started=None) -> bool:
+    def update(self, now: float, camera_present: bool, bytes_received: int | None, started=None,
+               frames: int | None = None) -> bool:
         """started: changes at each stream start (the stream runner's state time); a new start
-        gets the full grace again, so a restart is never mistaken for a stall."""
+        gets the full grace again, so a restart is never mistaken for a stall.
+        frames: FFmpeg's own count, None while it says nothing. The data alone doesn't tell: when
+        the camera hangs, the sound goes on."""
         if not camera_present:
             self._reset()
             return False
         if started != self.started:
             self._reset()
             self.started = started
+        signs = {"data": bytes_received, "frames": frames}
         if self.grace_start is None:
             self.grace_start = now
-            self.last_change = now
-            self.last_bytes = bytes_received
+            self.seen = {name: (value, now) for name, value in signs.items()}
             return False
-        # Any change is progress: MediaMTX restarts the counter at 0 when a new publisher connects.
-        if bytes_received is not None and bytes_received != self.last_bytes:
-            self.last_bytes = bytes_received
-            self.last_change = now
-        if now - self.grace_start >= self.grace_s and now - self.last_change > self.stall_s:
+        # Any change is progress: both counts start at 0 again with the stream.
+        for name, value in signs.items():
+            if value != self.seen[name][0] and value is not None or (name == "frames" and value is None):
+                self.seen[name] = (value, now)
+        still_since = min(at for _, at in self.seen.values())
+        if now - self.grace_start >= self.grace_s and now - still_since > self.stall_s:
             self._reset()
             self.grace_start = now
-            self.last_change = now
+            self.seen = {name: (value, now) for name, value in signs.items()}
             return True
         return False
 
@@ -95,7 +98,8 @@ class NoVideo:
     LOUD = 3
 
     def __init__(self):
-        self.tries, self.since, self.before = 0, 0.0, None
+        self.tries, self.since = 0, 0.0
+        self.before: tuple[int | None, int | None] = (None, None)
 
     @property
     def quiet(self) -> bool:
@@ -123,10 +127,11 @@ class NoVideo:
         was_quiet, self.tries = self.quiet, 0
         return (f"The camera sends video again after {duration(now - self.since)}", "info") if was_quiet else None
 
-    def look(self, now: float, received: int | None) -> tuple[str, str] | None:
-        """received: the stream server's byte count, which only grows once there is a picture."""
-        flows = received is not None and self.before is not None and received > self.before
-        self.before = received
+    def look(self, now: float, received: int | None, frames: int | None = None) -> tuple[str, str] | None:
+        """received: the stream server's byte count; frames: FFmpeg's count, if it reports."""
+        data, count = self.before
+        flows = received is not None and data is not None and received > data and (frames is None or frames != count)
+        self.before = received, frames
         return self.video(now) if flows and self.tries else None
 
 
@@ -268,7 +273,7 @@ class CodecGuard:
         fps = (stream or {}).get("camera_fps")
         bad = (codec == "hevc" and bool((stream or {}).get("stutter"))
                and isinstance(fps, (int, float)) and isinstance(expected_fps, (int, float))
-               and fps < expected_fps * self.share)
+               and 0 < fps < expected_fps * self.share)           # none at all is the camera's fault
         if not bad:
             self.since = None
             return False
@@ -807,11 +812,13 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         event(line)
     safe.run("stream server watch", watch_server, server, info is not None)
     no_video = no_video or NoVideo()
-    line = no_video.look(time.monotonic(), received)
+    frames = listener.frames() if listener is not None else None
+    line = no_video.look(time.monotonic(), received, frames)
     if line:
         event(*line)
     detector.stall_s = no_video.stall_s
-    if not paused and detector.update(time.monotonic(), camera is not None, received, started=state.get("updated_at")):
+    if not paused and detector.update(time.monotonic(), camera is not None, received, started=state.get("updated_at"),
+                                      frames=frames):
         line = no_video.stalled(time.monotonic())
         if line:
             event(*line)

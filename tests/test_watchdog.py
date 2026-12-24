@@ -494,7 +494,7 @@ def test_one_pass_survives_failing_jobs_and_still_checks_for_stalls(monkeypatch,
     class Detector:
         stall_s = 20
 
-        def update(self, now, has_camera, received, started=None):
+        def update(self, now, has_camera, received, started=None, frames=None):
             seen.append(received)
             return False
 
@@ -836,7 +836,7 @@ def _pass(monkeypatch, tmp_path, **more):
     monkeypatch.setattr(wd, "NO_VIDEO", tmp_path / "no-video")
     monkeypatch.setattr(wd, "VIEWER_SEEN", tmp_path / "seen")
     (tmp_path / "pipeline.json").write_text(json.dumps({"status": "starting", "updated_at": 1.0, "camera": {"fps": 60.0}}))
-    wd._loop_once(wd.Safely(), more.pop("detector", wd.StallDetector()), wd.HealthReporter(), None, wd.ViewerWatch(),
+    wd._loop_once(wd.Safely(), more.pop("detector", wd.StallDetector()), wd.HealthReporter(), more.pop("listener", None), wd.ViewerWatch(),
                   wd.DeviceWatch(), wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(),
                   wd.RecordingControl(lambda: None, lambda on: True), wd.TwitchRunner(run=lambda *a, **k: None),
                   wd.AudioLevels(), wd.RestartWatch(), 0.0, 0.0, None, False, 0.0, **more)
@@ -897,3 +897,58 @@ def test_services_say_that_they_work(tmp_path):
         s.settimeout(2)
         assert ping({"NOTIFY_SOCKET": path}) is True and s.recv(100) == b"WATCHDOG=1"
     assert ping({"NOTIFY_SOCKET": str(tmp_path / "gone")}) is False
+
+
+# ---------- a camera that hangs while the sound goes on ----------
+
+def test_a_camera_that_hangs_while_the_sound_goes_on_is_noticed():
+    # Its data kept coming (the sound's), so the box never restarted it: dark until someone looked.
+    d = StallDetector()
+    assert not any(d.update(t, True, t * 1000, frames=t * 30) for t in range(0, 40, 2))
+    assert [t for t in range(40, 60, 2) if d.update(t, True, t * 1000, frames=38 * 30)] == [50]
+
+
+def test_both_signs_must_move_on_and_a_silent_ffmpeg_is_judged_by_its_data():
+    d = StallDetector()
+    assert [t for t in range(0, 18, 2) if d.update(t, True, 5000, frames=t * 30)] == [16]     # counted, but nothing arrives
+    d = StallDetector()
+    assert not any(d.update(t, True, t * 1000) for t in range(0, 100, 2))
+    assert not any(d.update(t, True, t * 1000, frames=None if t % 8 else 77) for t in range(100, 200, 2))
+
+
+def test_the_loop_restarts_a_hanging_camera(monkeypatch, tmp_path):
+    import ezcam.watchdog as wd
+
+    class Reports:
+        count = 100
+
+        def frames(self):
+            return self.count
+
+        def wait(self, s):
+            return None
+    now, detector, reports = [1000.0], StallDetector(), Reports()
+    monkeypatch.setattr(wd.time, "monotonic", lambda: now[0])
+    ran = []
+    for n in range(30):
+        now[0] += 2
+        reports.count += 60 if n < 15 else 0
+        ran.append(RESTART_STREAM in _pass(monkeypatch, tmp_path, detector=detector, listener=reports,
+                                           fetch_path_info={"bytesReceived": n * 9000, "ready": True})[0])
+    assert True not in ran[:19] and ran[20]
+
+
+def test_video_is_back_only_with_new_frames():
+    from ezcam.watchdog import NoVideo
+    n = NoVideo()
+    for t in range(4):
+        n.stalled(t)
+    assert n.look(10, 1000, frames=50) is None and n.look(12, 2000, frames=50) is None and n.quiet
+    assert "sends video again" in n.look(14, 3000, frames=80)[0]
+
+
+def test_codec_guard_does_not_blame_hevc_for_a_dark_camera():
+    from ezcam.watchdog import CodecGuard
+    g = CodecGuard()
+    dark = {"stutter": True, "camera_fps": 0.0}
+    assert not any(g.feed(t, dark, "hevc", 60) for t in range(0, 120, 5))

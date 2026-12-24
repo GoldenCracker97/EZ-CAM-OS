@@ -4,6 +4,7 @@
     tests/vm/dev.py              boot, copy the source in, run the USB plug test
     tests/vm/dev.py --keep       the same, and leave the VM running for more (see --run)
     tests/vm/dev.py --run CMD    copy the source into the running VM again and run CMD there as root
+    tests/vm/dev.py --look CMD   only run CMD there: nothing is copied or restarted
     tests/vm/dev.py --stop       stop it
     tests/vm/dev.py --break [WAYS]   break the running VM on purpose (tests/vm/break_it.py) and see it mend itself
     tests/vm/dev.py --power-cut N    pull its plug N times while it writes, and check what is left
@@ -167,12 +168,19 @@ def root(ssh, command: str, data: bytes = b"") -> int:
 
 
 def copy_source(ssh, source: Path = ROOT) -> None:
-    """The Python code, the units, the udev rules and the tests for the VM."""
+    """The Python code, the units, the udev rules, the stream server if it is another version, and the tests for the VM."""
+    server = ROOT / "os/system/mkosi.extra/usr/local/bin/mediamtx"
+    version = server.with_name("mediamtx.version")
+    if version.exists() and root(ssh, "cat - | cmp -s - /usr/local/bin/mediamtx.version", version.read_bytes()):
+        root(ssh, "cat > /usr/local/bin/mediamtx.new && chmod 755 /usr/local/bin/mediamtx.new && "
+                  "mv /usr/local/bin/mediamtx.new /usr/local/bin/mediamtx", server.read_bytes())
+        root(ssh, "cat > /usr/local/bin/mediamtx.version", version.read_bytes())
+        print(f"==> with the stream server {version.read_text().strip()}", flush=True)
     buf = io.BytesIO()
     clean = lambda t: None if "__pycache__" in t.name or t.name.endswith(("mediamtx", "build.json")) else t
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         tar.add(source / "src/ezcam", "usr/lib/python3/dist-packages/ezcam", filter=clean)
-        for part in ("usr/lib/systemd/system", "usr/lib/udev/rules.d"):
+        for part in ("usr/lib/systemd/system", "usr/lib/udev/rules.d", "usr/lib/ezcam"):
             tar.add(source / "os/system/mkosi.extra" / part, part, filter=clean)
         for script in ("usb_plug.py", "break_it.py", "power_cut.py", "wifi_test.py", "sticks.py"):
             tar.add(ROOT / "tests/vm" / script, f"run/{script}")
@@ -206,6 +214,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--run")
+    ap.add_argument("--look", metavar="CMD")
     ap.add_argument("--stop", action="store_true")
     ap.add_argument("--break", dest="ways", nargs="*")
     ap.add_argument("--power-cut", type=int, metavar="N")
@@ -218,6 +227,8 @@ def main() -> int:
     if a.plug:
         plug(a.plug)
         return 0
+    if a.look:
+        return root(connect(60), a.look)
     if a.power_cut:
         if not (WORK / "pid").exists():
             start()

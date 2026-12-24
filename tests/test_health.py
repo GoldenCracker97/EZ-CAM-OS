@@ -282,3 +282,26 @@ def test_a_webcam_warming_up_is_no_stutter_but_a_slow_one_is():
             out += mon.feed(5.0 * i, {"frame": 300 * i, "dup": repeated * i, "drop": 0}, 60)
         assert bool(out) is alert, repeated
         assert not alert or "camera delivered 56.4 of 60 fps" in out[0]
+
+
+def test_the_count_of_frames_is_known_only_while_ffmpeg_reports():
+    listener = ProgressListener(port=0)
+    try:
+        assert listener.frames() is None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
+            tx.sendto(BLOCK.encode(), ("127.0.0.1", listener.port))
+            listener.wait(0.2)
+            assert listener.frames() == 76
+            tx.sendto(BLOCK.replace("frame=76", "frame=90").encode(), ("127.0.0.1", listener.port))
+            assert listener.wait(0.2) is None and listener.frames() == 90      # too soon for the stutter report, not for this
+        import time
+        assert listener.frames(now=time.monotonic() + 6) is None
+    finally:
+        listener.close()
+
+
+def test_no_picture_at_all_is_no_stutter():
+    mon = HealthMonitor()
+    mon.feed(0, sample(0))
+    mon.feed(20, sample(1200), expected_fps=60)
+    assert mon.feed(25, sample(1200), expected_fps=60) == [] and mon.latest["stutter"] is False
