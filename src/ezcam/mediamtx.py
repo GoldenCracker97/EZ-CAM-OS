@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .events import event
 from .config import Config, load_saved
-from .paths import MEDIAMTX_API, MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
+from .paths import MEDIAMTX_API, MEDIAMTX_CONFIG, SAVED_CONFIG
 from .tls import box_addresses, ensure_certificate, tls_dir  # noqa: F401  (also used by tests)
 
 log = logging.getLogger("ezcam.mediamtx")

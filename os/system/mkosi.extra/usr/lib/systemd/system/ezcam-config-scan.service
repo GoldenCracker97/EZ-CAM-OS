@@ -5,4 +5,6 @@ After=ezcam-config.service
 [Service]
 # Not sandboxed: mounts USB sticks and SD cards to read the settings.
 Type=oneshot
+# A stick can have several partitions (one from a Mac has two), each announced on its own: wait for all.
+ExecStartPre=-/usr/bin/udevadm settle --timeout=5
 ExecStart=/usr/bin/python3 -m ezcam.configsvc scan
