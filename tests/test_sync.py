@@ -163,3 +163,23 @@ def test_any_failure_ends_the_test_in_words(tmp_path, monkeypatch):
         raise RuntimeError("something odd")
     out = sync.run_measurement(Config(), EncoderChoice("software", None, False), tmp_path / "sync", tmp_path / "state.json", run=odd)
     assert out["state"] == "failed" and out["error"]
+
+
+def test_the_processor_measures_when_the_graphics_chip_will_not(tmp_path):
+    from ezcam.config import Config
+    from ezcam.encoder import EncoderChoice
+    from ezcam.sync import run_measurement
+    calls = []
+
+    def run(cmd, **k):
+        calls.append(cmd)
+        if "copy" in cmd:
+            (tmp_path / "clip.ts").write_bytes(b"clip")
+        elif "-hwaccel" not in cmd:                     # the chip wrote nothing; the processor does
+            frames = "".join(f"frame:{i} pts:{i} pts_time:{11 + i / 30:.3f}\nlavfi.signalstats.YAVG={235 if i % 30 < 3 else 16}\n" for i in range(3, 500))
+            beeps = "".join(f"frame:{i} pts:{i} pts_time:{11 + i / 100:.2f}\nlavfi.astats.Overall.RMS_level={-10 if 8 <= i % 100 < 13 else -70}\n" for i in range(1600))
+            (tmp_path / "video.txt").write_text(frames)
+            (tmp_path / "audio.txt").write_text(beeps)
+    out = run_measurement(Config(), EncoderChoice("vaapi", "iHD", True), folder=tmp_path, state=tmp_path / "s.json", run=run)
+    assert len(calls) == 3 and "-hwaccel" in calls[1] and "-hwaccel" not in calls[2]
+    assert out["state"] == "done" and abs(out["offset_ms"] - 80) <= 20

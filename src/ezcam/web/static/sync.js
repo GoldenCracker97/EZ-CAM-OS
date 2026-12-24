@@ -47,7 +47,7 @@ async function test() {
   await flashes(30);                          // the box records 30 s, then measures
   $("panel").style.visibility = "visible";
   $("result").textContent = "Working it out…";
-  for (let i = 0; i < 90; i++) {             // measuring the recording takes up to a minute
+  for (let i = 0; i < 180; i++) {            // measuring takes seconds on the graphics chip, longer on the processor
     const s = await (await fetch("/api/sync")).json();
     if (s.state === "done") {
       $("result").textContent = s.offset_ms < 0

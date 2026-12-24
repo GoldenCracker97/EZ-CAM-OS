@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 
 from .config import Config
-from .encoder import EncoderChoice
+from .encoder import SOFTWARE, EncoderChoice
 from .paths import PAGE_RUN_DIR, RENDER_NODE
 from .state import write_json_atomic
 from .twitch import source_url
@@ -125,6 +125,16 @@ def write_state(state: dict, path: Path = SYNC_STATE) -> None:
     write_json_atomic(path, state)
 
 
+def _measured(folder: Path) -> tuple[list, list]:
+    """What the measuring wrote: brightness and loudness over time; empty when it wrote nothing."""
+    def read(name):
+        try:
+            return parse_metadata((folder / name).read_text(errors="replace"))
+        except FileNotFoundError:
+            return []
+    return read("video.txt"), read("audio.txt")
+
+
 def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, state: Path = SYNC_STATE,
                     run=subprocess.run, current_ms: int | None = None) -> dict:
     """Record the stream for CAPTURE_S, then measure the recording. current_ms: the sound delay in
@@ -140,8 +150,13 @@ def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, st
         if not clip.exists():
             raise OSError("nothing was recorded")
         run(measure_command(cfg, enc, folder, clip), capture_output=True, timeout=180)
-        video = parse_metadata((folder / "video.txt").read_text(errors="replace"))
-        audio = parse_metadata((folder / "audio.txt").read_text(errors="replace"))
+        video, audio = _measured(folder)
+        if enc.kind == "vaapi" and not (video and audio):       # slower, but the chip may refuse this
+            log.info("The graphics chip did not measure the recording; the processor does")
+            run(measure_command(cfg, SOFTWARE, folder, clip), capture_output=True, timeout=180)
+            video, audio = _measured(folder)
+        if not (video and audio):
+            raise OSError("nothing was measured")
         result = analyse(video, audio, settle_s=SETTLE_S)
     except subprocess.TimeoutExpired:                # its text holds the command, password included
         result = {"offset_ms": None, "pairs": 0, "error": "The stream could not be read (it took too long)."}
