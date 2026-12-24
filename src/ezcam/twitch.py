@@ -38,7 +38,9 @@ def build_twitch_command(cfg: Config, enc: EncoderChoice, fps: float) -> list[st
                 "-bufsize", rate, "-g", gop, "-bf", "0", "-pix_fmt", "yuv420p"]
     # When the internet stalls, give up after seconds and connect again (the service restarts this).
     # Without a limit it waited on the dead connection for up to a quarter of an hour.
-    return cmd + ["-c:a", "copy", "-rw_timeout", "5000000", "-f", "flv", url]
+    # copyinkf: FFmpeg 7.1 doesn't mark sound from an RTSP stream as keyframes, and copying waits for the first
+    # one: no sound at all, and the picture held back for it.
+    return cmd + ["-c:a", "copy", "-copyinkf:a", "-rw_timeout", "5000000", "-f", "flv", url]
 
 
 def mask(text: str, key: str) -> str:

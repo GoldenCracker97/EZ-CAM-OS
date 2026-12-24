@@ -37,7 +37,7 @@ def capture_command(cfg: Config, clip: Path) -> list[str]:
     -t before -i limits the reading."""
     return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-rtsp_transport", "tcp",
             "-t", str(CAPTURE_S), "-i", source_url(cfg), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
-            "-f", "mpegts", str(clip)]
+            "-copyinkf:a", "-f", "mpegts", str(clip)]          # or FFmpeg 7.1 drops all the sound: see twitch.py
 
 
 def measure_command(cfg: Config, enc: EncoderChoice, folder: Path, source: Path) -> list[str]:
