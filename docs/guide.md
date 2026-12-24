@@ -101,7 +101,7 @@ Changing the resolution, format or the **Quality** slider makes it **Custom**; t
 
 All off by default, under **Settings → Extras**:
 
-- **Second camera in a corner:** any other connected camera, in the corner and at the width you choose (720p at 30 fps at most, to save USB bandwidth and work). It needs its own USB port. This is the heaviest extra, so try it with your cameras and watch **Box health**.
+- **Second camera in a corner:** any other connected camera, in the corner and at the width you choose (720p at 30 fps at most, to save USB bandwidth and work). It needs its own USB port. With **Camera** on Automatic it is never the main picture, unless it is the only camera connected: then it stands in until the other one is back. This is the heaviest extra, so try it with your cameras and watch **Box health**.
 - **Logo:** upload a PNG (see-through parts stay see-through), pick a corner and a width.
 - **Be right back:** adds a button to the **Live** tab that switches the picture to a card and back at once, without restarting the stream. Upload your own card (PNG or JPEG) or use the plain one. The microphone stays on; mute it on the Live tab if you like.
 

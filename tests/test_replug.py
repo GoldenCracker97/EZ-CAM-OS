@@ -37,6 +37,8 @@ def running(camera=BRIO, kind="usb-mic", mic=AT, **more):
     ("second camera", running(pip=PIP, pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO], [AT], None),
     ("second camera", running(pip=PIP, pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO, C920], [AT], "1-1"),
     (None, running(pip=PIP, pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),
+    # The corner camera stood in while the main one was unplugged: the main one takes over again.
+    ("another camera", running(camera=C920), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),
     # Left out of the stream (switched off after failures, or no picture the box can use): plugging
     # anything restarted the stream each time, to no avail.
     (None, running(pip_seen=[C920.id, "7"]), {"pip_camera": C920.name}, [BRIO, C920], [AT], None),

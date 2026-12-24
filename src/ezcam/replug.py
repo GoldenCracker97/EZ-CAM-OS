@@ -26,7 +26,7 @@ def reason(state: dict, cfg: Config, cameras: list[Camera], mics: list[Mic], plu
     if state.get("status") != "starting":
         return None                                  # not streaming: the stream service looks for devices itself
     used = state.get("camera") or {}
-    camera = select_camera(cameras, cfg.camera, used.get("id"))[0]
+    camera = select_camera(cameras, cfg.camera, used.get("id"), cfg.pip_camera)[0]
     if camera is None or camera.id != used.get("id"):
         return "another camera is to be used" if camera else "the camera is gone"
     if camera.dev != used.get("dev") or plugged(camera.usb_path) != used.get("plug"):

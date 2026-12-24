@@ -1,5 +1,6 @@
 from ezcam.devices import (
     AudioSource,
+    Camera,
     choose_audio,
     list_cameras,
     list_mics,
@@ -227,3 +228,24 @@ def test_control_characters_in_a_device_name_are_left_out(tmp_path):
     from ezcam.devices import _read
     (tmp_path / "name").write_bytes(b"USB\x07 Camera\x00\n")
     assert _read(tmp_path / "name") == "USB Camera"
+
+
+# ---------- the camera chosen for the corner is not the main one ----------
+
+def test_automatic_leaves_the_corner_camera_for_the_corner():
+    brio = Camera("046d:085e@2-4", "Logitech BRIO", "/dev/video0", "webcam", "2-4", "046d", "085e")
+    c920 = Camera("046d:082d@1-1", "HD Pro Webcam C920", "/dev/video4", "webcam", "1-1", "046d", "082d")
+    twin = Camera("046d:082d@1-2", "HD Pro Webcam C920", "/dev/video6", "webcam", "1-2", "046d", "082d")
+    link = Camera("0fd9:0066@2-1", "Cam Link 4K", "/dev/video8", "camlink", "2-1", "0fd9", "0066")
+
+    def pick(cameras, setting="auto", in_use=None, corner=""):
+        return select_camera(cameras, setting, in_use, corner)[0]
+    assert pick([brio, c920]) is brio
+    assert pick([brio, c920], corner="logitech brio") is c920
+    assert pick([brio, c920], in_use=brio.id, corner=brio.name) is c920          # chosen while it was the main one
+    assert pick([brio, c920], in_use=c920.id, corner=c920.name) is brio          # it only stood in for the main one
+    assert pick([c920], corner=c920.name) is c920                                # the only one: better than no picture
+    assert pick([c920, twin], corner=c920.name) is c920                          # two of a kind: one for each
+    assert pick([link, c920], corner=link.name) is c920
+    assert pick([brio, c920], "Logitech BRIO", corner=brio.name) is brio         # chosen by name: that is what counts
+    assert pick([brio, c920], "Gone", corner=brio.name) is c920

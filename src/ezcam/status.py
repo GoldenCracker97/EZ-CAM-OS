@@ -195,6 +195,15 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     if restarts >= 4:
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "
                         "shows why.")
+    if pipeline.get("extras_off"):
+        warnings.append("The second camera, logo and Be right back card are off until the box restarts, because the "
+                        "stream kept stopping with them.")
+    elif cfg.pip_camera and pipeline.get("status") == "starting" and camera and not pipeline.get("pip"):
+        warnings.append(f"The second camera ({cfg.pip_camera}) " + (
+            "sends no picture the box can use, so the corner is empty." if pipeline.get("pip_seen") else
+            "is the main picture right now, so the corner is empty. Connect another camera, or choose a different "
+            "one for the corner under Settings, Extras." if camera.get("name", "").lower() == cfg.pip_camera.lower() else
+            "isn't connected, so the corner is empty."))
     chip = CHIPS.get(pipeline.get("encoder_driver"), "Intel")
     pip = pipeline.get("pip") if isinstance(pipeline.get("pip"), dict) else None
     pip_label = f"{pip['name']}, {pip['width']}x{pip['height']} @ {pip['fps']:g} fps" if pip else None

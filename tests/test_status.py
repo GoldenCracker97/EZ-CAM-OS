@@ -338,3 +338,19 @@ def test_a_stream_twitch_refuses_is_a_warning_on_every_page():
         return summary(health=health_summary(snap, now=1000.0))["warnings"]
     assert any("not live on Twitch" in w for w in shown(True))
     assert not any("Twitch" in w for w in shown(False))
+
+
+def test_an_empty_corner_is_explained():
+    cfg, name = Config(pip_camera="HD Pro Webcam C920"), "HD Pro Webcam C920"
+    running = dict(PIPE_CAMLINK, status="starting", extras_off=False, pip_seen=None)
+
+    def said(**state):
+        return [w for w in summary(dict(running, **state), cfg=cfg)["warnings"] if "corner" in w or "Be right back" in w]
+    assert said() == [f"The second camera ({name}) isn't connected, so the corner is empty."]
+    main = dict(running["camera"], name=name)
+    assert len(said(camera=main)) == 1 and "is the main picture right now" in said(camera=main)[0]
+    assert "sends no picture the box can use" in said(pip_seen=["x", "3"])[0]
+    assert "off until the box restarts" in said(extras_off=True, pip_seen=["x", "3"])[0]
+    assert said(pip=PIP, pip_seen=["x", "3"]) == []
+    assert said(status="no_camera", camera=None) == []                    # nothing streams: that is said elsewhere
+    assert said(status="off") == []

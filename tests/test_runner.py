@@ -644,3 +644,15 @@ def test_a_dark_camera_is_not_blamed_on_the_decoder_or_the_extras(tmp_path, monk
     assert len(said) == 2 and all(line.startswith("It was the camera") for line in said)
     cannot = EncoderChoice("vaapi", "iHD", False)                             # a chip that never could stays as it is
     assert runner.guard_hw_decode(cannot, now=t, path=tmp_path / "other", cache=cache) == cannot
+
+
+def test_the_main_camera_is_never_the_one_chosen_for_the_corner():
+    brio = Camera("046d:085e@2-4", "Logitech BRIO", "/dev/video0", "webcam", "2-4", "046d", "085e")
+    p = plan_pipeline(Config(pip_camera=brio.name), [brio, WEBCAM], [], qm_both_sizes, VAAPI, want_extras=True)
+    assert p.state["camera"]["name"] == WEBCAM.name and p.state["pip"]["name"] == brio.name
+
+
+def test_plan_says_when_the_extras_are_switched_off():
+    assert _pip_plan(extras=False).state["extras_off"] is True
+    assert _pip_plan().state["extras_off"] is False
+    assert plan_pipeline(Config(), [CAMLINK], [], qm_camlink, VAAPI).state["extras_off"] is False

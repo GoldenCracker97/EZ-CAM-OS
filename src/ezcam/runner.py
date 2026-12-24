@@ -57,7 +57,7 @@ def plan_pipeline(
 ) -> PipelinePlan:
     """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
     in_use = in_use or {}                        # the camera and microphone of the last stream since the box started
-    camera, fallback = select_camera(cameras, cfg.camera, in_use.get("camera"))
+    camera, fallback = select_camera(cameras, cfg.camera, in_use.get("camera"), cfg.pip_camera)
     audio, audio_fallback = choose_audio(mics, camera, cameras, cfg.mic, in_use.get("mic"))
     state = {
         "camera": None,
@@ -79,6 +79,8 @@ def plan_pipeline(
         # HEVC was tried and the graphics chip could not keep up (the watchdog's CodecGuard)
         "codec_slow": bool(hevc_slow and cfg.video_codec == "hevc" and enc.kind == "vaapi" and enc.hevc),
         "decoder": None,
+        # Wanted, but switched off until the box restarts (see guard_extras)
+        "extras_off": wants_extras(cfg) and not want_extras,
         "status": "no_camera",
         "updated_at": time.time(),
     }
@@ -198,6 +200,10 @@ CPU_DECODE_MAX_FPS = 30  # JPEG video decoded by the processor
 EMERGENCY_FPS = 30      # without a hardware encoder: the most a processor can be trusted with
 QUICK_FAIL_S = 30        # a stream that stops sooner than this counts as a failed start
 QUICK_FAILS_ALLOWED = 3
+
+
+def wants_extras(cfg: Config) -> bool:
+    return bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
 
 
 def second_camera(cfg: Config, camera: Camera, cameras: list[Camera]) -> Camera | None:
@@ -378,9 +384,8 @@ def main() -> int:
             continue
         cfg = load_saved(SAVED_CONFIG).config
         enc = guard_hw_decode(_encoder(), deliberate=deliberate)
-        wanted = bool(cfg.pip_camera or cfg.logo_enabled or cfg.brb_enabled)
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
-                             want_extras=guard_extras(wanted, deliberate=deliberate),
+                             want_extras=guard_extras(wants_extras(cfg), deliberate=deliberate),
                              brb_on=bool(read_json(BRB_STATE, {}).get("on")),
                              hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate,
                              camera_audio_delay=saved_audio_delay, in_use=read_json(DEVICES_IN_USE, {}))
