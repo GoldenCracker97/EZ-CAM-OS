@@ -81,4 +81,14 @@ Queue(f.tmp / "workspace" / "queue.json").save([{
     "settings": {"preset": "archive", "resolution": "720p30", "codec": "hevc", "mbps": 2.5},
     "delete_originals": False, "output": "2026-12-20_1000-1009_archive.mp4", "size": 190_000_000,
     "estimate_bytes": 196_000_000, "error": None, "left_s": 0}])
-create_app(f).run(port=port)
+app = create_app(f)
+
+
+@app.get("/sample/version/<version>")
+def set_version(version):
+    """For the checks: as if the box had been updated."""
+    f.version = lambda: version
+    return "ok"
+
+
+app.run(port=port)

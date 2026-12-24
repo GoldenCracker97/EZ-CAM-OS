@@ -14,10 +14,18 @@ for (const a of document.querySelectorAll(".switch-view a, .view-note a")) {
 
 // While you're live the box refuses a disruptive change until the page has asked: it answers 409
 // with what the change would do; ask, and send it again with confirm_live.
-const rawFetch = window.fetch.bind(window);
+//
+// Every request gives up after a while. When the WiFi dropped, requests without a limit piled up for
+// minutes, and all of them reached the box at once when it was back.
+const browserFetch = window.fetch.bind(window);
+function rawFetch(url, opts = {}) {
+  const long = (opts.method || "GET") !== "GET" || /^\/api\/(logs|report)/.test(url);
+  const c = new AbortController(), t = setTimeout(() => c.abort(), long ? 90000 : 10000);
+  return browserFetch(url, Object.assign({signal: c.signal}, opts)).finally(() => clearTimeout(t));
+}
 window.fetch = async (url, opts = {}) => {
   const res = await rawFetch(url, opts);
-  if (res.status !== 409 || !opts || opts.method !== "POST") return res;
+  if (res.status !== 409 || !["POST", "DELETE"].includes(opts.method)) return res;
   let j;
   try { j = await res.clone().json(); } catch (e) { return res; }
   if (!j || !j.confirm) return res;
@@ -25,12 +33,29 @@ window.fetch = async (url, opts = {}) => {
     return new Response(JSON.stringify({ok: false, error: "Not changed: you're live."}),
                         {status: 409, headers: {"Content-Type": "application/json"}});
   }
+  if (opts.method === "DELETE" || (opts.body && typeof opts.body !== "string")) {      // a picture, or nothing at all
+    return rawFetch(url + (url.includes("?") ? "&" : "?") + "confirm_live=1", opts);
+  }
   let body = {};
   try { body = opts.body ? JSON.parse(opts.body) : {}; } catch (e) { return res; }
   body.confirm_live = true;
   const headers = Object.assign({}, opts.headers || {}, {"Content-Type": "application/json"});
   return rawFetch(url, Object.assign({}, opts, {headers, body: JSON.stringify(body)}));
 };
+// What this browser remembers about the page. Where that is switched off, it simply forgets.
+const kept = (name) => { try { return localStorage.getItem(name); } catch (e) { return null; } };
+const keep = (name, value) => { try { localStorage.setItem(name, value); } catch (e) { /* not kept */ } };
+
+// What a tab shows is loaded when it is opened and again while it stays open; never in the background,
+// where it would only take processor time from the stream.
+const WATCHED = [];
+function keepFresh(tabs, load, every) { WATCHED.push({tabs, load, every, at: 0}); freshen(); }
+function freshen() {
+  const tab = document.body.dataset.tab, now = Date.now();
+  if (document.hidden) return;
+  for (const w of WATCHED) if (w.tabs.includes(tab) && now - w.at >= w.every) { w.at = now; w.load(); }
+}
+setInterval(freshen, 1000);
 const PHONE = document.body.dataset.view === "phone";
 let loadedSettings = null;   // what the box has saved
 let lastDevices = null;      // the device names from the last status, to notice plugging
@@ -65,6 +90,7 @@ function showTab(name, remember = true) {
   if (document.body.dataset.place !== place) scrollTo(0, 0);       // a new tab or topic starts at its top
   document.body.dataset.place = place;
   document.body.dataset.tab = t0;
+  freshen();
   if (typeof previewTick === "function" && window.lastStatus) previewTick();
   setTimeout(() => { if (window.placeAllBubbles) placeAllBubbles(); }, 50);
   if (t0 === "settings" && card === "camera") loadCameraControls();
@@ -110,103 +136,142 @@ function fmtUptime(s) {
   return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`;
 }
 
-async function refresh() {
+// The box's status, every 2 seconds. One question at a time: asked for while one is under way, the
+// next follows it, so an old answer never comes after a new one.
+let current = null, savedAt = 0;            // savedAt: when the last save was done, on this page's clock
+const PAGE_VERSION = $("header_version").textContent.trim();
+function refresh() {
+  const next = (current || Promise.resolve()).then(askStatus);
+  current = next;
+  next.finally(() => { if (current === next) current = null; });
+  return next;
+}
+let tick = 0;
+setInterval(() => {
+  tick += 1;
+  if (!current && (!document.hidden || tick % 15 === 0)) refresh();       // in the background: every 30 seconds
+}, 2000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); freshen(); } });
+
+async function askStatus() {
+  const asked = performance.now();
+  let s;
   try {
-    const s = await (await fetch("/api/status")).json();
-    const devices = JSON.stringify(s.devices || {});
-    if (lastDevices !== null && devices !== lastDevices) {      // a camera or mic was plugged in or out
-      loadCameras().catch(() => {});
-      loadMics().catch(() => {});
-    }
-    lastDevices = devices;
-    window.lastStatus = s;
-    showBusy(s.workspace);
-    showLive(s);
-    const live = $("live");
-    live.textContent = s.camera_label;
-    live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
-    $("stream_url").textContent = s.stream_url || "";
-    $("rtsp_block").hidden = !s.stream_url;
-    $("srt_url").textContent = s.srt_url || "";
-    $("srt_row").hidden = $("srt_hint").hidden = !s.srt_url;
-    $("srt_note").textContent = s.srt_note || "";
-    $("srt_note").hidden = !s.srt_note;
-    $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
-    $("resolution").textContent = s.resolution || "–";
-    $("pip_label").hidden = $("pip_label_dt").hidden = !s.pip_label;
-    $("pip_label").textContent = s.pip_label || "";
-    const ph = s.health || {}, pipShown = Boolean(s.pip_label);
-    $("health_pip").hidden = $("health_pip_label").hidden = !pipShown;
-    if (pipShown) {
-      $("health_pip").textContent = ph.pip_fps == null ? "waiting for its first frames"
-        : `${ph.pip_fps.toFixed(1)} of ${ph.pip_expected_fps} per second`;
-      $("health_pip").classList.toggle("warn", ph.pip_fps != null && ph.pip_fps < 0.85 * ph.pip_expected_fps);
-    }
-    $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
-    if (s.version) $("header_version").textContent = s.version;   // stays right if the page is open across an update
-    $("encoder").textContent = s.encoder_label;
-    if (s.settings) {
-      $("card-brb").hidden = !s.settings.brb_enabled;
-      if ($("tile-brb")) $("tile-brb").hidden = $("card-brb").hidden;
-      brbOn = s.settings.brb_on;
-      $("brb_toggle").textContent = brbOn ? "Back to the camera" : "Show the Be Right Back card";
-      $("brb_toggle").classList.toggle("on", brbOn);
-      $("card-twitch-live").hidden = s.settings.twitch_mode === "off";
-      if ($("tile-twitch-live")) $("tile-twitch-live").hidden = $("card-twitch-live").hidden;
-      // The side menu lists only the cards that are shown (a switched-off card has nothing to jump to).
-      for (const a of document.querySelectorAll("[data-jump]")) {
-        const c = $("card-" + a.dataset.jump);
-        a.parentElement.hidden = Boolean(c && c.hidden);
-      }
-      $("twitch_state").textContent = s.twitch_label;
-      $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
-      $("twitch_stop").hidden = !s.twitch_live;
-    }
-    $("decoding").textContent = s.decode_label || "";
-    $("decoding").hidden = $("decoding_label").hidden = !s.decode_label;
-    $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
-    $("streamlabs").textContent = s.streamlabs_connected ? "Connected" : "Not connected";
-    $("wifi").textContent = s.network_label;
-    const src = s.config_source || {};
-    $("source").textContent = src.source === "usb" ? `USB stick / SD card${src.stick_label ? " (" + src.stick_label + ")" : ""}`
-      : src.source === "saved" ? "Saved on the box" : "Not set up yet";
-    $("uptime").textContent = fmtUptime(s.uptime_s);
-    const w = $("warnings");
-    w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
-    const h = s.health || {};
-    const frames = $("health_frames");
-    frames.textContent = h.camera_fps == null ? "–"
-      : `${h.camera_fps}${h.expected_fps ? " of " + h.expected_fps : ""} per second` + (h.stutter ? " (stuttering)" : "");
-    frames.className = h.stutter ? "bad" : "";
-    $("health_cpu").textContent = h.cpu_percent == null ? "–" : `${h.cpu_percent}%`;
-    $("health_temp").textContent = h.temp_c == null ? "–" : `${h.temp_c} °C`;
-    $("health_mem").textContent = h.mem_used_mb == null ? "–"
-      : `${(h.mem_used_mb / 1024).toFixed(1)} of ${(h.mem_total_mb / 1024).toFixed(1)} GB`;
-    const srt = h.srt;
-    $("health_srt").hidden = $("health_srt_label").hidden = !srt;
-    if (srt) {
-      $("health_srt").textContent = `${srt.viewers} viewer${srt.viewers === 1 ? "" : "s"}: ${srt.resent} packets resent `
-        + `in the last minute, ${srt.dropped} too late, ${srt.rtt_ms} ms round trip`;
-      $("health_srt").classList.toggle("warn", srt.dropped > 0);
-    }
-    const notes = s.security_notes || [];
-    $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
-    $("security_ok").hidden = notes.length > 0;
-    $("tab-settings").classList.toggle("attn", notes.length > 0);    // a dot: something is still open
-    const open = s.settings || {};
-    $("tile-stream").classList.toggle("attn", !open.stream_password_set || !open.stream_encryption);
-    $("tile-passwords").classList.toggle("attn", !open.web_password_set || Boolean(open.hotspot_password_default));
-    previewTick();
-    if (s.settings) takeSettings(s);
-    showSetup(s.setup);
-    showRecording(s.recording_now);
-    showKill(s);
-    if (window.EZ_PHONE) window.EZ_PHONE(s);
-  } catch (e) {
-    showRecording(null);                                     // unknown now: no light rather than old news
-    $("live").textContent = "Can't reach the box";
-    $("live").className = "pill pill-off";
+    const r = await fetch("/api/status");
+    if (r.status === 401 || r.status === 429) return noStatus(r.status === 429 ? "Locked for 5 minutes" : "Password needed: reload the page");
+    s = await r.json();
+  } catch (e) { return noStatus("Can't reach the box"); }
+  if (s.version && s.version !== PAGE_VERSION && !Object.keys(changes()).length && !saving
+      && sessionStorageOnce("ezcam_reloaded_for", s.version)) {            // the box was updated: get its new page
+    leaving = true;
+    location.reload();
+    return;
   }
+  try { showStatus(s, asked > savedAt); } catch (e) { console.error(e); }
+}
+function noStatus(text) {
+  showRecording(null);                                       // unknown now: no light rather than old news
+  $("live").textContent = text;
+  $("live").className = "pill pill-off";
+}
+function sessionStorageOnce(name, value) {
+  try {
+    if (sessionStorage.getItem(name) === value) return false;
+    sessionStorage.setItem(name, value);
+    return true;
+  } catch (e) { return false; }                              // it can't be told apart from a loop: leave it
+}
+
+function showStatus(s, settingsAreNew) {
+  const devices = JSON.stringify(s.devices || {});
+  if (lastDevices !== null && devices !== lastDevices) {      // a camera or mic was plugged in or out
+    loadCameras().catch(() => {});
+    loadMics().catch(() => {});
+  }
+  lastDevices = devices;
+  window.lastStatus = s;
+  showBusy(s.workspace);
+  showLive(s);
+  const live = $("live");
+  live.textContent = s.camera_label;
+  live.className = "pill " + (s.camera_status === "streaming" ? "pill-on" : "pill-off");
+  $("stream_url").textContent = s.stream_url || "";
+  $("rtsp_block").hidden = !s.stream_url;
+  $("srt_url").textContent = s.srt_url || "";
+  $("srt_row").hidden = $("srt_hint").hidden = !s.srt_url;
+  $("srt_note").textContent = s.srt_note || "";
+  $("srt_note").hidden = !s.srt_note;
+  $("camera").textContent = (s.camera_name || "None") + (s.camera_fallback_note ? ` (${s.camera_fallback_note})` : "");
+  $("resolution").textContent = s.resolution || "–";
+  $("pip_label").hidden = $("pip_label_dt").hidden = !s.pip_label;
+  $("pip_label").textContent = s.pip_label || "";
+  const ph = s.health || {}, pipShown = Boolean(s.pip_label);
+  $("health_pip").hidden = $("health_pip_label").hidden = !pipShown;
+  if (pipShown) {
+    $("health_pip").textContent = ph.pip_fps == null ? "waiting for its first frames"
+      : `${ph.pip_fps.toFixed(1)} of ${ph.pip_expected_fps} per second`;
+    $("health_pip").classList.toggle("warn", ph.pip_fps != null && ph.pip_fps < 0.85 * ph.pip_expected_fps);
+  }
+  $("audio").textContent = s.audio_label + (s.audio_fallback_note ? ` (${s.audio_fallback_note})` : "");
+  if (s.version) $("header_version").textContent = s.version;
+  $("encoder").textContent = s.encoder_label;
+  if (s.settings) {
+    $("card-brb").hidden = !s.settings.brb_enabled;
+    if ($("tile-brb")) $("tile-brb").hidden = $("card-brb").hidden;
+    brbOn = s.settings.brb_on;
+    $("brb_toggle").textContent = brbOn ? "Back to the camera" : "Show the Be Right Back card";
+    $("brb_toggle").classList.toggle("on", brbOn);
+    $("card-twitch-live").hidden = s.settings.twitch_mode === "off";
+    if ($("tile-twitch-live")) $("tile-twitch-live").hidden = $("card-twitch-live").hidden;
+    // The side menu lists only the cards that are shown (a switched-off card has nothing to jump to).
+    for (const a of document.querySelectorAll("[data-jump]")) {
+      const c = $("card-" + a.dataset.jump);
+      a.parentElement.hidden = Boolean(c && c.hidden);
+    }
+    $("twitch_state").textContent = s.twitch_label;
+    $("twitch_go").hidden = s.twitch_live || !["manual", "backup"].includes(s.settings.twitch_mode);
+    $("twitch_stop").hidden = !s.twitch_live;
+  }
+  $("decoding").textContent = s.decode_label || "";
+  $("decoding").hidden = $("decoding_label").hidden = !s.decode_label;
+  $("bitrate").textContent = s.bitrate_mbps == null ? "–" : `${s.bitrate_mbps} Mbps`;
+  $("streamlabs").textContent = s.streamlabs_connected ? "Connected" : "Not connected";
+  $("wifi").textContent = s.network_label;
+  const src = s.config_source || {};
+  $("source").textContent = src.source === "usb" ? `USB stick / SD card${src.stick_label ? " (" + src.stick_label + ")" : ""}`
+    : src.source === "saved" ? "Saved on the box" : "Not set up yet";
+  $("uptime").textContent = fmtUptime(s.uptime_s);
+  const w = $("warnings");
+  w.replaceChildren(...(s.warnings || []).map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+  const h = s.health || {};
+  const frames = $("health_frames");
+  frames.textContent = h.camera_fps == null ? "–"
+    : `${h.camera_fps}${h.expected_fps ? " of " + h.expected_fps : ""} per second` + (h.stutter ? " (stuttering)" : "");
+  frames.className = h.stutter ? "bad" : "";
+  $("health_cpu").textContent = h.cpu_percent == null ? "–" : `${h.cpu_percent}%`;
+  $("health_temp").textContent = h.temp_c == null ? "–" : `${h.temp_c} °C`;
+  $("health_mem").textContent = h.mem_used_mb == null ? "–"
+    : `${(h.mem_used_mb / 1024).toFixed(1)} of ${(h.mem_total_mb / 1024).toFixed(1)} GB`;
+  const srt = h.srt;
+  $("health_srt").hidden = $("health_srt_label").hidden = !srt;
+  if (srt) {
+    $("health_srt").textContent = `${srt.viewers} viewer${srt.viewers === 1 ? "" : "s"}: ${srt.resent} packets resent `
+      + `in the last minute, ${srt.dropped} too late, ${srt.rtt_ms} ms round trip`;
+    $("health_srt").classList.toggle("warn", srt.dropped > 0);
+  }
+  const notes = s.security_notes || [];
+  $("security").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), {textContent: t})));
+  $("security_ok").hidden = notes.length > 0;
+  $("tab-settings").classList.toggle("attn", notes.length > 0);    // a dot: something is still open
+  const open = s.settings || {};
+  $("tile-stream").classList.toggle("attn", !open.stream_password_set || !open.stream_encryption);
+  $("tile-passwords").classList.toggle("attn", !open.web_password_set || Boolean(open.hotspot_password_default));
+  previewTick();
+  if (s.settings && settingsAreNew) takeSettings(s);      // not an answer from before the last save
+  showSetup(s.setup);
+  showRecording(s.recording_now);
+  showKill(s);
+  if (window.EZ_PHONE) window.EZ_PHONE(s);
 }
 
 async function loadCameras() {
@@ -248,19 +313,40 @@ async function loadMics() {
 // Copy gives the full address with the real stream password inside (converted, so its symbols
 // can't confuse the address); the page itself only ever shows the word PASSWORD.
 async function realAddress(kind) {
-  try {
-    const r = await (await fetch("/api/stream-address", {cache: "no-store"})).json();
-    return r[kind] || null;
-  } catch (e) { return null; }
+  const r = await (await fetch("/api/stream-address", {cache: "no-store"})).json();
+  if (!r[kind]) throw new Error("no address");
+  return r[kind];
+}
+function copyOldWay(text) {
+  const box = Object.assign(document.createElement("textarea"), {value: text, readOnly: true});
+  box.style.cssText = "position: fixed; top: 0; opacity: 0;";
+  document.body.append(box);
+  box.select();
+  box.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { /* not allowed */ }
+  box.remove();
+  return ok;
 }
 function copyButton(button, source) {
   $(button).addEventListener("click", async () => {
-    const text = (await realAddress(source === "srt_url" ? "srt" : "rtsp")) || $(source).textContent;
-    try { await navigator.clipboard.writeText(text); } catch (e) {
-      const r = document.createRange(); r.selectNode($(source));
-      getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+    const real = realAddress(source === "srt_url" ? "srt" : "rtsp");
+    const piece = real.then((t) => new Blob([t], {type: "text/plain"}));
+    piece.catch(() => {});                                   // said below
+    let said = "Copied";
+    try {
+      // Safari lets a page copy only right after the tap: it gets the promise of the address, not the
+      // address, which has to come from the box first.
+      await navigator.clipboard.write([new ClipboardItem({"text/plain": piece})]);
+    } catch (e) {
+      try {
+        const text = await real;
+        try { await navigator.clipboard.writeText(text); } catch (e2) {
+          if (!copyOldWay(text)) prompt("Copy this address:", text);
+        }
+      } catch (e3) { said = "Not copied"; }                // no answer: never the text with the word PASSWORD in it
     }
-    $(button).textContent = "Copied";
+    $(button).textContent = said;
     setTimeout(() => ($(button).textContent = "Copy"), 1500);
   });
 }
@@ -279,10 +365,12 @@ async function loadReport() {
     $("report").tBodies[0].replaceChildren(Object.assign(document.createElement("tr"), {textContent: "Could not be loaded."}));
   }
 }
-loadReport();
-setInterval(loadReport, 60000);
+keepFresh(["system"], loadReport, 60000);
 
 function gb(bytes) { return (bytes / 1e9).toFixed(bytes < 10e9 ? 1 : 0) + " GB"; }
+
+// Everywhere in this browser's own time (the box's clock is on UTC).
+const when = (ts) => new Date(ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
 
 async function loadRecordings() {
   try {
@@ -327,16 +415,16 @@ async function loadRecordings() {
     const rows = r.files.map((f) => {
       const tr = document.createElement("tr");
       const link = Object.assign(document.createElement("a"), {href: "/recordings/" + f.name, textContent: "Download", download: ""});
-      const when = tr.appendChild(Object.assign(document.createElement("td"), {textContent: f.start + (f.current ? " (recording now)" : "")}));
-      if (f.live) when.append(" ", Object.assign(document.createElement("span"), {className: "badge live", textContent: "Live"}));
-      if (f.saved_in) when.append(" ", Object.assign(document.createElement("span"), {className: "badge", textContent: "in " + f.saved_in}));
+      const cell1 = tr.appendChild(Object.assign(document.createElement("td"), {textContent: when(f.start_ts) + (f.current ? " (recording now)" : "")}));
+      if (f.live) cell1.append(" ", Object.assign(document.createElement("span"), {className: "badge live", textContent: "Live"}));
+      if (f.saved_in) cell1.append(" ", Object.assign(document.createElement("span"), {className: "badge", textContent: "in " + f.saved_in}));
       tr.appendChild(Object.assign(document.createElement("td"), {textContent: gb(f.size)}));
       const cell = tr.appendChild(document.createElement("td"));
       cell.className = "actions";
       cell.appendChild(link);
       if (!f.current) {                                   // the file being written can't be deleted
         const del = Object.assign(document.createElement("button"), {type: "button", className: "quiet small", textContent: "Delete"});
-        del.addEventListener("click", () => deleteRecordings({names: [f.name]}, `Delete the recording from ${f.start}?`));
+        del.addEventListener("click", () => deleteRecordings({names: [f.name]}, `Delete the recording from ${when(f.start_ts)}?`));
         cell.appendChild(del);
       }
       return tr;
@@ -351,8 +439,7 @@ async function loadRecordings() {
     $("storage_text").textContent = "Could not be loaded.";
   }
 }
-loadRecordings();
-setInterval(loadRecordings, 30000);
+keepFresh(["recordings", "settings"], loadRecordings, 30000);
 
 async function deleteRecordings(which, question) {
   if (!confirm(question)) return;
@@ -435,7 +522,7 @@ const EFFECT_TEXT = PHONE ? {network: "Reconnects the WiFi.", hostname: "Changes
   pipeline: "Restarts the stream."} : {network: "Saving reconnects the box's WiFi (about 20 seconds).",
   hostname: "Saving changes the stream address.", stream: "Saving restarts the stream for a few seconds.",
   pipeline: "Saving restarts the stream for a few seconds."};       // strongest first
-let saving = false, leaving = false, saidUntil = 0;
+let saving = false, leaving = false, saidUntil = 0, micTouched = 0;
 
 function changes() {
   return loadedSettings ? Object.assign({}, ...SETTINGS_FORMS.map((f) => collect(f, loadedSettings))) : {};
@@ -504,6 +591,7 @@ async function saveChanges() {
   saving = false;
   $("savebar_save").disabled = $("savebar_discard").disabled = false;
   if (!d.ok) { saveSay(d.error || "Not saved.", 3600, true); return; }     // everything typed stays; Save tries again
+  savedAt = performance.now();
   clearSecrets();
   for (const k of Object.keys(values)) if (k in loadedSettings) loadedSettings[k] = values[k];
   const more = (d.warnings || []).join(" ");
@@ -521,9 +609,9 @@ window.addEventListener("beforeunload", (e) => {
 // With every status: what the box has saved. The fields follow it unless someone is changing them.
 function takeSettings(s) {
   const now = s.settings, news = JSON.stringify(now) !== JSON.stringify(loadedSettings);
-  $("logo_note").textContent = now.logo_uploaded ? "A logo is uploaded." : "No logo yet.";
-  $("brb_note").textContent = now.brb_uploaded ? "Your own card is uploaded." : "Using the plain card.";
-  if (!micLoaded) { showMic(now.mic_muted, now.mic_gain_db); micLoaded = true; }
+  overlayNote("logo", now.logo_uploaded ? "A logo is uploaded." : "No logo yet.");
+  overlayNote("brb", now.brb_uploaded ? "Your own card is uploaded." : "Using the plain card.");
+  if (Date.now() - micTouched > 3000) showMic(now.mic_muted, now.mic_gain_db);    // also when muted on another device
   $("web_password_state").textContent = now.web_password_set ? "(set)" : "(none: anyone on your network can open this page)";
   $("stream_password_state").textContent = now.stream_password_set ? "(set)" : "(none: anyone on your network can watch)";
   $("hotspot_password_state").textContent = now.hotspot_password_default
@@ -624,7 +712,7 @@ const SETUP = [["camera", "Camera found", "settings/camera"], ["network", "On yo
   ["viewer", "Stream opened in Streamlabs or OBS", "live/address"], ["password", "Page password set", "settings/passwords"]];
 function showSetup(done) {
   if (!done) return;
-  const left = SETUP.filter(([k]) => !done[k]).length, show = left > 0 && !localStorage.getItem("ezcam_setup_hidden");
+  const left = SETUP.filter(([k]) => !done[k]).length, show = left > 0 && !kept("ezcam_setup_hidden");
   $("card-setup").hidden = !show;
   if ($("ph_setup")) { $("ph_setup").hidden = !show; $("ph_setup").textContent = `Setup: ${SETUP.length - left} of ${SETUP.length} done`; }
   if ($("nudge")) $("nudge").classList.toggle("covered", show);          // the list says it too
@@ -638,7 +726,7 @@ function showSetup(done) {
   }));
 }
 $("setup_hide").addEventListener("click", () => {
-  localStorage.setItem("ezcam_setup_hidden", "1");
+  keep("ezcam_setup_hidden", "1");
   if (PHONE) showTab("live");
   refresh();
 });
@@ -757,18 +845,24 @@ $("logs_span").addEventListener("change", (e) => {
 });
 
 Promise.all([loadCameras().catch(() => {}), loadMics().catch(() => {})]).then(refresh);
-setInterval(refresh, 2000);
-refreshUpdate();
-setInterval(refreshUpdate, 5000);
+keepFresh(["system"], refreshUpdate, 5000);
+keepFresh(TABS, refreshUpdate, 60000);                       // the dot on the System tab
 
 
 // ---------- Microphone: level meter, mute and gain (live, no restart) ----------
-let micMuted = false, micLoaded = false;
+let micMuted = false;
 
 async function saveMic(values) {
-  const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"},
-                                          body: JSON.stringify(values)});
-  return (await r.json()).ok;
+  micTouched = Date.now();
+  try {
+    const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"},
+                                            body: JSON.stringify(values)});
+    savedAt = performance.now();
+    return (await r.json()).ok;
+  } catch (e) {
+    alert("Not changed: the box didn't answer. Try again.");      // a mute that didn't happen has to be noticed
+    return false;
+  }
 }
 
 function showMic(muted, gain) {
@@ -785,6 +879,7 @@ $("mic_mute").addEventListener("click", async () => {
   if (await saveMic({mic_muted: want})) showMic(want, Number($("mic_gain").value));
 });
 $("mic_gain").addEventListener("input", () => {
+  micTouched = Date.now();
   const g = Number($("mic_gain").value);
   $("mic_gain_text").textContent = (g > 0 ? "+" : "") + g + " dB";
 });
@@ -793,7 +888,7 @@ $("mic_gain").addEventListener("change", () => saveMic({mic_gain_db: String($("m
 function pct(db) { return db == null ? 0 : Math.max(0, Math.min(100, (db + 60) * 100 / 60)); }
 
 async function pollMic() {
-  if (!$("panel-live").hidden) {
+  if (!$("panel-live").hidden && !document.hidden) {
     try {
       const a = await (await fetch("/api/audio")).json();
       $("mic_meter").querySelector(".meter-level").style.width = pct(a.rms_db) + "%";
@@ -811,6 +906,13 @@ async function pollMic() {
 }
 pollMic();
 
+
+// Send a change and get the box's answer; no answer is one too.
+async function send(url, body) {
+  try {
+    return await (await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})).json();
+  } catch (e) { return {ok: false, error: "The box didn't answer. Try again."}; }
+}
 
 // ---------- Camera picture: controls and lighting presets ----------
 async function loadCameraControls() {
@@ -847,9 +949,8 @@ async function loadCameraControls() {
     input.title = c.inactive ? "Set by the camera while its automatic mode is on" : "";
     input.addEventListener("change", async () => {
       const value = c.type === "bool" ? (input.checked ? 1 : 0) : Number(input.value);
-      const res = await fetch("/api/camera/controls", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                       body: JSON.stringify({name: c.name, value})});
-      $("camera_result").textContent = (await res.json()).ok ? "Saved for this camera." : "The camera did not take that.";
+      const d = await send("/api/camera/controls", {name: c.name, value});
+      $("camera_result").textContent = d.ok ? "Saved for this camera." : d.error || "The camera did not take that.";
       loadCameraControls();                // an automatic mode switch changes which others can be set
     });
     label.appendChild(input);
@@ -858,30 +959,24 @@ async function loadCameraControls() {
 }
 for (const b of document.querySelectorAll("[data-preset]")) {
   b.addEventListener("click", async () => {
-    const res = await fetch("/api/camera/preset", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                   body: JSON.stringify({preset: b.dataset.preset})});
-    $("camera_result").textContent = (await res.json()).ok ? b.textContent + " set." : "Not set.";
+    const d = await send("/api/camera/preset", {preset: b.dataset.preset});
+    $("camera_result").textContent = d.ok ? b.textContent + " set." : d.error || "Not set.";
     setTimeout(loadCameraControls, 500);
   });
 }
 $("camera_reset").addEventListener("click", async () => {
   if (!confirm("Put back the camera's own picture settings?")) return;
-  await fetch("/api/camera/controls/reset", {method: "POST", headers: {"Content-Type": "application/json"},
-                                             body: JSON.stringify({confirm: true})});
-  $("camera_result").textContent = "Back to the camera's defaults.";
+  const d = await send("/api/camera/controls/reset", {confirm: true});
+  $("camera_result").textContent = d.ok ? "Back to the camera's defaults." : d.error || "Not changed.";
   loadCameraControls();
 });
-
-loadCameraControls();
 
 
 // ---------- Twitch from the box ----------
 for (const [id, action] of [["twitch_go", "start"], ["twitch_stop", "stop"]]) {
   $(id).addEventListener("click", async () => {
     if (action === "start" && !confirm("Go live on Twitch straight from the box?")) return;
-    const r = await fetch("/api/twitch", {method: "POST", headers: {"Content-Type": "application/json"},
-                                         body: JSON.stringify({action})});
-    const d = await r.json();
+    const d = await send("/api/twitch", {action});
     $("twitch_result").textContent = d.ok ? (action === "start" ? "Starting…" : "Stopping…") : d.error;
   });
 }
@@ -889,25 +984,33 @@ for (const [id, action] of [["twitch_go", "start"], ["twitch_stop", "stop"]]) {
 
 // ---------- Picture extras: uploads and the Be Right Back button ----------
 let brbOn = false;
+// The line beside a picture's buttons: what is there, or for a few seconds what an upload did.
+function overlayNote(kind, text, seconds = 0) {
+  const el = $(kind + "_note"), now = Date.now();
+  if (!seconds && now < Number(el.dataset.until || 0)) return;
+  el.textContent = text;
+  el.dataset.until = now + seconds * 1000;
+}
 for (const kind of ["logo", "brb"]) {
   $(kind + "_upload").addEventListener("change", async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const r = await fetch("/api/overlay/" + kind, {method: "POST", headers: {"Content-Type": file.type}, body: file});
-    const d = await r.json();
-    $(kind + "_note").textContent = d.ok ? "Uploaded. The stream restarts for a moment to show it." : d.error;
+    let d;
+    try { d = await (await fetch("/api/overlay/" + kind, {method: "POST", headers: {"Content-Type": file.type}, body: file})).json(); }
+    catch (err) { d = {error: "Not uploaded: the box didn't answer. Try again."}; }
+    overlayNote(kind, d.ok ? "Uploaded." + (d.restarts ? " The stream restarts for a moment to show it." : "") : d.error, 8);
     e.target.value = "";
   });
   $(kind + "_remove").addEventListener("click", async () => {
-    await fetch("/api/overlay/" + kind, {method: "DELETE"});
-    $(kind + "_note").textContent = kind === "logo" ? "Removed." : "Using the plain card.";
+    let d;
+    try { d = await (await fetch("/api/overlay/" + kind, {method: "DELETE"})).json(); }
+    catch (err) { d = {error: "Not removed: the box didn't answer. Try again."}; }
+    overlayNote(kind, !d.ok ? d.error : kind === "logo" ? "Removed." : "Using the plain card.", 8);
   });
 }
 $("brb_toggle").addEventListener("click", async () => {
   const want = !brbOn;
-  const r = await fetch("/api/brb", {method: "POST", headers: {"Content-Type": "application/json"},
-                                     body: JSON.stringify({on: want})});
-  const d = await r.json();
+  const d = await send("/api/brb", {on: want});
   if (d.ok) {
     brbOn = want;
     $("brb_toggle").textContent = want ? "Back to the camera" : "Show the Be Right Back card";
@@ -1147,11 +1250,10 @@ if ($("card-workspace")) {
     const rows = ws.queue.map((j) => {
       const tr = document.createElement("tr");
       const label = (ws.presets[j.settings.preset] || {label: "Custom"}).label;
-      const when = new Date(j.stream_start_ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
       let state = STATES[j.state] || j.state;
       if (j.state === "running") state += ` ${Math.round(j.percent || 0)}%` + (j.left_s != null ? `, about ${fmtDur(j.left_s)} left` : "");
       if (j.state === "failed" && j.error) state += `: ${j.error}`;
-      [`${when} stream · ${label}`, `≈ ${gb(j.estimate_bytes)}`, state].forEach((t) =>
+      [`${when(j.stream_start_ts)} stream · ${label}`, `≈ ${gb(j.estimate_bytes)}`, state].forEach((t) =>
         tr.appendChild(Object.assign(document.createElement("td"), {textContent: t})));
       const cell = tr.appendChild(document.createElement("td"));
       if (j.state !== "running") {
@@ -1217,7 +1319,7 @@ if ($("card-workspace")) {
     }
     const picked = $("ws_stream").value;
     $("ws_stream").replaceChildren(...ws.streams.map((s) => Object.assign(document.createElement("option"), {value: s.id,
-      textContent: `${new Date(s.start_ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"})}` +
+      textContent: when(s.start_ts) +
                    ` (${fmtDur(s.seconds)}, ${gb(s.size)})` + (s.live ? " · Live" : "")})));
     if (!ws.streams.length) $("ws_stream").replaceChildren(Object.assign(document.createElement("option"), {value: "", textContent: "No finished recordings yet"}));
     if (picked && ws.streams.some((s) => s.id === picked)) $("ws_stream").value = picked;
@@ -1263,8 +1365,7 @@ if ($("card-workspace")) {
     } catch (e) { $("ws_run_text").textContent = "Could not reach the box."; }
     setTimeout(loadWorkspace, 1500);
   });
-  loadWorkspace();
-  setInterval(() => { if (document.body.dataset.tab === "recordings" || (ws && ws.busy)) loadWorkspace(); }, 5000);
+  keepFresh(["recordings"], loadWorkspace, 5000);
 }
 
 
@@ -1382,10 +1483,10 @@ if ($("make_stream_password")) {
 
 // ---------- the page-password nudge: "Not now" hides it for a day ----------
 if ($("nudge")) {
-  const until = Number(localStorage.getItem("ezcam_nudge_until") || 0);
+  const until = Number(kept("ezcam_nudge_until") || 0);
   if (until > Date.now()) $("nudge").hidden = true;
   $("nudge_later").addEventListener("click", () => {
-    localStorage.setItem("ezcam_nudge_until", String(Date.now() + 24 * 3600 * 1000));
+    keep("ezcam_nudge_until", String(Date.now() + 24 * 3600 * 1000));
     $("nudge").hidden = true;
   });
   $("nudge").querySelector("a").addEventListener("click", (e) => { e.preventDefault(); showTab("system/protection"); });
@@ -1427,7 +1528,7 @@ if ($("card-clip")) {
       const picked = $("clip_stream").value;
       clipStreams = w.streams || [];
       $("clip_stream").replaceChildren(...(clipStreams.length ? clipStreams.map((s) => Object.assign(
-        document.createElement("option"), {value: s.id, textContent: `${s.start} (${fmtDur(s.seconds)})`}))
+        document.createElement("option"), {value: s.id, textContent: `${when(s.start_ts)} (${fmtDur(s.seconds)})`}))
         : [Object.assign(document.createElement("option"), {value: "", textContent: "No finished recordings yet"})]));
       if (picked && clipStreams.some((s) => s.id === picked)) $("clip_stream").value = picked;
       else { const s = clipStreams[0]; $("clip_start").value = hms(0); $("clip_end").value = hms(s ? Math.min(s.seconds, 60) : 0); }
@@ -1452,8 +1553,7 @@ if ($("card-clip")) {
     $("clip_video").hidden = true;
     $("clip_note").textContent = "This browser can't play the clip here. Press Download instead.";
   });
-  loadClipStreams();
-  setInterval(loadClipStreams, 60000);
+  keepFresh(["recordings"], loadClipStreams, 60000);
 }
 
 

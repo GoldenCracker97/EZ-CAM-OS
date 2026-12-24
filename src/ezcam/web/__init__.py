@@ -856,7 +856,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         event(f"{'Logo' if kind == 'logo' else 'Be Right Back card'} uploaded on the status page")
         if overlay_used(kind):
             system.run_actions(["pipeline"], config())   # the stream picks the new picture up
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "restarts": overlay_used(kind)})
 
     @app.delete("/api/overlay/<kind>")
     def api_overlay_remove(kind: str):
