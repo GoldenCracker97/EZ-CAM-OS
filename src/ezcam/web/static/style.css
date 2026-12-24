@@ -1,19 +1,20 @@
 /* Colours. --accent-ink is the text on accent-coloured buttons, --on/--off are the pills
-   (white text), --warn is warning text, --heading the small card headings. */
+   (white text), --warn is warning text, --sign the ⚠ icons, --heading the small card headings.
+   tests/ui/themes.js checks that every text can be read in every theme. */
 :root {
   --bg: #f4f2ee; --card: #ffffff; --ink: #1d1b18; --muted: #6b665e; --line: #e2ddd4;
-  --accent: #c2410c; --accent-ink: #ffffff; --on: #15803d; --off: #9a3412; --warn: #9a3412; --heading: var(--muted);
+  --accent: #c2410c; --accent-ink: #ffffff; --on: #15803d; --off: #9a3412; --warn: #9a3412; --heading: var(--muted); --sign: #8f5400;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #161514; --card: #201f1d; --ink: #f1eee9; --muted: #a39d93; --line: #34312d; --accent: #fb923c;
-    --accent-ink: #1c0f04; --warn: #f4a27f; }
+    --accent-ink: #1c0f04; --warn: #f4a27f; --sign: #f5b83d; }
 }
 /* Themes chosen in Settings (the names are in config.py). They look the same on every device. */
 :root[data-theme="christmas"] {
   --bg: #f6f3ec; --card: #fffdf8; --ink: #1f2a22; --muted: #5d6b60; --line: #e3ddcd;
-  --accent: #b91c1c; --accent-ink: #ffffff; --on: #166534; --off: #b91c1c; --warn: #b91c1c; --heading: #166534;
+  --accent: #b91c1c; --accent-ink: #ffffff; --on: #166534; --off: #b91c1c; --warn: #b91c1c; --heading: #166534; --sign: #8f5400;
   color-scheme: light;
 }
 :root[data-theme="christmas"] header {          /* a candy-cane stripe under the header */
@@ -22,13 +23,13 @@
 :root[data-theme="christmas"] h1 { color: #166534; }
 :root[data-theme="purple-green"] {
   --bg: #150d26; --card: #20143a; --ink: #f2ecfd; --muted: #b3a4d6; --line: #3a2b61;
-  --accent: #4ade80; --accent-ink: #0c2415; --on: #15803d; --off: #be123c; --warn: #fda4af; --heading: #b79cff;
+  --accent: #4ade80; --accent-ink: #0c2415; --on: #15803d; --off: #be123c; --warn: #fda4af; --heading: #b79cff; --sign: #f5b83d;
   color-scheme: dark;
 }
 :root[data-theme="purple-green"] h1 { color: #b79cff; }
 :root[data-theme="orange-black"] {
   --bg: #0a0a0a; --card: #151515; --ink: #f5f5f4; --muted: #a8a29e; --line: #2b2927;
-  --accent: #ff7a1a; --accent-ink: #140a00; --on: #15803d; --off: #b91c1c; --warn: #fca5a5; --heading: #ff9a4d;
+  --accent: #ff7a1a; --accent-ink: #140a00; --on: #15803d; --off: #b91c1c; --warn: #fca5a5; --heading: #ff9a4d; --sign: #f5b83d;
   color-scheme: dark;
 }
 :root[data-theme="orange-black"] h1 { color: #ff7a1a; }
@@ -139,7 +140,7 @@ table.report thead th { font-size: .75rem; color: var(--muted); font-weight: 600
 .meter-peak { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); transition: left .2s linear; }
 .mic-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .mic-row .grow { flex: 1; min-width: 12rem; }
-button.on { background: var(--warn); color: #fff; border-color: var(--warn); }
+button.on { background: var(--warn); color: var(--accent-ink); border-color: var(--warn); }
 input[type=range] { accent-color: var(--accent); width: 100%; }
 
 /* Camera picture controls */
@@ -228,7 +229,7 @@ button.small { padding: .15rem .55rem; font-size: .8rem; }
 .busy[hidden] { display: none; }
 .badge { display: inline-block; padding: .05rem .45rem; border-radius: 999px; font-size: .78rem; line-height: 1.4;
          border: 1px solid currentColor; opacity: .85; white-space: nowrap; }
-.badge.saved { background: var(--accent, #2f6fde); border-color: transparent; color: #fff; opacity: 1; }
+.badge.saved { background: var(--accent); border-color: transparent; color: var(--accent-ink); opacity: 1; }
 .ws-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem 1rem; align-items: end; }
 .ws-grid .ws-wide { grid-column: 1 / -1; }
 .ws-grid [hidden] { display: none; }
@@ -274,11 +275,11 @@ fieldset.when-on { border: 1px solid var(--line, #8884); border-radius: .5rem; p
 .when-twitch[hidden], .when-streamlabs[hidden], .when-on[hidden] { display: none; }
 
 /* ---------- ⚠ next to disruptive settings: a bubble explains it ---------- */
-.warn { position: relative; display: inline-block; margin: 0 .25rem; color: #b26b00; cursor: help;
+.warn { position: relative; display: inline-block; margin: 0 .25rem; color: var(--sign); cursor: help;
         font-weight: 600; line-height: 1; }
 .warn .bubble { display: none; position: absolute; z-index: 60; bottom: calc(100% + .45rem); left: -.6rem;
                 width: max-content; max-width: min(20rem, 80vw); padding: .55rem .7rem; border-radius: .5rem;
-                background: var(--card, #fff); color: var(--text, #222); border: 1px solid #b26b00;
+                background: var(--card); color: var(--ink); border: 1px solid var(--sign);
                 box-shadow: 0 4px 16px #0003; font-size: .85rem; font-weight: 400; line-height: 1.35;
                 text-align: left; white-space: normal; text-transform: none; letter-spacing: normal; }
 .warn:hover .bubble, .warn:focus-visible .bubble, .warn.open .bubble { display: block; }

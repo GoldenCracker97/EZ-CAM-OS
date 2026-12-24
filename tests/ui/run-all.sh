@@ -16,6 +16,7 @@ check() { # name, arguments...
 (check settings-save; check warn; check view) &
 wait
 (check live; check clips; check workspace) &
+check themes &
 check monkey desktop $RANDOM &
 check monkey phone $RANDOM &
 wait
