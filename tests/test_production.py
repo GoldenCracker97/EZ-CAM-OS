@@ -60,6 +60,24 @@ def test_silent_connections_do_not_freeze_the_page(https):
         assert s.recv(1) == b""
 
 
+def test_silent_connections_to_port_80_are_let_go_too(tmp_path):
+    # Phones on the setup hotspot connect and vanish: each kept a thread of the page for good.
+    from ezcam.web import create_http_app
+    from ezcam.web.serving import make_http_server
+    fake = FakeSystem(tmp_path)
+    srv = make_http_server("127.0.0.1", 0, create_http_app(fake, create_app(fake)), idle_s=0.5)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    with socket.create_connection(("127.0.0.1", srv.server_port), 5) as quiet:
+        assert quiet.recv(1) == b""
+    with socket.create_connection(("127.0.0.1", srv.server_port), 5) as half:
+        half.sendall(b"GET / HTTP/1.1\r\nHost: 192.168")
+        assert half.recv(1) == b""
+    with socket.create_connection(("127.0.0.1", srv.server_port), 5) as good:
+        good.sendall(b"GET / HTTP/1.1\r\nHost: 192.168.1.50\r\n\r\n")
+        assert b"https://192.168.1.50/" in good.recv(4000)
+    srv.shutdown()
+
+
 def test_plain_http_and_garbage_on_the_https_port_are_survived(https):
     for junk in (b"GET / HTTP/1.1\r\n\r\n", b"\x00\xff" * 40):
         with socket.create_connection(("127.0.0.1", https.server_port)) as s:

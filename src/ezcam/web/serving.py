@@ -58,6 +58,22 @@ class HttpsServer(ThreadedWSGIServer):
             super().log(type, message, *args)
 
 
+class HttpServer(ThreadedWSGIServer):
+    """Port 80: only the way to HTTPS, and the setup page while the setup hotspot runs."""
+
+    idle_s: float = 30
+
+    def process_request_thread(self, request, client_address):
+        request.settimeout(self.idle_s)               # a phone that connects and vanishes is let go
+        super().process_request_thread(request, client_address)
+
+
+def make_http_server(host: str, port: int, app, idle_s: float = 30) -> HttpServer:
+    server = HttpServer(host, port, app)
+    server.idle_s = idle_s
+    return server
+
+
 def make_https_server(host: str, port: int, app, cert, key, handshake_s: float = HANDSHAKE_S) -> HttpsServer:
     server = HttpsServer(host, port, big_pieces(app))
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

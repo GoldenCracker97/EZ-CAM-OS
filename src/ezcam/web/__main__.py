@@ -6,10 +6,8 @@ import time
 import urllib.error
 import urllib.request
 
-from werkzeug.serving import make_server
-
 from . import create_app, create_http_app, quiet_request_log
-from .serving import make_https_server
+from .serving import make_http_server, make_https_server
 from .system import System
 from ..alive import ping
 from ..config import load_saved
@@ -56,7 +54,7 @@ def main() -> None:
     cfg = load_saved(SAVED_CONFIG).config
     key, cert = certificate(cfg.hostname)
     # Port 80 only redirects to HTTPS (and serves the setup page while the setup hotspot runs).
-    http = make_server("0.0.0.0", 80, create_http_app(system, app), threaded=True)
+    http = make_http_server("0.0.0.0", 80, create_http_app(system, app))
     threading.Thread(target=http.serve_forever, daemon=True).start()
     https = make_https_server("0.0.0.0", 443, app, cert, key)
     if os.environ.get("NOTIFY_SOCKET"):

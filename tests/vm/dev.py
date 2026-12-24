@@ -39,6 +39,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from ezcam.installer import sfdisk_script  # noqa: E402
 
 WORK = Path(os.environ.get("EZCAM_VM", "/tmp/ezcam-vm"))
+PORTS = int(os.environ.get("EZCAM_VM_PORTS", "28000"))         # the page is at +443 and SSH at +22: for a second VM
 PAYLOAD = ROOT / "build/payload"
 CONF = ROOT / "tests/vm/ezcam-test.conf"
 KVM = os.access("/dev/kvm", os.W_OK)
@@ -50,12 +51,18 @@ def run(*cmd, **kw):
     return subprocess.run([str(c) for c in cmd], check=True, **kw)
 
 
-def make_disk() -> None:
-    """The disk as the installer leaves it, from the built image."""
+def make_disk(release: tuple[str, Path, Path] | None = None) -> None:
+    """The disk as the installer leaves it, from the built image; or from the files of a release
+    (its version, system image and boot file)."""
     boot, base = WORK / "esp.raw", WORK / "base.raw"
+    system = PAYLOAD / "root.raw.zst"
     run("zstd", "-dqf", PAYLOAD / "esp.raw.zst", "-o", boot)
     names = subprocess.run(["mdir", "-b", "-i", boot, "::/EFI/Linux"], capture_output=True, text=True).stdout
     version = re.search(r"ezcam_(.+)\.efi", names, re.I).group(1)
+    if release:
+        run("mdel", "-i", boot, f"::/EFI/Linux/ezcam_{version}.efi")
+        version, system, boot_file = release
+        run("mcopy", "-i", boot, boot_file, f"::/EFI/Linux/ezcam_{version}.efi")
     with open(base, "wb") as f:
         f.truncate(12 * 1024**3)
     run("sfdisk", "-q", base, input=sfdisk_script(version).encode(), stdout=subprocess.DEVNULL)
@@ -67,7 +74,7 @@ def make_disk() -> None:
             if source:
                 f.write(source.read_bytes())
             else:
-                p = subprocess.Popen(["zstd", "-dqc", PAYLOAD / "root.raw.zst"], stdout=subprocess.PIPE)
+                p = subprocess.Popen(["zstd", "-dqc", system], stdout=subprocess.PIPE)
                 while chunk := p.stdout.read(1 << 22):
                     f.write(chunk)
     size = table["partitions"][3]["size"] * 512 // 1024
@@ -77,11 +84,11 @@ def make_disk() -> None:
     (WORK / "made-from").write_text(version)
 
 
-def start() -> None:
+def start(release: tuple[str, Path, Path] | None = None) -> None:
     WORK.mkdir(parents=True, exist_ok=True)
     built = (PAYLOAD / "root.raw.zst").stat().st_mtime
-    if not (WORK / "made-from").exists() or (WORK / "made-from").stat().st_mtime < built:
-        make_disk()
+    if release or not (WORK / "made-from").exists() or (WORK / "made-from").stat().st_mtime < built:
+        make_disk(release)
     print(f"==> Booting {(WORK / 'made-from').read_text()}{'' if KVM else ' (no KVM here: this takes a few minutes)'}", flush=True)
     (WORK / "disk.qcow2").unlink(missing_ok=True)
     run("qemu-img", "create", "-q", "-f", "qcow2", "-b", WORK / "base.raw", "-F", "raw", WORK / "disk.qcow2")
@@ -101,7 +108,8 @@ def power_on() -> None:
          "-drive", f"if=pflash,format=raw,file={WORK / 'vars.fd'}",
          "-drive", f"file={WORK / 'disk.qcow2'},if=virtio,format=qcow2", "-device", "qemu-xhci",
          "-drive", f"file={WORK / 'cfg.img'},if=none,id=stick,format=raw", "-device", "usb-storage,drive=stick",
-         "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:28443-:443,hostfwd=tcp:127.0.0.1:28022-:22",
+         "-nic", "user,model=virtio-net-pci,"
+                 f"hostfwd=tcp:127.0.0.1:{PORTS + 443}-:443,hostfwd=tcp:127.0.0.1:{PORTS + 22}-:22",
          "-qmp", f"unix:{WORK / 'qmp'},server=on,wait=off",
          "-serial", f"file:{WORK / 'boot.log'}"], start_new_session=True)
     (WORK / "pid").write_text(str(vm.pid))
@@ -143,7 +151,7 @@ def connect(patience_s: float) -> paramiko.SSHClient:
         ssh = paramiko.SSHClient()
         ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
-            ssh.connect("127.0.0.1", 28022, "ezcam", password, timeout=20, banner_timeout=60, auth_timeout=60,
+            ssh.connect("127.0.0.1", PORTS + 22, "ezcam", password, timeout=20, banner_timeout=60, auth_timeout=60,
                         look_for_keys=False, allow_agent=False)
             ssh.password = password
             return ssh
@@ -182,7 +190,7 @@ def copy_source(ssh, source: Path = ROOT) -> None:
         tar.add(source / "src/ezcam", "usr/lib/python3/dist-packages/ezcam", filter=clean)
         for part in ("usr/lib/systemd/system", "usr/lib/udev/rules.d", "usr/lib/ezcam"):
             tar.add(source / "os/system/mkosi.extra" / part, part, filter=clean)
-        for script in ("usb_plug.py", "break_it.py", "power_cut.py", "wifi_test.py", "sticks.py"):
+        for script in ("usb_plug.py", "break_it.py", "power_cut.py", "wifi_test.py", "sticks.py", "soak.py"):
             tar.add(ROOT / "tests/vm" / script, f"run/{script}")
     if root(ssh, "tar -xzf - -C / --no-same-owner && systemctl daemon-reload && udevadm control --reload && "
                  f"systemctl restart {' '.join(SERVICES)}", buf.getvalue()):
