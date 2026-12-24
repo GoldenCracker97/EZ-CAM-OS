@@ -187,7 +187,11 @@ audio = part("audio", 111, 1, "opus/48000/2", "a=fmtp:111 minptime=10;useinbandf
 print(json.dumps({"sdp": "\r\n".join(head + video + audio) + "\r\n"}))
 PY
 )
-answer=$(curl -sk -m 30 -H 'Content-Type: application/json' --data "$offer" https://127.0.0.1:18443/api/preview || true)
+for _ in $(seq 1 "$slow"); do                          # as the page does: "Trying again"
+  answer=$(curl -sk -m 30 -H 'Content-Type: application/json' --data "$offer" https://127.0.0.1:18443/api/preview || true)
+  jq -e .ok <<<"$answer" >/dev/null 2>&1 && break
+  sleep 5
+done
 echo "    preview through the page: $(jq -r '.error // (.sdp | [scan("(?m)^m=[a-z]+ [0-9]+")] | join(", "))' <<<"$answer")"
 jq -e '.ok and (.sdp | test("(?m)^m=video 9 ")) and (.sdp | test("(?m)^m=audio 9 "))' <<<"$answer" >/dev/null || { echo "FAIL: the page could not start the preview: $answer"; exit 1; }
 (( $(timeline | grep -c "Stream starting" || true) == starts_before )) || { echo "FAIL: the preview restarted the stream"; exit 1; }
