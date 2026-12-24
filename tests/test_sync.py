@@ -150,3 +150,16 @@ def test_measurement_records_then_measures(tmp_path):
     assert out["state"] == "done" and abs(out["offset_ms"] - (-120)) <= 20
     assert out["current_ms"] == 40 and out["suggested_ms"] == 160      # this camera's delay plus the offset
     assert not (tmp_path / "clip.ts").exists()                        # the clip is not kept
+
+
+def test_any_failure_ends_the_test_in_words(tmp_path, monkeypatch):
+    # An error of an unexpected kind left "measuring" standing on the phone for good.
+    from ezcam import sync
+    from ezcam.config import Config
+    from ezcam.encoder import EncoderChoice
+
+    def odd(*a, **k):
+        (tmp_path / "sync" / "clip.ts").write_bytes(b"x")
+        raise RuntimeError("something odd")
+    out = sync.run_measurement(Config(), EncoderChoice("software", None, False), tmp_path / "sync", tmp_path / "state.json", run=odd)
+    assert out["state"] == "failed" and out["error"]

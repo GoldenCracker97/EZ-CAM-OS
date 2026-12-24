@@ -562,7 +562,7 @@ def to_text(cfg: Config) -> str:
         f"{line('stream_password')}\n"
         "# backup recording on the box's drive: true or false\n"
         f"{line('recording')}\n"
-        "# streaming = only while Streamlabs or OBS is connected (spares the drive); always\n"
+        "# streaming = while Streamlabs or OBS is connected, and 5 minutes longer (spares the drive); always\n"
         f"{line('recording_mode')}\n"
         "# hours to keep (1 to 168), minutes per file (1 to 240), space cap in GB (0 = none)\n"
         f"{line('recording_keep_hours')}\n"

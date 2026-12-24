@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from time import monotonic
 import urllib.parse
@@ -25,9 +26,9 @@ from markupsafe import Markup
 from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect, disruption_kinds
 from ..backup import MAX_BYTES as MAX_BACKUP, BackupError, make_backup, merge_backup, read_backup
 from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, changed_keys, load_saved, make_password, parse, to_text
-from ..state import write_bytes_atomic
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
 from ..events import event
+from ..graph import image_size
 from ..hwreport import span_of, span_title
 from ..preview import PreviewError, webrtc_answer
 from ..recordings import estimate, group_streams, recording_light, recording_since
@@ -37,6 +38,7 @@ from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, health_summary, summarize
+from .serving import low_priority
 from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL, busy as update_busy
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
@@ -77,6 +79,7 @@ CARD_TITLES = {"setup": "Finish setting up", "preview": "Preview", "status": "St
 # The page counts how many settings under Advanced aren't at these values.
 DEFAULTS = {k: "auto" if v is None else v for k, v in dataclasses.asdict(Config()).items()}
 OVERLAY_MAX_BYTES = 5 * 1024 * 1024
+OVERLAY_MAX_PIXELS = 50_000_000       # a phone's 48 MP photo; a small PNG can hold far more and fill the memory
 BOOL_KEYS = {"stream_encryption", "recording", "mic_muted", "logo_enabled", "brb_enabled",
              "live_record_only", "live_badge", "live_confirm", "live_backup_guard"}
 SETTINGS_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "wifi_security", "hostname", "video_bitrate_mbps", "audio_delay_ms",
@@ -171,7 +174,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         return security_headers(response)
     app.jinja_env.globals["warn_button"] = lambda name: warn_icon(name, DISRUPTIVE_BUTTONS[name][0])
     app.config["MAX_CONTENT_LENGTH"] = OVERLAY_MAX_BYTES + 1   # the largest thing the page sends is a picture
-    sample: dict = {"prev": None, "record_wanted": None, "recording": {}}
+    sample: dict = {"bytes": [], "record_wanted": None, "recording": {}}
+    sampling = threading.Lock()
 
     def config():
         return load_saved(system.saved_config_path()).config
@@ -192,9 +196,11 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if request.method not in ("POST", "DELETE"):
             return None
         # A change sent by another website through the visitor's browser: the browser says
-        # where the page that sent it came from, and it is not this box's own page.
+        # where the page that sent it came from, and it is not this box's own page. A hidden frame
+        # only says "null"; newer browsers add whether the request is from the same site.
         origin = request.headers.get("Origin")
-        if origin and origin != "null" and urllib.parse.urlsplit(origin).netloc.lower() != (request.host or "").lower():
+        if request.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none") or (
+                origin and origin != "null" and urllib.parse.urlsplit(origin).netloc.lower() != (request.host or "").lower()):
             return jsonify({"ok": False, "error": "Changes are only accepted from the box's own page."}), 403
         if system.hotspot_active():
             return None                              # on the setup hotspot every name leads to the box
@@ -222,16 +228,18 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         header = request.headers.get("Authorization", "")
         if header.startswith("Basic "):
             try:
-                given = base64.b64decode(header[6:]).decode("utf-8", "replace").split(":", 1)[1]
+                given = base64.b64decode(header[6:]).split(b":", 1)[1]
             except (ValueError, IndexError):
-                given = ""
-            if hmac.compare_digest(given.encode(), password.encode()):
+                given = b""
+            # Browsers don't agree on how to send letters like "ü": both ways are right.
+            if any(hmac.compare_digest(given, password.encode(how, "replace")) for how in ("utf-8", "latin-1")
+                   if how == "utf-8" or max(map(ord, password)) < 256):
                 guard.succeeded(addr)
                 return None
-            if guard.failed(addr, given):                   # a wrong password, not a first visit without one
+            if guard.failed(addr, given.decode("utf-8", "replace")):                   # a wrong password, not a first visit without one
                 event(f"Status page: {guard.max_tries} wrong page passwords from {addr}; blocked for 5 minutes",
                       "warning")
-        return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="EZCam"'})
+        return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="EZCam", charset="UTF-8"'})
 
     @app.get("/")
     def index():
@@ -271,22 +279,33 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             sample["record_wanted"] = monotonic()
         return recording_light(cfg, since, streaming, viewer, live, monotonic() - sample["record_wanted"])
 
+    def bitrate_now(received) -> float | None:
+        """Over the last few seconds, whoever asks: two open pages can ask milliseconds apart."""
+        if not isinstance(received, int):
+            return None
+        cur = (monotonic(), received)
+        with sampling:
+            seen = sample["bytes"]
+            if seen and received < seen[-1][1]:
+                seen.clear()                             # a new stream: the counter began again
+            if not seen or cur[0] - seen[-1][0] >= 0.4:
+                seen.append(cur)
+            while len(seen) > 2 and cur[0] - seen[1][0] >= 2:
+                seen.pop(0)
+            return bitrate_mbps(seen[0], cur) if cur[0] - seen[0][0] >= 1 else None
+
     @app.get("/api/status")
     def api_status():
         info = system.path_info()
-        bitrate = None
-        if info and isinstance(info.get("bytesReceived"), int):
-            cur = (time.monotonic(), info["bytesReceived"])
-            bitrate = bitrate_mbps(sample["prev"], cur)
-            sample["prev"] = cur
         cfg = config()
+        readers = system.outside_readers()
         out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
-                        system.wifi_status(), system.uptime_s(), bitrate,
-                        health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=system.outside_readers())
+                        system.wifi_status(), system.uptime_s(), bitrate_now((info or {}).get("bytesReceived")),
+                        health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=readers)
         out["version"] = system.version()
         out["workspace"] = system.workspace_busy()
         live = system.live_state() or {}
-        outside = system.outside_readers() or []
+        outside = readers or []
         on = bool(live.get("on")) and cfg.live_detection != "off"
         out["live"] = {"on": on, "since": live.get("since") if on else None,
                        "live_for_s": round(time.time() - live["since"]) if on and live.get("since") else None,
@@ -487,7 +506,10 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             return jsonify({"ok": False, "error": "Not restored. " + HELPER_FAILED}), 503
         warnings = list(result.warnings)
         for name, data in b.overlays.items():
-            write_bytes_atomic(system.overlays_dir() / name, data, mode=0o664)
+            try:
+                put_overlay(name, data)
+            except OSError:
+                warnings.append(f"The overlay picture {name} couldn't be restored.")
         for camera, values in (b.camera_controls or {}).items():
             if isinstance(values, dict) and values and not system.save_camera_settings(camera, values):
                 warnings.append(f"The picture settings for camera {camera} couldn't be restored.")
@@ -622,6 +644,23 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         own = system.camera_framerate()
         return jsonify({"camera": name, "controls": controls, "framerate": "auto" if own is None else str(own)})
 
+    def set_camera_fps(fps: int | None, data) -> tuple | None:
+        """This camera's own frame rate; the stream restarts only when that changes the picture. An
+        answer to give instead when it was not done."""
+        now = (system.pipeline_state().get("camera") or {}).get("fps")
+        if fps == system.camera_framerate():
+            return None
+        same = fps is not None and isinstance(now, (int, float)) and now <= fps      # it runs no faster anyway
+        if not same:
+            refused = live_confirm_needed(DISRUPTIVE_BUTTONS["camera_framerate"][1], data)
+            if refused:
+                return refused
+        if not system.set_camera_framerate(fps):
+            return jsonify({"ok": False, "error": "No camera is streaming"}), 409
+        if not same:
+            system.run_actions(["pipeline"], config())
+        return None
+
     @app.post("/api/camera/framerate")
     def api_camera_framerate():
         """This camera's own frame rate ("auto": follow the general setting). Restarts the stream."""
@@ -633,12 +672,9 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             fps = int(value)
         else:
             return jsonify({"ok": False, "error": "Choose Automatic or 24 to 60"}), 400
-        refused = live_confirm_needed(DISRUPTIVE_BUTTONS["camera_framerate"][1], data)
+        refused = set_camera_fps(fps, data)
         if refused:
             return refused
-        if not system.set_camera_framerate(fps):
-            return jsonify({"ok": False, "error": "No camera is streaming"}), 409
-        system.run_actions(["pipeline"], config())
         event(f"Frame rate for this camera: {'automatic' if fps is None else f'{fps} fps'}")
         return jsonify({"ok": True})
 
@@ -667,13 +703,14 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         preset = data.get("preset") if isinstance(data, dict) else None
         if not isinstance(preset, str) or preset not in PRESET_NAMES:
             return jsonify({"ok": False, "error": "Unknown preset"}), 400
+        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60. For this
+        # camera only; other cameras keep their own.
+        refused = set_camera_fps(None if preset == "bright" else 30, data)
+        if refused:
+            return refused
         _name, controls = system.camera_controls()
         for name, value in preset_values(preset, controls).items():
             system.set_camera_control(name, value)
-        # Dim light needs a longer exposure per frame: 30 fps allows twice the light of 60. For this
-        # camera only; other cameras keep their own.
-        system.set_camera_framerate(None if preset == "bright" else 30)
-        system.run_actions(["pipeline"], config())
         event(f"Lighting preset: {PRESET_NAMES[preset]}")
         return jsonify({"ok": True})
 
@@ -768,6 +805,26 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
             event(f"Lip-sync test: sound delay set to {s['suggested_ms']} ms (measured {s['offset_ms']} ms)")
         return jsonify(out), 200 if out.get("ok") else 400
 
+    def overlay_used(kind: str) -> bool:
+        cfg = config()
+        return cfg.logo_enabled if kind == "logo" else cfg.brb_enabled
+
+    def overlay_live(kind: str) -> tuple | None:
+        """Changing a picture that is in use restarts the stream, so it asks first while you're live."""
+        return live_confirm_needed(EFFECTS["pipeline"] if overlay_used(kind) else None,
+                                   {"confirm_live": request.args.get("confirm_live") == "1"})
+
+    def put_overlay(name: str, data: bytes) -> None:
+        """Save a picture, then remove an older one of the same kind (brb.png and brb.jpg)."""
+        folder = system.overlays_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / (name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(folder / name)
+        for old in folder.glob(name.split(".")[0] + ".*"):
+            if old.name != name:
+                old.unlink(missing_ok=True)
+
     @app.post("/api/overlay/<kind>")
     def api_overlay_upload(kind: str):
         if kind not in ("logo", "brb"):
@@ -784,25 +841,34 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         # A logo needs see-through parts, so PNG only; the card can also be a photo.
         if not (is_png or (is_jpeg and kind == "brb")):
             return jsonify({"ok": False, "error": "Use a PNG picture" + (" or a JPEG photo." if kind == "brb" else ".")}), 400
-        folder = system.overlays_dir()
-        folder.mkdir(parents=True, exist_ok=True)
-        for old in folder.glob(f"{kind}.*"):
-            old.unlink()
-        target = folder / f"{kind}.{'png' if is_png else 'jpg'}"
-        tmp = target.with_name(target.name + ".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(target)
+        size = image_size(data)
+        if size is None:
+            return jsonify({"ok": False, "error": "This picture can't be read. Save it again and try once more."}), 400
+        if size[0] * size[1] > OVERLAY_MAX_PIXELS:
+            return jsonify({"ok": False, "error": f"This picture is too big ({size[0]} x {size[1]} pixels)."}), 400
+        refused = overlay_live(kind)
+        if refused:
+            return refused
+        try:
+            put_overlay(f"{kind}.{'png' if is_png else 'jpg'}", data)
+        except OSError:
+            return jsonify({"ok": False, "error": "The picture couldn't be saved. Is there space left on the box?"}), 503
         event(f"{'Logo' if kind == 'logo' else 'Be Right Back card'} uploaded on the status page")
-        system.run_actions(["pipeline"], config())       # the stream picks the new picture up
+        if overlay_used(kind):
+            system.run_actions(["pipeline"], config())   # the stream picks the new picture up
         return jsonify({"ok": True})
 
     @app.delete("/api/overlay/<kind>")
     def api_overlay_remove(kind: str):
         if kind not in ("logo", "brb"):
             return Response("Not found", status=404)
+        refused = overlay_live(kind)
+        if refused:
+            return refused
         for old in system.overlays_dir().glob(f"{kind}.*"):
-            old.unlink()
-        system.run_actions(["pipeline"], config())
+            old.unlink(missing_ok=True)
+        if overlay_used(kind):
+            system.run_actions(["pipeline"], config())
         return jsonify({"ok": True})
 
     @app.post("/api/brb")
@@ -843,12 +909,18 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     def saved_videos(jobs: list[dict]) -> list[dict]:
         by_output = {j["output"]: j for j in jobs if j.get("output") and j.get("state") == "done"}
         out = []
-        for p in sorted(system.saved_dir().glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True):
+        found = []
+        for p in system.saved_dir().glob("*.mp4"):
+            try:
+                found.append((p.stat(), p))
+            except OSError:                              # deleted just now
+                continue
+        for st, p in sorted(found, key=lambda f: f[0].st_mtime, reverse=True):
             job = by_output.get(p.name)
             s = (job or {}).get("settings") or {}
             preset = ws.PRESETS.get(s.get("preset"), {}).get("label") or ("Custom" if s else "")
             detail = "" if not s or ws.is_join(s) else f"{s['resolution']} {'HEVC' if s['codec'] == 'hevc' else 'H.264'}"
-            out.append({"name": p.name, "size": p.stat().st_size, "preset": preset, "detail": detail,
+            out.append({"name": p.name, "size": st.st_size, "preset": preset, "detail": detail,
                         "seconds": round(job["trim"][1] - job["trim"][0]) if job else None})
         return out
 
@@ -985,6 +1057,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         path = system.saved_dir() / name
         if not path.is_file():
             return Response("Not found", status=404)
+        low_priority()
         return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name)
 
     @app.post("/api/saved/delete")
@@ -1032,6 +1105,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         path = system.recordings_dir() / name
         if not path.is_file():
             return Response("Not found", status=404)
+        low_priority()
         return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name)
 
     @app.get("/api/report")
@@ -1052,6 +1126,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
     @app.get("/api/logs/download")
     def api_logs_download():
         """Everything needed to look into a problem, as one text file. No passwords."""
+        low_priority()
         cfg = config()
         status = summarize(cfg, system.pipeline_state(), system.config_state(), system.path_info(),
                            system.wifi_status(), system.uptime_s(), None,

@@ -6,7 +6,7 @@ a few tens of milliseconds: close enough that lips and words look together.
 """
 from __future__ import annotations
 
-import json
+import logging
 import re
 import statistics
 import subprocess
@@ -18,6 +18,7 @@ from .paths import PAGE_RUN_DIR, RENDER_NODE
 from .state import write_json_atomic
 from .twitch import source_url
 
+log = logging.getLogger("ezcam.sync")
 SYNC_DIR = PAGE_RUN_DIR / "sync"
 SYNC_STATE = PAGE_RUN_DIR / "sync.json"
 CAPTURE_S = 30
@@ -139,12 +140,14 @@ def run_measurement(cfg: Config, enc: EncoderChoice, folder: Path = SYNC_DIR, st
         if not clip.exists():
             raise OSError("nothing was recorded")
         run(measure_command(cfg, enc, folder, clip), capture_output=True, timeout=180)
-        video = parse_metadata((folder / "video.txt").read_text())
-        audio = parse_metadata((folder / "audio.txt").read_text())
+        video = parse_metadata((folder / "video.txt").read_text(errors="replace"))
+        audio = parse_metadata((folder / "audio.txt").read_text(errors="replace"))
         result = analyse(video, audio, settle_s=SETTLE_S)
     except subprocess.TimeoutExpired:                # its text holds the command, password included
         result = {"offset_ms": None, "pairs": 0, "error": "The stream could not be read (it took too long)."}
-    except (OSError, subprocess.SubprocessError):
+    except Exception as e:                           # noqa: BLE001 - whatever failed, the phone must hear of it
+        if not isinstance(e, (OSError, subprocess.SubprocessError)):
+            log.exception("The lip-sync test failed")
         result = {"offset_ms": None, "pairs": 0,
                   "error": "The stream could not be read. Check the camera and mic are streaming, then try again."}
     finally:

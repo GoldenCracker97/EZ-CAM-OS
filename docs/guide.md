@@ -57,7 +57,7 @@ restarts the stream for a moment.
 
 ## Backup recordings
 
-The box keeps the stream on its own drive, so nothing is lost if the network or the streaming PC fails. By default it records **while Streamlabs or OBS is connected**, sparing the drive, in 4-hour files (a new file also starts whenever the stream restarts), and keeps the **last 8 hours**. **Settings → Recording** changes:
+The box keeps the stream on its own drive, so nothing is lost if the network or the streaming PC fails. By default it records **while Streamlabs or OBS is connected**, sparing the drive (and for 5 minutes after they drop out, so a network failure leaves no gap), in 4-hour files (a new file also starts whenever the stream restarts), and keeps the **last 8 hours**. **Settings → Recording** changes:
 
 - when it records (or **always**),
 - how many hours it keeps,

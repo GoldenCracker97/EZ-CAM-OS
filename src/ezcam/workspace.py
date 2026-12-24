@@ -96,6 +96,19 @@ def output_name(start_ts: float, seconds: float, preset_slug: str, taken: set[st
     return name
 
 
+def _sound(job) -> bool:
+    """A job as add_job writes it. A damaged queue file must stop neither the queue nor the page."""
+    def number(x) -> bool:
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+    return (isinstance(job, dict) and isinstance(job.get("id"), str) and isinstance(job.get("state"), str)
+            and isinstance(job.get("settings"), dict) and isinstance(job["settings"].get("preset"), str)
+            and validate_settings(job["settings"]) is None
+            and isinstance(job.get("pieces"), list) and all(isinstance(p, str) for p in job["pieces"])
+            and isinstance(job.get("trim"), list) and len(job["trim"]) == 2 and all(map(number, job["trim"]))
+            and number(job.get("stream_start_ts")) and number(job.get("estimate_bytes")))
+
+
 class Queue:
     """The job list, shared by the page and the job service; locked while either changes it."""
 
@@ -104,7 +117,7 @@ class Queue:
 
     def load(self) -> list[dict]:
         jobs = read_json(self.path, {}).get("jobs")
-        return jobs if isinstance(jobs, list) else []
+        return [j for j in jobs if _sound(j)] if isinstance(jobs, list) else []
 
     def save(self, jobs: list[dict]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

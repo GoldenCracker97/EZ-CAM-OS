@@ -133,10 +133,13 @@ def save_framerate(camera_key: str, value: int | None, path: Path = STORE) -> No
     update_saved(camera_key, {"framerate": value}, path)
 
 
+def _between(value, low: int, high: int) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high else None
+
+
 def saved_framerate(camera_key: str, path: Path = STORE) -> int | None:
     entry = _load(path).get(camera_key)
-    value = entry.get("framerate") if isinstance(entry, dict) else None
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return _between(entry.get("framerate") if isinstance(entry, dict) else None, 1, 60)
 
 
 def save_audio_delay(camera_key: str, value: int | None, path: Path = STORE) -> None:
@@ -146,8 +149,7 @@ def save_audio_delay(camera_key: str, value: int | None, path: Path = STORE) -> 
 
 def saved_audio_delay(camera_key: str, path: Path = STORE) -> int | None:
     entry = _load(path).get(camera_key)
-    value = entry.get("audio_delay_ms") if isinstance(entry, dict) else None
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return _between(entry.get("audio_delay_ms") if isinstance(entry, dict) else None, 0, 2000)
 
 
 def _ordered(values: dict) -> list[tuple[str, int]]:

@@ -64,11 +64,12 @@ HOTSPOT_PASSWORD_FILE = SAVED_CONFIG.parent / "hotspot-password"
 
 
 def _own_password(path: Path) -> str | None:
+    """The kept password; None when there is none, or only what a power cut left of it."""
     try:
-        kept = Path(path).read_text().strip()
+        kept = Path(path).read_text(errors="replace").strip()
     except OSError:
         return None
-    return kept if 8 <= len(kept) <= 63 else None
+    return kept if 8 <= len(kept) <= 63 and kept.isascii() and kept.isalnum() else None
 
 
 def hotspot_password(cfg: Config, path: Path = HOTSPOT_PASSWORD_FILE) -> str:

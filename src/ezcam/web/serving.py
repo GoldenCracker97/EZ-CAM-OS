@@ -6,12 +6,32 @@ Here the handshake happens in the connection's own thread, with a time limit.
 """
 from __future__ import annotations
 
+import os
 import socket
 import ssl
+import threading
 
 from werkzeug.serving import ThreadedWSGIServer
+from werkzeug.wsgi import FileWrapper
 
 HANDSHAKE_S = 10
+PIECE = 256 * 1024
+
+
+def big_pieces(app):
+    """Send files 256 KB at a time instead of 8 KB: half the processor time for a recording."""
+    def wsgi(environ, start_response):
+        environ["wsgi.file_wrapper"] = lambda file, buffer_size=PIECE: FileWrapper(file, PIECE)
+        return app(environ, start_response)
+    return wsgi
+
+
+def low_priority() -> None:
+    """For a big download: its connection (which has a thread of its own) gives way to the stream."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+    except OSError:
+        pass
 
 
 class HttpsServer(ThreadedWSGIServer):
@@ -32,7 +52,7 @@ class HttpsServer(ThreadedWSGIServer):
 
 
 def make_https_server(host: str, port: int, app, cert, key, handshake_s: float = HANDSHAKE_S) -> HttpsServer:
-    server = HttpsServer(host, port, app)
+    server = HttpsServer(host, port, big_pieces(app))
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(cert), str(key))
     server.ssl_context = context                      # also tells the requests that they came over https
