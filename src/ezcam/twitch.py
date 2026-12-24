@@ -68,15 +68,15 @@ class TwitchControl:
         self.manual = False
         self.connected_since = None
         self.last_viewer = None
-        self.backup_until = None
+        self.dropped_at = None            # when Streamlabs or OBS dropped out of a real session
         self.cancelled = False
         self.live_with_viewer = None      # whether you were live while Streamlabs or OBS last watched
 
     def stop_backup(self) -> None:
         self.cancelled = True
 
-    def backing_up(self, now: float) -> bool:
-        return self.backup_until is not None and now <= self.backup_until and not self.cancelled
+    def backing_up(self, now: float, cfg: Config) -> bool:
+        return self.dropped_at is not None and now <= self.dropped_at + cfg.twitch_backup_minutes * 60 and not self.cancelled
 
     def decide(self, now: float, cfg: Config, viewer: bool, streaming: bool, live: bool | None = None) -> bool:
         guard = cfg.live_backup_guard and cfg.live_detection != "off" and live is not None
@@ -84,7 +84,7 @@ class TwitchControl:
             if self.connected_since is None:
                 if self.last_viewer is None or now - self.last_viewer > self.same_session_s:
                     self.session_start = now
-                self.connected_since, self.backup_until, self.cancelled = self.session_start, None, False
+                self.connected_since, self.dropped_at, self.cancelled = self.session_start, None, False
             self.last_viewer = now
             self.live_with_viewer = live
         elif self.connected_since is not None:
@@ -92,13 +92,13 @@ class TwitchControl:
             # backup only takes over if you were live when it disappeared.
             if self.last_viewer - self.connected_since >= self.armed_after_s and \
                     not (guard and not (live or self.live_with_viewer)):
-                self.backup_until = now + cfg.twitch_backup_minutes * 60
+                self.dropped_at = now
             self.connected_since = None
         if viewer or not streaming:
             self.missed_since = None
         elif self.missed_since is None:
             self.missed_since = now
-        if viewer or not self.backing_up(now):
+        if viewer or not self.backing_up(now, cfg):
             self.took_over = False
         if cfg.twitch_mode == "off" or not cfg.twitch_stream_key or not streaming:
             return False
@@ -106,7 +106,7 @@ class TwitchControl:
             return True
         if cfg.twitch_mode == "manual":
             return self.manual
-        if not viewer and self.backing_up(now) and now - self.missed_since >= self.wait_s:
+        if not viewer and self.backing_up(now, cfg) and now - self.missed_since >= self.wait_s:
             self.took_over = True
         return self.took_over
 

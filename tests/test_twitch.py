@@ -202,3 +202,9 @@ def test_no_backup_after_the_stop_button():
     c.stop_backup()                                              # the stream was switched off on the page
     now = [400 + 2 * n for n in range(200)]
     assert not any(c.decide(t, BACKUP, False, t > 500) for t in now)       # switched on again later: still not live
+
+
+def test_shorter_backup_minutes_count_for_the_backup_that_is_running():
+    c = control()
+    assert _play(c, BACKUP, (400, True, True), (100, False, True))[-1] == 498
+    assert c.decide(500, replace(BACKUP, twitch_backup_minutes=1), False, True) is False

@@ -237,15 +237,19 @@ class HotspotController:
     - Start it after `grace_s` without a network (at once if no WiFi is set up).
     - While it runs with nobody connected, every `hotspot_period_s` drop it for
       `wifi_try_s` to retry the configured WiFi.
-    - Never drop it while a phone or laptop is connected to it.
+    - A phone or laptop on it gets `client_hold_s` in peace, enough to set up the WiFi. Then the
+      configured WiFi is tried all the same: phones rejoin networks they know by themselves, and one
+      that sat on the hotspot kept the box offline long after the router was back.
     """
 
     def __init__(self, grace_s: float = 90, hotspot_period_s: float = 180, wifi_try_s: float = 45,
-                 retry_start_s: float = 30):
+                 retry_start_s: float = 30, client_hold_s: float = 900):
         self.grace_s = grace_s
         self.hotspot_period_s = hotspot_period_s
         self.wifi_try_s = wifi_try_s
         self.retry_start_s = retry_start_s
+        self.client_hold_s = client_hold_s
+        self.joined: float | None = None       # since when somebody has been on the hotspot
         self.last_ok: float | None = None
         self.phase = "normal"  # normal | hotspot | trying
         self.phase_start = 0.0
@@ -268,14 +272,19 @@ class HotspotController:
             if self.phase != "hotspot":
                 self.phase, self.phase_start = "hotspot", now
             self.hotspot_seen = True
-            if clients > 0:
+            if clients == 0:
+                self.joined = None
+            elif self.joined is None:
+                self.joined = now
+            if clients > 0 and now - self.joined < self.client_hold_s:
                 self.phase_start = now
                 return "none"
-            if wifi_configured and now - self.phase_start >= self.hotspot_period_s:
+            if wifi_configured and (clients > 0 or now - self.phase_start >= self.hotspot_period_s):
                 self.phase, self.phase_start = "trying", now
                 return "stop_hotspot"
             return "none"
 
+        self.joined = None
         if self.phase == "trying":
             return self._start(now) if now - self.phase_start >= self.wifi_try_s else "none"
         if self.phase == "hotspot" and self.hotspot_seen:

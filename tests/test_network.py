@@ -311,3 +311,20 @@ def test_nmcli_lines_with_colons_and_backslashes():
     assert _split_terse(r"yes:My\:WiFi:80") == ["yes", "My:WiFi", "80"]
     assert _split_terse(r"yes:ends in backslash\\:80") == ["yes", "ends in backslash\\", "80"]
     assert _split_terse(r"a\\\:b::") == ["a\\:b", "", ""]
+
+
+def test_a_phone_that_stays_on_the_hotspot_does_not_keep_the_box_offline():
+    # Phones rejoin networks they know: after a power cut one sat on the hotspot, and the box never looked for the router again.
+    for configured in (True, False):
+        c = HotspotController()
+        c.decide(0, False, False, configured, 0)
+        c.decide(100, False, False, configured, 0)
+        c.decide(105, False, True, configured, 0)
+        assert all(c.decide(t, False, True, configured, 1) == "none" for t in range(110, 1000, 5))     # 15 minutes in peace
+        # Without a WiFi to try there is no reason to send anybody away.
+        assert c.decide(1015, False, True, configured, 1) == ("stop_hotspot" if configured else "none")
+        if configured:
+            assert c.decide(1020, False, False, True, 0) == "none"                                   # looks for the WiFi,
+            assert c.decide(1070, False, False, True, 0) == "start_hotspot"                          # and comes back
+            assert c.decide(1080, False, True, True, 1) == "none"                                    # for another 15 minutes
+            assert c.decide(1900, False, True, True, 1) == "none"
