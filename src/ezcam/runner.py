@@ -240,8 +240,8 @@ def extras_for(cfg: Config, camera: Camera, cameras: list[Camera], query_modes, 
 
 def note_extras_start(used: bool, now: float | None = None, path=None) -> None:
     path = EXTRAS_STATE if path is None else path
-    state = read_json(path, {})
-    state["last_start"] = (time.monotonic() if now is None else now) if used else None
+    now, state = time.monotonic() if now is None else now, read_json(path, {})
+    state.update(start=now, last_start=now if used else None)
     write_json_atomic(path, state)
 
 
@@ -296,9 +296,34 @@ def wait_for_server(limit_s: float = 10, answers=None, sleep=time.sleep, now=tim
     return True
 
 
+def _judge(state: dict, now: float, deliberate: bool) -> tuple[bool, dict]:
+    """(use it this time?, what to remember). Three quick failures in a row switch it off. The cause may
+    have been another one, so it gets one more try at the next ordinary start: after a stream that ran
+    well, or that was restarted on purpose. When that fails too, it is off until the box restarts."""
+    if state.get("off"):
+        if state.get("final") or not (deliberate or now - state.get("start", now) >= QUICK_FAIL_S):
+            return False, dict(state, last_start=None)
+        return True, {"quick_fails": QUICK_FAILS_ALLOWED - 1, "last_start": None, "second": True}
+    fails = _quick_fails(state, now, deliberate)
+    off, second = fails >= QUICK_FAILS_ALLOWED, bool(state.get("second")) and fails > 0
+    return not off, {"quick_fails": fails, "last_start": None, "off": off, "second": second, "final": off and second}
+
+
+def clear_guards() -> bool:
+    """It was the camera, not the graphics chip: from the next start on everything is used again.
+    True when something was switched off."""
+    hw_off, extras_off = (bool(read_json(p, {}).get("off")) for p in (HWDECODE_STATE, EXTRAS_STATE))
+    if hw_off:
+        write_json_atomic(ENCODER_CACHE, dict(read_json(ENCODER_CACHE, {}), mjpeg_hw_decode=True))
+        write_json_atomic(HWDECODE_STATE, {})
+    if extras_off:
+        write_json_atomic(EXTRAS_STATE, {})
+    return hw_off or extras_off
+
+
 def guard_extras(wanted: bool, now: float | None = None, path=None, deliberate: bool = False) -> bool:
-    """Extras allowed this start? Off until the box restarts after three quick failures, so a
-    graphics chip that can't compose them never takes the stream down."""
+    """Extras allowed this start? Off after three quick failures (see _judge), so a graphics chip that
+    can't compose them never takes the stream down."""
     if not wanted:
         return False
     path = EXTRAS_STATE if path is None else path
@@ -307,24 +332,20 @@ def guard_extras(wanted: bool, now: float | None = None, path=None, deliberate: 
             event("It was the camera: the second camera, logo and Be Right Back card are back on")
         write_json_atomic(path, {})
         return True
-    now = time.monotonic() if now is None else now
-    state = read_json(path, {})
-    if state.get("off"):
-        return False
-    fails = _quick_fails(state, now, deliberate)
-    off = fails >= QUICK_FAILS_ALLOWED
-    write_json_atomic(path, {"quick_fails": fails, "last_start": None, "off": off})
-    if off:
-        event("The second camera, logo or Be Right Back card kept stopping the stream; they are off until the "
-              "box restarts", "warning")
-    return not off
+    now, was = time.monotonic() if now is None else now, read_json(path, {})
+    use, state = _judge(was, now, deliberate)
+    write_json_atomic(path, state)
+    if not use and not was.get("off"):
+        event("The second camera, logo or Be Right Back card kept stopping the stream, so they are off "
+              + ("until the box restarts" if state["final"] else "for now"), "warning")
+    return use
 
 
 def note_stream_start(hw_decode: bool, now: float | None = None, path=None) -> None:
     """Remember when a stream with hardware JPEG decoding started (see guard_hw_decode)."""
     path = HWDECODE_STATE if path is None else path
-    state = read_json(path, {})
-    state["last_start"] = (time.monotonic() if now is None else now) if hw_decode else None
+    now, state = time.monotonic() if now is None else now, read_json(path, {})
+    state.update(start=now, last_start=now if hw_decode else None)
     write_json_atomic(path, state)
 
 
@@ -334,30 +355,29 @@ def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cac
 
     It passes its start-up check, but a camera's real video could still upset it. When
     streams with it stop within seconds of starting, three times in a row, it is turned
-    off until the box restarts, or until it is clear that it was the camera (no picture without it either).
+    off (see _judge), until it is clear that it was the camera (no picture without it either).
     """
     path = HWDECODE_STATE if path is None else path
     cache = ENCODER_CACHE if cache is None else cache
-    state = read_json(path, {})
+    was = read_json(path, {})
     if NO_VIDEO.exists():
-        if state.get("off"):
+        if was.get("off"):
             enc = replace(enc, mjpeg_hw_decode=True)
             write_json_atomic(cache, to_dict(enc))
             event("It was the camera: hardware JPEG decoding is back on")
         write_json_atomic(path, {})
         return enc
-    if not enc.mjpeg_hw_decode:
+    if not enc.mjpeg_hw_decode and not was.get("off"):
+        return enc                                   # a chip that can't
+    use, state = _judge(was, time.monotonic() if now is None else now, deliberate)
+    write_json_atomic(path, state)
+    if use == enc.mjpeg_hw_decode:
         return enc
-    now = time.monotonic() if now is None else now
-    fails = _quick_fails(state, now, deliberate)
-    write_json_atomic(path, {"quick_fails": fails, "last_start": None})
-    if fails < QUICK_FAILS_ALLOWED:
-        return enc
-    enc = replace(enc, mjpeg_hw_decode=False)
+    enc = replace(enc, mjpeg_hw_decode=use)
     write_json_atomic(cache, to_dict(enc))
-    write_json_atomic(path, {"off": True})
-    event("Hardware JPEG decoding kept failing; the processor decodes the camera's video until the box "
-          "restarts", "warning")
+    if not use:
+        event("Hardware JPEG decoding kept failing, so the processor decodes the camera's video "
+              + ("until the box restarts" if state["final"] else "for now"), "warning")
     return enc
 
 

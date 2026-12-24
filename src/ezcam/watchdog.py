@@ -24,6 +24,7 @@ from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .config import load_saved
+from .runner import clear_guards
 from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
 from .graph import PIP_FRAMES_PORT, VIDEO_CONTROL_PORT
@@ -100,6 +101,7 @@ class NoVideo:
 
     def __init__(self):
         self.tries, self.since = 0, 0.0
+        self.flows = False                       # there was a picture between the last two looks
         self.before: tuple[int | None, int | None] = (None, None)
 
     @property
@@ -131,9 +133,28 @@ class NoVideo:
     def look(self, now: float, received: int | None, frames: int | None = None) -> tuple[str, str] | None:
         """received: the stream server's byte count; frames: FFmpeg's count, if it reports."""
         data, count = self.before
-        flows = received is not None and data is not None and received > data and (frames is None or frames != count)
+        self.flows = received is not None and data is not None and received > data and (frames is None or frames != count)
         self.before = received, frames
-        return self.video(now) if flows and self.tries else None
+        return self.video(now) if self.flows and self.tries else None
+
+
+class LateVideo:
+    """Notices a stream whose first picture comes only long after its start: it had to wait for the
+    camera to be switched on. What the box switched off meanwhile, because streams without a picture
+    look like failing decoding, was not to blame."""
+
+    LATE_S = 10
+
+    def __init__(self):
+        self.stream, self.since, self.shown = None, 0.0, True
+
+    def update(self, now: float, stream, flows: bool) -> bool:
+        if stream != self.stream:
+            self.stream, self.since, self.shown = stream, now, False
+        if self.shown or not flows:
+            return False
+        self.shown = True
+        return now - self.since >= self.LATE_S
 
 
 class ServerWatch:
@@ -812,7 +833,7 @@ def main() -> int:
     event(*hang_protection_line())
     health_logged = time.monotonic()
     safe = Safely()
-    server, no_video, clock, controls = ServerWatch(), NoVideo(), ClockWatch(), ControlsWatch()
+    server, no_video, clock, controls, late = ServerWatch(), NoVideo(), ClockWatch(), ControlsWatch(), LateVideo()
     NO_VIDEO.unlink(missing_ok=True)
     while True:
         ping()                                       # WatchdogSec in the unit: a watchdog that hangs is restarted
@@ -820,7 +841,7 @@ def main() -> int:
             health_logged, cleaned, srt_last, mic_was_silent, restarts_checked = _loop_once(
                 safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch, recorder, twitch,
                 levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-                pip_frames=pip_frames, live_watch=live_watch, server=server, no_video=no_video, clock=clock, controls=controls)
+                pip_frames=pip_frames, live_watch=live_watch, server=server, no_video=no_video, clock=clock, controls=controls, late=late)
         except Exception as e:                       # noqa: BLE001 - last resort: never let the watchdog die
             safe.run("loop", _raise, e)
             time.sleep(INTERVAL_S)
@@ -840,7 +861,7 @@ def watch_server(server: ServerWatch | None, answered: bool) -> None:
 def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch,
                recorder, twitch,
                levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-               pip_frames=None, live_watch=None, server=None, no_video=None, clock=None, controls=None):
+               pip_frames=None, live_watch=None, server=None, no_video=None, clock=None, controls=None, late=None):
     """One pass of the watchdog. Each job runs through `safe`, so one failing job (a bad answer
     from the stream server, a device that vanished mid-read) never stops the stall check."""
     state = read_json(PIPELINE_STATE, {})
@@ -869,6 +890,11 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         line = no_video.stalled(time.monotonic())
         if line:
             event(*line)
+        subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    if late is not None and late.update(time.monotonic(), state.get("updated_at"), no_video.flows) \
+            and camera is not None and not paused and clear_guards():
+        event("It was the camera: hardware decoding, the second camera, logo and Be Right Back card are back on")
+        mark_restart_asked()
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if no_video.quiet != NO_VIDEO.exists():
         safe.run("no video mark", NO_VIDEO.touch if no_video.quiet else NO_VIDEO.unlink)

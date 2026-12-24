@@ -722,3 +722,50 @@ def test_an_excused_end_is_not_counted(monkeypatch, tmp_path):
         with pytest.raises(StopLoop):
             runner.main()
         assert seen == {"hw": gone, "extras": gone}
+
+
+# ---------- switched off by mistake: one more try, and back on when it was the camera ----------
+
+def test_what_was_switched_off_gets_one_more_try_at_the_next_ordinary_start(tmp_path):
+    path = tmp_path / "extras.json"
+
+    def start(now, deliberate=False):
+        used = runner.guard_extras(True, now=now, path=path, deliberate=deliberate)
+        runner.note_extras_start(used, now=now, path=path)
+        return used
+    assert [start(t) for t in (0, 20, 40)] == [True, True, True] and start(60) is False        # three quick failures
+    assert start(75) is False                                      # it goes on failing without them too: not now
+    assert start(1000) is True                                     # it ran well since: one more try,
+    assert start(1010) is False                                    # which fails at once: off,
+    assert start(5000) is False and start(9000, deliberate=True) is False                       # and now for good
+    path.unlink()
+    [start(t) for t in (0, 20, 40, 60)]
+    assert start(70, deliberate=True) is True                      # a changed setting is an ordinary start as well
+    assert start(500) is True and [start(t) for t in (900, 910, 920)] == [True, True, True]      # it works: all is forgotten
+
+
+def test_hardware_decoding_gets_one_more_try_too(tmp_path):
+    path, cache = tmp_path / "hw.json", tmp_path / "encoder.json"
+    enc = [EncoderChoice("vaapi", "iHD", True)]
+
+    def start(now, deliberate=False):
+        enc[0] = runner.guard_hw_decode(enc[0], now=now, path=path, cache=cache, deliberate=deliberate)
+        runner.note_stream_start(enc[0].mjpeg_hw_decode, now=now, path=path)
+        return enc[0].mjpeg_hw_decode
+    assert [start(t) for t in (0, 20, 40, 60, 75)] == [True, True, True, False, False]
+    assert start(1000) is True and read_json(cache, {})["mjpeg_hw_decode"] is True
+    assert start(1010) is False and start(5000) is False and start(9000, deliberate=True) is False
+
+
+def test_it_was_the_camera(tmp_path, monkeypatch):
+    for name in ("HWDECODE_STATE", "EXTRAS_STATE", "ENCODER_CACHE"):
+        monkeypatch.setattr(runner, name, tmp_path / name)
+    assert runner.clear_guards() is False                                                        # nothing is off
+    (tmp_path / "HWDECODE_STATE").write_text(json.dumps({"off": True, "final": True}))
+    (tmp_path / "ENCODER_CACHE").write_text(json.dumps({"kind": "vaapi", "driver": "iHD", "mjpeg_hw_decode": False, "hevc": True}))
+    assert runner.clear_guards() is True and runner.clear_guards() is False
+    assert read_json(tmp_path / "ENCODER_CACHE", {})["mjpeg_hw_decode"] is True
+    (tmp_path / "ENCODER_CACHE").write_text(json.dumps({"kind": "vaapi", "driver": "x", "mjpeg_hw_decode": False}))
+    (tmp_path / "EXTRAS_STATE").write_text(json.dumps({"off": True}))
+    assert runner.clear_guards() is True
+    assert read_json(tmp_path / "ENCODER_CACHE", {})["mjpeg_hw_decode"] is False                 # a chip that can't: stays

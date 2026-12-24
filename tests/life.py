@@ -100,6 +100,7 @@ class World:
         self.viewer_wanted, self.viewer_since, self.reconnect = False, None, 2     # OBS, and how long it takes to come back
         self.live, self.live_problem = False, None     # what Twitch or Streamlabs say
         self.viewer_seen_at = self.opened_at = -1e9
+        self.stood_in = False                          # the Twitch backup took over while OBS was really closed
         self.replug_at = None
         self.problems: list[str] = []
 
@@ -138,7 +139,7 @@ class World:
         else:
             self.viewer_since = None
         if self.viewer:
-            self.viewer_seen_at = self.mono
+            self.viewer_seen_at, self.stood_in = self.mono, False
 
     @property
     def viewer(self) -> bool:
@@ -226,8 +227,10 @@ class World:
             if self.state != "stopped":                # PartOf=
                 self.end(auto=False, delay=1.5)
         elif unit == "ezcam-twitch.service" and verb in ("start", "stop"):
-            if verb == "start" and self.viewer_wanted and self.mono - self.opened_at > 30 and load_saved(P.SAVED_CONFIG).config.twitch_mode == "backup":
-                self.problems.append("the Twitch backup went live although OBS is there and only reconnecting")
+            if verb == "start" and load_saved(P.SAVED_CONFIG).config.twitch_mode == "backup":
+                self.stood_in = self.stood_in or not self.viewer_wanted or self.mono - self.opened_at < 30
+                if not self.stood_in:                  # (then it goes on until OBS is connected again)
+                    self.problems.append("the Twitch backup went live although OBS is there and only reconnecting")
             self.twitch_changes += self.twitch != (verb == "start")
             self.twitch = verb == "start"
         return done
@@ -400,7 +403,7 @@ class Watchdog:
                       wd.AudioLevels(), wd.RestartWatch()]
         self.moving = (W.mono, 0.0, None, False, 0.0)          # health logged, cleaned, srt, mic was silent, restarts looked at
         self.more = dict(pip_frames=wd.PipFrames(), live_watch=wd.LiveWatch(make_twitch=Source, make_streamlabs=Source), server=wd.ServerWatch(), no_video=wd.NoVideo(),
-                         clock=wd.ClockWatch(), controls=wd.ControlsWatch(send=W.send))
+                         clock=wd.ClockWatch(), controls=wd.ControlsWatch(send=W.send), late=wd.LateVideo())
         self.fixed[0].run = self._run
 
     def _run(self, name, fn, *args, default=None, now=None):
@@ -569,7 +572,7 @@ class Life:
         (TMP / "run/ezcam").mkdir(parents=True)
         W.offset, W.mono = W.offset + W.mono - 5, 5.0
         W.starts, W.said, W.replug_at, W.viewer_since, W.at = [], [], None, None, 0.0
-        W.viewer_seen_at = W.opened_at = -1e9
+        W.viewer_seen_at, W.opened_at, W.stood_in = -1e9, -1e9, False
         W.server_up, W.server_hung, W.deaf, W.server_next, W.record = False, False, 0, 8.0, False
         W.state, W.next, W.auto_restarts, W.twitch, W.crashes = "down", 9.0, 0, False, 0
         self.watchdog = Watchdog()

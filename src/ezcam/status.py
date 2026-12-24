@@ -196,8 +196,8 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "
                         "shows why.")
     if pipeline.get("extras_off"):
-        warnings.append("The second camera, logo and Be right back card are off until the box restarts, because the "
-                        "stream kept stopping with them.")
+        warnings.append("The second camera, logo and Be right back card are off, because the stream kept stopping with "
+                        "them. Restart the box to try them again.")
     elif cfg.pip_camera and pipeline.get("status") == "starting" and camera and not pipeline.get("pip"):
         warnings.append(f"The second camera ({cfg.pip_camera}) " + (
             "sends no picture the box can use, so the corner is empty." if pipeline.get("pip_seen") else

@@ -1061,3 +1061,24 @@ def test_one_unanswered_question_does_not_cut_the_broadcast_to_twitch(monkeypatc
     _pass(monkeypatch, tmp_path, fetch_path_info=None)
     _pass(monkeypatch, tmp_path, fetch_path_info=None, stream_is_off=True)          # the stop button: that is known
     assert seen == [True, None, False]
+
+
+def test_a_picture_long_after_the_start_means_that_the_camera_was_off(monkeypatch, tmp_path):
+    from ezcam.watchdog import LateVideo
+    late = LateVideo()
+    assert not late.update(0, "a", False) and not late.update(4, "a", True)                      # as usual
+    assert not late.update(60, "a", True)
+    assert not late.update(100, "b", False) and late.update(112, "b", True)                      # the camera was just switched on
+    assert not late.update(114, "b", True)                                                       # said once
+
+    import ezcam.watchdog as wd
+
+    class Late:
+        def update(self, *_a):
+            return True
+    for was_off in (True, False):
+        monkeypatch.setattr(wd, "clear_guards", lambda: was_off)
+        ran, said = _pass(monkeypatch, tmp_path, late=Late())
+        assert (RESTART_STREAM in ran) is was_off and any("It was the camera" in s for s in said) is was_off
+    monkeypatch.setattr(wd, "clear_guards", lambda: True)
+    assert _pass(monkeypatch, tmp_path, late=Late(), stream_is_off=True)[0] == []
