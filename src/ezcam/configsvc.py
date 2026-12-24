@@ -16,7 +16,7 @@ from .events import event
 from .network import make_hotspot_password
 from .apply import ALL_ACTIONS, actions_for, run_actions
 from .config import load_saved, parse
-from .configsource import (SystemMounter, apply_stick_text, blank_stick, is_blank, list_config_volumes, scan_sticks,
+from .configsource import (NO_SETTINGS, SystemMounter, apply_stick_text, blank_stick, is_blank, list_config_volumes, scan_sticks,
                            sd_card_disks)
 from .paths import CONFIG_STATE, SAVED_CONFIG, USB_MOUNT_DIR
 from .state import write_json_atomic
@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         loaded = load_saved(SAVED_CONFIG) if SAVED_CONFIG.exists() else parse("")
         cfg, warnings, changed = loaded.config, list(loaded.warnings), set()
         if not SAVED_CONFIG.exists():
-            warnings.insert(0, "No settings yet: plug in a USB stick or SD card with ezcam.conf on it")
+            warnings.insert(0, NO_SETTINGS)
         state = {"source": "saved" if SAVED_CONFIG.exists() else "default",
                  "stick_device": None, "stick_label": None}
 

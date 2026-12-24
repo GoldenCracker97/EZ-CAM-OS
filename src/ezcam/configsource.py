@@ -160,6 +160,23 @@ def is_blank(text: str) -> bool:
     return not r.present and not r.warnings
 
 
+NO_SETTINGS = "No settings yet: plug in a USB stick or SD card with ezcam.conf on it"
+
+
+def still_true(warnings: list[str], cfg: Config, changed: set[str]) -> list[str]:
+    """What is left of the warnings about a settings file (or none) after settings were saved on the
+    page: one about a setting that was changed there has been dealt with."""
+    def over(w: str) -> bool:
+        if w == NO_SETTINGS:
+            return True
+        if w.startswith("wifi_ssid is not set"):
+            return bool(cfg.wifi_ssid)
+        if "stream password" in w:
+            return "stream_password" in changed
+        return w.split(" ")[0].rstrip(":") in changed
+    return [w for w in warnings if not over(w)]
+
+
 def apply_text(text: str, saved_path: Path) -> ApplyResult:
     new = parse(text)
     old = load_saved(saved_path).config

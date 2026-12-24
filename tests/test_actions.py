@@ -88,3 +88,30 @@ def test_client_and_server_over_the_socket(tmp_path):
 def test_client_without_the_helper_says_so(tmp_path):
     r = request("reboot", path=tmp_path / "missing.sock")
     assert r["ok"] is False and "helper" in r["error"]
+
+
+def test_a_correction_on_the_page_ends_the_warning_about_it(tmp_path):
+    # From a settings stick, or from a box without settings; they stayed on the page until the box restarted.
+    from ezcam.config import Config, parse, to_text
+    state = tmp_path / "config.json"
+    stick = ("framerate = 99\nvideo_bitrate_mbps = lots\nstream_password = short\nwifi_password = 123\nnonsense\n")
+    about_stick = parse(stick, box=Config()).warnings
+    assert len(about_stick) == 6                                    # with "wifi_ssid is not set"
+    fresh = "No settings yet: plug in a USB stick or SD card with ezcam.conf on it"
+    drive = "The data partition could not be opened"
+    state.write_text(json.dumps({"source": "default", "warnings": [drive, fresh, *about_stick]}))
+    e = env(tmp_path, [])
+    e.config_state = state
+
+    def save(**changes):
+        text = to_text(Config(**changes))
+        assert handle({"action": "save_settings", "args": {"text": text}}, e)["ok"]
+        return json.loads(state.read_text())
+    s = save(framerate=30)
+    assert not any(w.startswith("framerate") or w == fresh for w in s["warnings"]) and s["source"] == "saved"
+    assert drive in s["warnings"] and any(w.startswith("video_bitrate_mbps") for w in s["warnings"])
+    assert any(w.startswith("wifi_ssid is not set") for w in s["warnings"])
+    s = save(framerate=30, video_bitrate_mbps=9, wifi_ssid="Home", wifi_password="hunter2222", stream_password="long-enough-1")
+    assert [w for w in s["warnings"] if w != drive] == [w for w in about_stick if w.startswith("line ")]
+    state.unlink()
+    assert handle({"action": "save_settings", "args": {"text": to_text(Config())}}, e)["ok"]        # nothing noted: nothing to do

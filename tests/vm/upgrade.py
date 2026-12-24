@@ -93,7 +93,7 @@ def serve(version: str, files: list[Path]) -> None:
 
 def install(version):
     ask("/api/update/check", {})
-    offered = wait(lambda: (u := ask("/api/update") or {}).get("available") and u.get("latest") == version, 3)
+    offered = wait(lambda: (u := ask("/api/update") or {}).get("can_install") and u.get("latest") == version, 3)
     check(f"{version} is offered", offered, ask("/api/update"))
     answer = ask("/api/update/install", {"version": version, "confirm": True})
     check("the install starts", isinstance(answer, dict) and answer.get("ok"), answer)
