@@ -205,3 +205,27 @@ def test_virtual_test_camera_is_listed(tmp_path):
     add_platform_video(tmp_path, 0, "vivid-000-vid-cap")
     c = cams(tmp_path)
     assert [(x.name, x.kind, x.dev) for x in c] == [("vivid-000-vid-cap", "webcam", str(tmp_path / "dev/video0"))]
+
+
+def test_a_camera_name_cut_in_the_middle_of_a_letter(tmp_path):
+    # The kernel cuts camera names at 31 bytes, which can split a Chinese character. Reading such a
+    # name used to stop the stream service at every start.
+    node = tmp_path / "class" / "video4linux" / "video0"
+    usb = tmp_path / "devices" / "usb1" / "1-1"
+    node.mkdir(parents=True)
+    usb.mkdir(parents=True)
+    (usb / "idVendor").write_text("1234\n")
+    (usb / "idProduct").write_text("5678\n")
+    (usb / "product").write_text("高清摄像头")
+    (node / "index").write_text("0\n")
+    (node / "name").write_bytes("高清摄像头高清摄像".encode()[:26] + b"\n")
+    (node / "device").symlink_to(usb)
+    cam, = list_cameras(sys_root=tmp_path)
+    assert cam.name == "高清摄像头高清摄"
+
+
+def test_control_characters_in_a_device_name_are_left_out(tmp_path):
+    # The page refuses values with such characters, so the camera could not be chosen.
+    from ezcam.devices import _read
+    (tmp_path / "name").write_bytes(b"USB\x07 Camera\x00\n")
+    assert _read(tmp_path / "name") == "USB Camera"

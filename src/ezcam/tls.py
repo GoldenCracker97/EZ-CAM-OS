@@ -51,7 +51,7 @@ def ensure_certificate(directory: Path, hostname: str, addresses=(), run=subproc
 def box_addresses(run=subprocess.run) -> list[str]:
     """The box's current IPv4 addresses (for the certificate's names), best effort."""
     try:
-        out = run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout
+        out = run(["hostname", "-I"], capture_output=True, text=True, errors="replace", timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return [a for a in out.split() if a.count(".") == 3]

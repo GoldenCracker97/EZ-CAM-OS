@@ -17,14 +17,14 @@ SLOWDOWN_CONTROLS = ("exposure_dynamic_framerate", "exposure_auto_priority")
 def hold_frame_rate(dev: str, run=subprocess.run) -> str | None:
     """Turn off the webcam's slow-down in dim light. Returns the control changed, or None."""
     try:
-        listed = run(["v4l2-ctl", "-d", dev, "--list-ctrls"], capture_output=True, text=True, timeout=10).stdout
+        listed = run(["v4l2-ctl", "-d", dev, "--list-ctrls"], capture_output=True, text=True, errors="replace", timeout=10).stdout
         for name in SLOWDOWN_CONTROLS:
             m = re.search(rf"^\s*{name}\s.*\bvalue=(\d+)", listed or "", re.M)
             if m is None:
                 continue
             if m.group(1) == "0":
                 return None
-            done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}=0"], capture_output=True, text=True, timeout=10)
+            done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}=0"], capture_output=True, text=True, errors="replace", timeout=10)
             return name if done.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         pass
@@ -55,7 +55,7 @@ _MENU = re.compile(r"^\s+(\d+): (.+)$")
 
 def list_controls(dev: str, run=subprocess.run) -> list[dict]:
     try:
-        text = run(["v4l2-ctl", "-d", dev, "--list-ctrls-menus"], capture_output=True, text=True, timeout=10).stdout
+        text = run(["v4l2-ctl", "-d", dev, "--list-ctrls-menus"], capture_output=True, text=True, errors="replace", timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     found, current = {}, None
@@ -82,7 +82,7 @@ def set_control(dev: str, name: str, value, run=subprocess.run) -> bool:
     if name not in LABELS or not re.fullmatch(r"-?\d+", str(value)):
         return False
     try:
-        done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}={int(value)}"], capture_output=True, text=True, timeout=10)
+        done = run(["v4l2-ctl", "-d", dev, "-c", f"{name}={int(value)}"], capture_output=True, text=True, errors="replace", timeout=10)
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0

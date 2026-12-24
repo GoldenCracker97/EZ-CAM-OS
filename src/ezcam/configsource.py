@@ -142,6 +142,8 @@ def scan_sticks(volumes: list[UsbVolume], mounter: Mounter, mount_root: Path) ->
             log.warning("Could not read config on %s: %s", vol.device, e)
         finally:
             mounter.unmount(target)
+    # Files the box has blanked (an SD card that stays in its slot) never hide one that is filled in.
+    found = [f for f in found if not is_blank(f.text)] or found[:1]
     if not found:
         return None, []
     warnings = []
@@ -149,6 +151,13 @@ def scan_sticks(volumes: list[UsbVolume], mounter: Mounter, mount_root: Path) ->
         names = ", ".join(f.label or f.device for f in found)
         warnings.append(f"Settings files found on several drives ({names}); using {found[0].label or found[0].device}")
     return found[0], warnings
+
+
+def is_blank(text: str) -> bool:
+    """A settings file that fills in nothing, like the one the box leaves on a stick. One that holds
+    only mistakes is not blank: they have to be reported."""
+    r = parse(text, box=Config(wifi_ssid="any"))
+    return not r.present and not r.warnings
 
 
 def apply_text(text: str, saved_path: Path) -> ApplyResult:
@@ -168,12 +177,11 @@ def apply_text(text: str, saved_path: Path) -> ApplyResult:
 def apply_stick_text(text: str, saved_path: Path) -> ApplyResult:
     """A settings stick changes only the settings it fills in; everything else stays as the box
     has it (set on the status page, or by an earlier stick)."""
-    new = parse(text)
     old = load_saved(saved_path).config
+    new = parse(text, box=old)
     merged = replace(old, **{k: getattr(new.config, k) for k in new.present})
     changed = changed_keys(old, merged)
-    # "wifi_ssid is not set" is about the file; the box may well have its WiFi already.
-    warnings = [w for w in new.warnings if not (merged.wifi_ssid and w.startswith("wifi_ssid is not set"))]
+    warnings = list(new.warnings)
     if changed or not Path(saved_path).exists():
         try:
             save_atomic(saved_path, to_text(merged))

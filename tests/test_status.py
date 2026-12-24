@@ -325,3 +325,8 @@ def test_a_camera_a_little_short_is_not_called_uneven():
                               "stutter": True, "expected_fps": 60})
     assert summary(health=health_summary(snap, now=1000.0))["warnings"][-1] == (
         "The picture is stuttering: the camera is delivering 58 of 60 frames per second.")
+
+
+def test_bitrate_is_unknown_after_the_counter_started_again():
+    from ezcam.status import bitrate_mbps
+    assert bitrate_mbps((10.0, 50_000_000), (12.0, 1000)) is None        # was -200 Mbit/s for a moment

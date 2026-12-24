@@ -297,7 +297,7 @@ class Env:
 
     def lsblk(self) -> dict:
         r = subprocess.run(["lsblk", "-J", "-p", "-o", "NAME,TYPE,PARTLABEL,PARTTYPE,PARTN"],
-                           capture_output=True, text=True, timeout=15)
+                           capture_output=True, text=True, errors="replace", timeout=15)
         try:
             return json.loads(r.stdout or "{}")
         except ValueError:
@@ -313,7 +313,7 @@ class Env:
         """(folder, read_only) when the device is already mounted somewhere, else None."""
         try:
             r = subprocess.run(["findmnt", "-n", "-o", "TARGET,OPTIONS", "--source", device],
-                               capture_output=True, text=True, timeout=15)
+                               capture_output=True, text=True, errors="replace", timeout=15)
         except (OSError, subprocess.TimeoutExpired):
             return None
         for line in r.stdout.splitlines():

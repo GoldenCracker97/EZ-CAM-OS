@@ -56,7 +56,7 @@ def fetch_path_info(api: str = MEDIAMTX_API, timeout: float = 2) -> dict | None:
 
 
 def bitrate_mbps(prev: tuple[float, int] | None, cur: tuple[float, int]) -> float | None:
-    if prev is None or cur[0] - prev[0] <= 0:
+    if prev is None or cur[0] - prev[0] <= 0 or cur[1] < prev[1]:      # (the counter began again)
         return None
     return (cur[1] - prev[1]) * 8 / (cur[0] - prev[0]) / 1_000_000
 

@@ -5,8 +5,9 @@ from pathlib import Path
 from helpers import FIXTURES
 
 from ezcam import configsvc
-from ezcam.config import load_saved
+from ezcam.config import Config, load_saved, to_text
 from ezcam.configsource import (
+    StickConfig,
     apply_stick_text,
     blank_stick,
     UsbVolume,
@@ -320,3 +321,89 @@ def test_blanked_stick_tells_the_setup_wifi_password(tmp_path):
     assert "secret123" not in text
     assert "# This box's setup WiFi password (EZCam-Setup): Kd7xQm2Pvn" in text
     assert parse(text).present == set()                       # still a blank settings file
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+class FolderMounter:
+    """Each device is a folder."""
+
+    def __init__(self, folders):
+        self.folders = folders
+
+    def mount(self, device, target, readonly):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(self.folders[device])
+        return True
+
+    def unmount(self, target):
+        target.unlink()
+
+
+def _drives(tmp_path, **texts):
+    folders, volumes = {}, []
+    for name, text in texts.items():
+        d = tmp_path / name
+        d.mkdir()
+        (d / "ezcam.conf").write_text(text, encoding="utf-8")
+        folders[f"/dev/{name}"] = d
+        volumes.append(UsbVolume(f"/dev/{name}", name.upper(), "vfat"))
+    return volumes, FolderMounter(folders)
+
+
+def test_a_blank_file_never_hides_a_filled_in_one(tmp_path):
+    # The SD card the box blanked last time sorts before the USB stick with the new settings.
+    from ezcam.config import blank_text
+    volumes, mounter = _drives(tmp_path, mmcblk0p1=blank_text(), sda1="wifi_ssid = New\n")
+    found, warnings = scan_sticks(volumes, mounter, tmp_path / "mnt")
+    assert found.device == "/dev/sda1" and warnings == []
+
+
+def test_two_filled_in_files_are_reported(tmp_path):
+    volumes, mounter = _drives(tmp_path, sda1="wifi_ssid = A\n", sdb1="wifi_ssid = B\n")
+    found, warnings = scan_sticks(volumes, mounter, tmp_path / "mnt")
+    assert found.device == "/dev/sda1" and "several drives" in warnings[0]
+
+
+def test_a_stick_keeps_what_it_gets_wrong(tmp_path):
+    saved = tmp_path / "saved.conf"
+    saved.write_text(to_text(Config(wifi_ssid="Home", ssh_password="longenough1", stream_password="oldpassword1")))
+    r = apply_stick_text("ssh_enabled = true\nstream_password = no good\n", saved)
+    assert r.config.ssh_enabled is True and r.config.stream_password == "oldpassword1"
+    assert len(r.warnings) == 1 and "NO password" not in r.warnings[0] and "keeps" in r.warnings[0]
+
+
+def test_a_blank_stick_is_not_the_source_of_the_settings(tmp_path, monkeypatch):
+    # The page said "Settings from: USB stick" although the stick only held the blank file.
+    from ezcam.config import blank_text
+    (tmp_path / "ezcam.conf").write_text(to_text(Config(wifi_ssid="Home")))
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "STICK", blank_text()))
+    assert configsvc.main(["boot"]) == 0
+    state = read_json(tmp_path / "config.json", {})
+    assert state["source"] == "saved" and state["stick_label"] is None and state["warnings"] == []
+
+
+def test_a_new_box_with_only_a_blank_stick_asks_for_settings(tmp_path, monkeypatch):
+    from ezcam.config import blank_text
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "STICK", blank_text()))
+    configsvc.main(["boot"])
+    state = read_json(tmp_path / "config.json", {})
+    assert state["source"] == "default" and "ezcam.conf" in state["warnings"][0]
+
+
+def test_mistakes_on_a_stick_are_reported_even_when_nothing_could_be_used(tmp_path, monkeypatch):
+    (tmp_path / "ezcam.conf").write_text(to_text(Config(wifi_ssid="Home")))
+    _patch_svc(monkeypatch, tmp_path, StickConfig("/dev/sdb1", "STICK", "wifi name = Home\nhostname = my box!\n"))
+    configsvc.main(["scan"])
+    warnings = " ".join(read_json(tmp_path / "config.json", {})["warnings"])
+    assert "Unknown setting 'wifi name'" in warnings and "hostname" in warnings
+
+
+def test_a_stick_name_in_an_old_alphabet_does_not_hide_the_stick(tmp_path, monkeypatch):
+    # FAT labels are stored in the maker's code page: "MÜLLER" is not valid UTF-8, and lsblk passes it on.
+    import subprocess
+    (tmp_path / "lsblk").write_bytes(b'{"blockdevices": [{"name": "/dev/sda", "tran": "usb", "children": '
+                                     b'[{"name": "/dev/sda1", "fstype": "vfat", "label": "M\x9aLLER"}]}]}')
+    real = subprocess.run
+    monkeypatch.setattr(configsvc.subprocess, "run", lambda args, **kw: real(["cat", str(tmp_path / "lsblk")], **kw))
+    assert [v.device for v in list_config_volumes(configsvc.read_lsblk())] == ["/dev/sda1"]

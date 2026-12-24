@@ -31,7 +31,7 @@ INTERVAL_S = 5
 
 def _out(args: list[str]) -> str:
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=10).stdout
+        return subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 

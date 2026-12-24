@@ -24,7 +24,7 @@ def event(message: str, level: str = "info") -> None:
     """Record one timeline line. Never raises: logging must not break what it describes."""
     text = " ".join(str(message).split())          # one line: a line break would start a new journal field
     priority, levelno = _LEVELS.get(level, _LEVELS["info"])
-    payload = f"MESSAGE={text}\nPRIORITY={priority}\nSYSLOG_IDENTIFIER={IDENTIFIER}\n".encode()
+    payload = f"MESSAGE={text}\nPRIORITY={priority}\nSYSLOG_IDENTIFIER={IDENTIFIER}\n".encode(errors="replace")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
             s.sendto(payload, JOURNAL_SOCKET)

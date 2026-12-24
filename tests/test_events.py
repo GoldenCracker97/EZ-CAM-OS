@@ -70,3 +70,10 @@ def test_command_line(caplog):
         assert events.main([]) == 2
     assert [r.message for r in caplog.records] == [
         "Camera plugged in", "Stream stopped with a problem (exit-code: exited 1)"]
+
+
+def test_a_name_with_broken_characters_is_still_recorded(caplog):
+    import logging
+    with caplog.at_level(logging.INFO):
+        events.event("Camera connected: \udcff")       # half a character, from a damaged device name
+    assert "Camera connected" in caplog.text

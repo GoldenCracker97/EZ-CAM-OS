@@ -390,7 +390,7 @@ class RealEnv:
             try:
                 out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                       "stream=height", "-of", "csv=p=0", str(first)],
-                                     capture_output=True, text=True, timeout=30).stdout.strip()
+                                     capture_output=True, text=True, errors="replace", timeout=30).stdout.strip()
                 return int(out.splitlines()[0])
             except (OSError, ValueError, IndexError, subprocess.SubprocessError):
                 pass
@@ -407,7 +407,7 @@ class RealEnv:
         total = None
         if "-to" in cmd and "-ss" in cmd:
             total = float(cmd[cmd.index("-to") + 1]) - float(cmd[cmd.index("-ss") + 1])
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
         errors: list[str] = []
         reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
         reader.start()

@@ -246,9 +246,9 @@ def main() -> int:
     try:
         lsblk = json.loads(subprocess.run(
             ["lsblk", "-J", "-b", "-p", "-o", "NAME,TYPE,TRAN,RM,HOTPLUG,SIZE,PARTLABEL,MODEL"],
-            capture_output=True, text=True, check=True).stdout)
+            capture_output=True, text=True, errors="replace", check=True).stdout)
         medium = subprocess.run(["findmnt", "-no", "SOURCE", "/run/live/medium"],
-                                capture_output=True, text=True).stdout.strip()
+                                capture_output=True, text=True, errors="replace").stdout.strip()
         boot_disk = parent_disk(lsblk, medium) if medium else None
         disk = choose_target_disk(lsblk, sd_card_disks(), {boot_disk} if boot_disk else set(), emmc_disks())
         esp, root, image_dir = _find_images()

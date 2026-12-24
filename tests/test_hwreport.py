@@ -144,3 +144,13 @@ def test_processor_report_in_the_device_report(tmp_path):
     (tmp_path / "proc" / "cpuinfo").write_text(CPUINFO)
     text = devices_report(tmp_path / "sys", tmp_path / "proc", cameras=[], run=lambda *a, **k: None)
     assert text.startswith("Processor:\n  Intel(R) Celeron(R) J4005 CPU @ 2.00GHz, 2 cores\n  Encryption in hardware: AES-NI yes")
+
+
+def test_timeline_reads_lines_the_journal_stored_as_bytes():
+    # journalctl gives a line with unprintable characters as a list of numbers.
+    import json
+    from ezcam.hwreport import format_timeline
+    line = json.dumps({"__REALTIME_TIMESTAMP": "1766500000000000", "PRIORITY": "6",
+                       "MESSAGE": list("Camera connected: Ü\x07".encode())})
+    text = format_timeline(line)
+    assert "Camera connected: Ü" in text and "[67" not in text

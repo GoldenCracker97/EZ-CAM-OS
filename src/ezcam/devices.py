@@ -43,10 +43,13 @@ class AudioSource:
 
 
 def _read(path: Path) -> str:
+    """A name or number the kernel gives for a device. It cuts long camera names at 31 bytes, which can
+    split a letter, and passes on whatever else the maker put in: only what can be shown is kept."""
     try:
-        return path.read_text().strip()
+        text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return ""
+    return "".join(c for c in text if c.isprintable()).strip()
 
 
 def _usb_device(node: Path) -> Path | None:

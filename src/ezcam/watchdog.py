@@ -232,7 +232,7 @@ class RestartWatch:
 def _n_restarts() -> int | None:
     try:
         out = subprocess.run(["systemctl", "show", "-p", "NRestarts", "--value", "ezcam-pipeline.service"],
-                             capture_output=True, text=True, timeout=10).stdout.strip()
+                             capture_output=True, text=True, errors="replace", timeout=10).stdout.strip()
         return int(out)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -523,7 +523,7 @@ class ViewerDropWatch:
         """Read the stream server's log as it is written (in a background thread)."""
         try:
             proc = subprocess.Popen(["journalctl", "-u", "mediamtx", "-f", "-n", "0", "-o", "cat"],
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
         except OSError:
             return
         for line in proc.stdout:

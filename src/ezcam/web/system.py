@@ -30,7 +30,7 @@ from ..update import BOOT_STATE, UPDATE_STATE, read_build_info
 
 def _out(args: list[str], timeout: float = 10) -> str:
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+        return subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 

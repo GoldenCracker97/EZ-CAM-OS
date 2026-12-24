@@ -130,9 +130,9 @@ def plan_pipeline(
 def query_modes(dev: str) -> tuple[list[Mode], bool]:
     try:
         formats = subprocess.run(["v4l2-ctl", "-d", dev, "--list-formats-ext"],
-                                 capture_output=True, text=True, timeout=5)
+                                 capture_output=True, text=True, errors="replace", timeout=5)
         current = subprocess.run(["v4l2-ctl", "-d", dev, "--get-fmt-video"],
-                                 capture_output=True, text=True, timeout=5)
+                                 capture_output=True, text=True, errors="replace", timeout=5)
     except (subprocess.TimeoutExpired, OSError):
         return [], False
     if formats.returncode != 0:
