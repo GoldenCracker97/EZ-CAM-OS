@@ -105,7 +105,7 @@ def main() -> int:
     for line in proc.stderr:                     # FFmpeg names the URL, key included, in its errors
         sys.stderr.write(mask(line, cfg.twitch_stream_key))
         sys.stderr.flush()
-    return proc.wait()
+    return 1 if proc.wait() else 0               # FFmpeg's own codes read like something else in the log ("224/PAM")
 
 
 if __name__ == "__main__":

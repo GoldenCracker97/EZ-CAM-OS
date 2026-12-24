@@ -12,7 +12,8 @@ from pathlib import Path
 from break_it import ask, check, failed, now, said, wait
 
 SLOW, KEY, WORK = int(os.environ.get("SLOW", "1")), "live_test_0123456789", Path("/run/twitch-test")
-BASE = "logLevel: warn\nrtsp: false\nhls: false\nwebrtc: false\nsrt: false\nmoq: false\nrtmp: true\nrtmpAddress: 127.0.0.1:1935\n" \
+# readTimeout: this VM needs a while until the first picture is encoded.
+BASE = "logLevel: warn\nreadTimeout: 120s\nrtsp: false\nhls: false\nwebrtc: false\nsrt: false\nmoq: false\nrtmp: true\nrtmpAddress: 127.0.0.1:1935\n" \
        "api: true\napiAddress: 127.0.0.1:19997\npaths:\n  all_others:\n"
 REFUSES = "authMethod: internal\nauthInternalUsers:\n- user: someone\n  pass: else\n  permissions:\n  - action: publish\n" \
           "- user: any\n  ips: ['127.0.0.1']\n  permissions:\n  - action: api\n"
