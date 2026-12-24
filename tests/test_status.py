@@ -360,3 +360,24 @@ def test_an_empty_corner_is_explained():
     assert said(pip=PIP, pip_seen=["x", "3"]) == []
     assert said(status="no_camera", camera=None) == []                    # nothing streams: that is said elsewhere
     assert said(status="off") == []
+
+
+# ---------- a stream that was stopped on purpose (v0.3.0) ----------
+
+@pytest.mark.parametrize("off, busy, label", [(True, False, "off"), (False, True, "workspace")])
+def test_a_stream_stopped_on_purpose_leaves_no_old_notices(off, busy, label):
+    # Found by a simulated life: while the Workspace shrank videos, the page went on warning about the last stream.
+    from ezcam.status import pipeline_now
+    last = {**PIPE_CAMLINK, "status": "starting", "codec": "hevc", "codec_slow": True, "fps_limit": {"limit": 30, "from": 60.0},
+            "decode_cap": {"limit": 30, "from": 60.0}, "extras_off": True, "camera_fallback": True, "audio_fallback": True,
+            "pip": {"name": "C920", "width": 640, "height": 360, "fps": 30.0, "dev": "/dev/video4"}, "decoder": "processor"}
+    health = {"stutter": True, "camera_fps": 20.0, "encode_fps": 20.0, "expected_fps": 60.0, "behind_s": 12, "mic_silent_s": 90, "pip_fps": 5.0}
+    quiet = {"config_state": {"source": "usb", "warnings": []}, "bitrate": None}
+    s = summary(pipeline=pipeline_now(last, off, busy, ready=False), path_info=None, health=health, **quiet)
+    assert s["camera_status"] == label and s["warnings"] == []
+    assert s["camera_fallback_note"] is None and s["audio_fallback_note"] is None and s["pip_label"] is None
+    # What is true of the box stays: this one has no hardware encoder.
+    s = summary(pipeline=pipeline_now({**last, "encoder": "software", "emergency": True}, off, busy, ready=False), path_info=None, **quiet)
+    assert len(s["warnings"]) == 1 and "No hardware video encoder" in s["warnings"][0]
+    # While the last pictures still arrive, the stream is there.
+    assert pipeline_now(last, off, busy, ready=True) == last

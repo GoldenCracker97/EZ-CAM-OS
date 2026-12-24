@@ -129,11 +129,18 @@ def security_notes(cfg: Config) -> list[str]:
     return notes
 
 
+# What the stream service's note says about the box; the rest is about the stream it started.
+BOX_FACTS = ("encoder", "encoder_driver", "emergency", "codec", "codec_fallback", "audio_setting", "updated_at")
+
+
 def pipeline_now(pipeline: dict, off: bool, busy: bool, ready: bool) -> dict:
     """The stream service's last note, or that the stream was stopped on purpose. The Workspace stops
-    the service itself, and the kill switch is faster than it: its last note is old news then."""
+    the service itself, and the kill switch is faster than it: what it noted about its last stream
+    (a lowered frame rate, a second camera) is old news then."""
     stopped = "off" if off else "workspace" if busy else None
-    return dict(pipeline, status=stopped, camera=None) if stopped and not ready else pipeline
+    if not stopped or ready:
+        return pipeline
+    return {**{k: v for k, v in pipeline.items() if k in BOX_FACTS}, "status": stopped, "camera": None}
 
 
 def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict | None,
@@ -173,7 +180,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         audio_label += " (muted)"
     readers = (path_info or {}).get("readers") or []
     warnings = list(config_state.get("warnings") or [])
-    stutter = stutter_warning(health)
+    stutter = None if stopped else stutter_warning(health)
     if stutter:
         warnings.append(stutter)
     if ((health or {}).get("twitch") or {}).get("refused"):
@@ -200,7 +207,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
         warnings.append(f"Frame rate lowered to {limit['limit']} fps because the box could not keep up at "
                         f"{limit['from']:g} fps. Choose a frame rate under Settings, Camera and picture to change this.")
     behind = (health or {}).get("behind_s") or 0
-    if behind >= 5:
+    if behind >= 5 and not stopped:
         warnings.append(f"The stream is {behind} seconds behind, because the box can't keep up with it. Choose a lower "
                         "frame rate under Settings, Camera and picture, or switch off the second camera, logo or card.")
     restarts = (health or {}).get("restarts_last_hour") or 0
