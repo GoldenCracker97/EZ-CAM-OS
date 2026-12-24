@@ -1,0 +1,20 @@
+# Ideas for v0.3.1
+
+A list, not a plan: nothing here is decided or designed. v0.2.9 and v0.3.0 stay bug fixes only, so
+new features wait here until v0.3.0 is out and stable.
+
+## Put aside earlier
+
+- **Alerts on a phone or in Discord** when the stream stops, the camera drops out, stutter goes on
+  or the box restarts (for example through ntfy or a Discord webhook). Today a problem only shows on
+  the status page.
+
+## Suggested earlier, not picked so far
+
+- **Open the status page from outside the home**, without opening ports on the router (for example
+  through Tailscale).
+- **Control Streamlabs or OBS from the box**, for example switch to its own "Be right back" scene.
+
+## New
+
+Nothing yet.
