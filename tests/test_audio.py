@@ -1,6 +1,3 @@
-import json
-import socket
-import time
 
 from ezcam import control
 from ezcam.audio import AudioLevels, audio_filter, mic_volume

@@ -480,7 +480,6 @@ def test_a_camera_with_its_own_sound_delay_uses_it():
 # ---------- the graphics-chip check is kept between starts (v0.2.3) ----------
 
 def test_a_hardware_encoder_result_is_reused_at_the_next_start(tmp_path, monkeypatch):
-    from ezcam.encoder import to_dict
     monkeypatch.setattr(runner, "ENCODER_CACHE", tmp_path / "run.json")
     monkeypatch.setattr(runner, "ENCODER_KEPT", tmp_path / "kept.json")
     monkeypatch.setattr(runner, "encoder_key", lambda: "v0.2.3|6.12|8086:3185")

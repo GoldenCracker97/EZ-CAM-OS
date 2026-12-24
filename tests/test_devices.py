@@ -1,7 +1,5 @@
 from ezcam.devices import (
     AudioSource,
-    Camera,
-    Mic,
     choose_audio,
     list_cameras,
     list_mics,

@@ -1,6 +1,5 @@
 import json
 import threading
-from pathlib import Path
 
 from ezcam import actions
 from ezcam.actions import Env, handle, request, serve_once

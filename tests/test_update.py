@@ -9,7 +9,6 @@ import pytest
 from ezcam import update
 from ezcam.config import Config
 from ezcam.update import (
-    Release,
     api_base,
     asset_names,
     bless_uki,

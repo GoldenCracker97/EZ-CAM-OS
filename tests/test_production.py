@@ -10,7 +10,6 @@ import ssl
 import threading
 import time
 import urllib.request
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -19,7 +18,7 @@ from test_web import FakeSystem, auth
 from ezcam import actions
 from ezcam.actions import Env, handle
 from ezcam.backup import BackupError, make_backup, merge_backup, read_backup
-from ezcam.config import Config, load_saved, parse, save_atomic, to_text
+from ezcam.config import Config, load_saved, save_atomic, to_text
 from ezcam.firewall import render_rules
 from ezcam.network import hotspot_password, make_hotspot_password
 from ezcam.tls import ensure_certificate
