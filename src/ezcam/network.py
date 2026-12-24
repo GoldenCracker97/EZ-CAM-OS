@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -29,6 +28,12 @@ def _kf_escape(value: str) -> str:
     return s
 
 
+def _kf_ssid(name: str) -> str:
+    """A WiFi name as the numbers of its bytes, which NetworkManager also reads. As text it takes
+    "12;34;" for such a list and drops backslashes before semicolons."""
+    return "".join(f"{b};" for b in name.encode())
+
+
 def _uuid(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{name}.ezcam"))
 
@@ -44,7 +49,7 @@ def render_wifi_keyfile(cfg: Config) -> str:
         "\n"
         "[wifi]\n"
         "mode=infrastructure\n"
-        f"ssid={_kf_escape(cfg.wifi_ssid)}\n"
+        f"ssid={_kf_ssid(cfg.wifi_ssid)}\n"
         + {"5": "band=a\n", "2.4": "band=bg\n"}.get(cfg.wifi_band, "")      # auto: either band
         + "\n"
     )
@@ -164,8 +169,17 @@ def sync_connections(nmcli_device_text: str, wifi_configured: bool, run=subproce
 
 
 def _split_terse(line: str) -> list[str]:
-    """Split one line of `nmcli -t` output on unescaped colons."""
-    return [p.replace("\\:", ":").replace("\\\\", "\\") for p in re.split(r"(?<!\\):", line)]
+    """Split one line of `nmcli -t` output on its colons; a backslash marks the next character as text."""
+    parts, escaped = [""], False
+    for c in line:
+        if escaped or c not in "\\:":
+            parts[-1] += c
+            escaped = False
+        elif c == ":":
+            parts.append("")
+        else:
+            escaped = True
+    return parts
 
 
 def _devices(text: str) -> list[list[str]]:

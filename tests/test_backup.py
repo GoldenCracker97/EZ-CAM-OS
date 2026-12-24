@@ -64,3 +64,30 @@ def test_restore_refuses_bad_files():
     # settings a newer box knows are ignored, not refused
     b = read_backup(_zip({"backup.json": info, "ezcam.conf": "wifi_ssid = Home\nfuture_setting = 1\n"}))
     assert parse(b.settings_text).config.wifi_ssid == "Home"
+
+
+def test_damaged_and_locked_zip_files_are_refused_in_words():
+    # A half-copied file gave the page an error 500 instead of an answer.
+    info = json.dumps({"kind": "ezcam-backup", "format": 1, "version": "v0.2.6"})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("backup.json", info)
+        z.writestr("ezcam.conf", to_text(Config(wifi_ssid="Home")))
+    good = bytearray(buf.getvalue())
+    for at in range(0, len(good), 7):
+        bad = bytearray(good)
+        bad[at] ^= 0xFF
+        try:
+            read_backup(bytes(bad))
+        except BackupError:
+            pass
+    locked = bytearray(good)
+    for sig, off in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):             # the "encrypted" flag of every entry
+        i = locked.find(sig)
+        while i >= 0:
+            locked[i + off] |= 1
+            i = locked.find(sig, i + 4)
+    with pytest.raises(BackupError):
+        read_backup(bytes(locked))
+    with pytest.raises(BackupError):
+        read_backup(_zip({"backup.json": "[" * 200000, "ezcam.conf": "x=1"}))

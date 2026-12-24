@@ -31,13 +31,13 @@ def recorder(calls):
 
 def test_wifi_keyfile():
     k = render_wifi_keyfile(Config(wifi_ssid="Home", wifi_password="hunter22"))
-    assert "id=ezcam-wifi" in k and "ssid=Home\n" in k and "psk=hunter22\n" in k
+    assert "id=ezcam-wifi" in k and "ssid=72;111;109;101;\n" in k and "psk=hunter22\n" in k
     assert "autoconnect-retries=0" in k and "key-mgmt=wpa-psk" in k and "mode=infrastructure" in k
 
 
 def test_keyfile_escapes_awkward_values():
     k = render_wifi_keyfile(Config(wifi_ssid=" My Net ", wifi_password="back\\slash pw "))
-    assert "ssid=\\sMy Net\\s\n" in k
+    assert "ssid=32;77;121;32;78;101;116;32;\n" in k
     assert "psk=back\\\\slash pw\\s\n" in k
 
 
@@ -293,3 +293,21 @@ def test_make_password_uses_no_look_alikes():
     for _ in range(50):
         pw = make_password(20)
         assert len(pw) == 20 and not set(pw) & set("0O1lI")
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_any_wifi_name_is_written_so_networkmanager_reads_it_back():
+    # As text, NetworkManager reads "12;34;" as two bytes and drops backslashes before semicolons.
+    from ezcam.network import render_wifi_keyfile
+    for name in ("Home", "12;34;", "a\\;b", " lead and trail ", "Café 漢字 😀", "tab\there"):
+        line = next(l for l in render_wifi_keyfile(Config(wifi_ssid=name)).splitlines() if l.startswith("ssid="))
+        numbers = line.removeprefix("ssid=").rstrip(";").split(";")
+        assert bytes(int(n) for n in numbers).decode() == name
+
+
+def test_nmcli_lines_with_colons_and_backslashes():
+    from ezcam.network import _split_terse
+    assert _split_terse(r"yes:My\:WiFi:80") == ["yes", "My:WiFi", "80"]
+    assert _split_terse(r"yes:ends in backslash\\:80") == ["yes", "ends in backslash\\", "80"]
+    assert _split_terse(r"a\\\:b::") == ["a\\:b", "", ""]

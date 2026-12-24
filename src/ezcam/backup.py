@@ -100,9 +100,9 @@ def read_backup(data: bytes) -> Backup:
             if not isinstance(controls, dict):
                 raise not_ours
         overlays = {n: z.read(f"overlays/{n}") for n in OVERLAY_NAMES if f"overlays/{n}" in names}
-    except (zipfile.BadZipFile, KeyError, ValueError, UnicodeDecodeError) as e:
-        if isinstance(e, BackupError):
-            raise
+    except BackupError:
+        raise
+    except Exception as e:                             # damaged or locked zip files fail in many ways
         raise not_ours from e
     merge_backup(text, Config())                       # bad values: refused before anything else
     return Backup(text, controls, overlays, info)
