@@ -40,6 +40,12 @@ def test_a_change_somebody_made_is_fine_but_a_cut_out_of_nowhere_stands_out():
     assert not read_log.story(HEAD + UNPLUGGED + LOGS, since="2026-12-24 00:12")[1]
 
 
+def test_a_frame_rate_chosen_on_the_page_was_asked_for():
+    text = HEAD + ("2026-12-24 02:53:11    Frame rate for this camera: automatic\n2026-12-24 02:53:11    Stream stopped\n"
+                   "2026-12-24 02:53:12    Stream starting: Logitech BRIO, 1920x1080 at 60 fps\n") + LOGS
+    assert not read_log.story(text)[1]
+
+
 def test_a_slow_camera_or_dropped_frames_stand_out_but_not_a_short_warm_up():
     assert not read_log.story(HEAD + LOGS + "".join(health(m, 57.5 if m < 10 else 59.3) for m in range(60)))[1]
     assert read_log.story(HEAD + LOGS + "".join(health(m, 48.0) for m in range(60)))[1]

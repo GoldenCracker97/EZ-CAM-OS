@@ -24,12 +24,12 @@ HEALTH = re.compile(r"Health: camera ([\d.]+) of ([\d.]+) fps, (\d+) repeated an
 LEAK = re.compile(r"[a-z]+://[^:/@\s]*:(?!\*\*\*@|PASSWORD@)[^@\s]+@|passphrase=(?!\*\*\*|PASSWORD)[^&\s\"]+")
 WARM_MIN = 15           # a webcam that was off for hours runs a little slow for about this long
 TROUBLE = re.compile(r"[Ee]rror|ERROR|[Ff]ail|[Rr]efused|[Tt]imed out|Traceback|Exception|[Dd]enied|WAR |ERR |[Oo]ut of memory|I/O error")
-ASKED = ("Settings changed", "Stream turned", "A new stream password", "Update", "Box s", "Version", "Camera connected", "Lighting preset",
+ASKED = ("Settings changed", "Stream turned", "A new stream password", "Update", "Box s", "Version", "Camera connected", "Lighting preset", "Frame rate for this", "Restart requested",
          "Hang protection", "Network connected", "Workspace", "Settings loaded")
 HARMLESS = re.compile(
     r"GET /|POST /|audit|regulatory|yoyo|alsactl|avahi|udev-worker|ifstate|nm-dispatcher|RAS:|mmc0: Failed to initialize"
     r"|EOI missing|SMART error|error -?0\b|errors=remount|Correctable Errors|without errors|fsck|0 errors"
-    r"|Broken pipe|exited with error: returned code|Failed reading RTSP data|404 ?Not Found|closed: failed to authenticate"      # a stream stopped
+    r"|Broken pipe|exited with error: returned code|Failed reading RTSP data|in the pull function|IO error: End of file|Error during demuxing|D-Bus is shutting down|404 ?Not Found|closed: failed to authenticate"      # a stream stopped
     r"|systemd-timesyncd|Failed with result 'signal'|to keep its frame rate"
     r"|fill_dict_with_properties|wpa_dbus_get|Failed to construct signal|recordPath without")
 
