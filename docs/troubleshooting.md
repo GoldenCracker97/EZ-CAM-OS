@@ -47,6 +47,7 @@ Open **https://ezcam.local**:
 |---|---|
 | `Stutter: … (camera delivered X of Y fps)` | The camera itself is sending fewer frames: often dim light, a slow USB port or a long cable. |
 | `Stutter: … (the box encoded X of Y fps)` | The box can't keep up: lower the frame rate or the bitrate. |
+| `The box could not keep up, and the stream was … s behind; …` | These settings are too much for the box, and it made them easier by itself. HEVC, 60 fps, a second camera and a logo cost the most. Changing any video setting tries the old ones again. |
 | `Stutter: … (frames arrived unevenly …)` | The camera sends its full rate but in bursts; usually a busy USB bus. |
 | `No video for over …; restarting the stream` | The camera stopped sending; the box restarted the stream. |
 | `The last shutdown was not clean` | The power was cut or the box crashed; the last few seconds of logs may be missing. |
