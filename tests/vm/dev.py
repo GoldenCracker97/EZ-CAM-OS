@@ -263,22 +263,29 @@ def power_cuts(times: int) -> int:
 
 
 def damaged_data() -> int:
-    """Overwrite the data partition's table of used blocks under the running box, and pull the plug."""
+    """Overwrite the data partition's tables of used blocks under the running box, and pull the plug. A quick
+    check at the start can't see that; the system notices it while it runs, goes on, and mends it at the
+    start after that, with nobody at a keyboard."""
+    look = """d=$(readlink -f /dev/disk/by-partlabel/ezcam-data)
+dumpe2fs -h $d 2>/dev/null | grep "Filesystem state"; journalctl -b -k -o cat --no-pager | grep -c "EXT4-fs error"
+journalctl -b -u "systemd-fsck@*" -o cat --no-pager | grep -v "^St\\|^Fin" | head -12 | cut -c1-160
+findmnt -n -o TARGET,OPTIONS /data | cut -c1-60; grep -c = /data/ezcam.conf"""
     ssh = connect(60)
-    print("before:", flush=True)
-    root(ssh, "ls /data; grep -c = /data/ezcam.conf")
     root(ssh, """d=$(readlink -f /dev/disk/by-partlabel/ezcam-data); sync
 for b in $(dumpe2fs $d 2>/dev/null | grep -oE "[Bb]lock bitmap at [0-9]+" | grep -oE "[0-9]+$" | head -8); do dd if=/dev/urandom of=$d bs=4096 seek=$b count=1 conv=notrunc,fsync status=none; done
-debugfs -w -R "set_super_value state 2" $d 2>/dev/null; sync; e2fsck -n $d 2>&1 | tail -3""")
-    stop(signal.SIGKILL)
-    time.sleep(1)
-    power_on()
-    ssh = connect(240 * SLOW)
-    time.sleep(20)
-    return root(ssh, """journalctl -b -o cat --no-pager | grep -iE "fsck|e2fsck|ezcam-data" | head -12 | cut -c1-160
-findmnt -n -o TARGET,OPTIONS /data | cut -c1-90; ls /data; grep -c = /data/ezcam.conf
-findmnt -n -o OPTIONS /data | grep -q "^rw" && touch /data/written && rm /data/written && grep -q "wifi_ssid = ." /data/ezcam.conf \
-  && e2fsck -n $(readlink -f /dev/disk/by-partlabel/ezcam-data) 2>&1 | tail -1 && echo "ok   the box mended its data partition by itself" || { echo "FAIL the data partition is not usable"; exit 1; }""")
+grep -c = /data/ezcam.conf""")
+    for start_ in ("the first start after the damage", "the start after that"):
+        stop(signal.SIGKILL)
+        time.sleep(1)
+        power_on()
+        ssh = connect(240 * SLOW)
+        time.sleep(30)
+        print(f"-- {start_}:", flush=True)
+        root(ssh, look)
+        root(ssh, "for n in $(seq 40); do head -c 3000000 /dev/urandom > /data/fill$n; done; sync; rm /data/fill*; sync")     # so that every table is looked at
+    return root(ssh, """d=$(readlink -f /dev/disk/by-partlabel/ezcam-data); touch /data/written && rm /data/written && grep -q "wifi_ssid = ." /data/ezcam.conf || { echo "FAIL the data partition is not usable"; exit 1; }
+n=$(journalctl -b -k -o cat --no-pager | grep -c "EXT4-fs error"); s=$(dumpe2fs -h $d 2>/dev/null | grep "Filesystem state")
+[ "$n" = 0 ] && echo "$s" | grep -q "clean$" && echo "ok   the box mended its data partition by itself, and kept the settings" || { echo "FAIL still damaged: $n errors, $s"; exit 1; }""")
 
 
 def main() -> int:
