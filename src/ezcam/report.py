@@ -82,6 +82,6 @@ ROWS = [
 
 
 def format_report(report: dict) -> str:
-    lines = [f"{'':<25}{'Last 24 hours':>16}{'Last 7 days':>16}"]
-    lines += [f"{label:<25}{show(report['day']):>16}{show(report['week']):>16}" for label, show in ROWS]
-    return "\n".join(lines) + "\n"
+    rows = [("", "Last 24 hours", "Last 7 days")] + [(label, show(report["day"]), show(report["week"])) for label, show in ROWS]
+    wide = max(16, max(len(cell) for row in rows for cell in row[1:]) + 2)
+    return "".join(f"{label:<25}{day:>{wide}}{week:>{wide}}\n" for label, day, week in rows)
