@@ -372,6 +372,10 @@ function gb(bytes) { return (bytes / 1e9).toFixed(bytes < 10e9 ? 1 : 0) + " GB";
 // Everywhere in this browser's own time (the box's clock is on UTC).
 const when = (ts) => new Date(ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
 
+// The newest recordings; older ones on request. One-minute files kept for a week are 10,000: drawing them
+// all froze a phone for seconds, again every half minute.
+let listed = 100, listShown = "";
+
 async function loadRecordings() {
   try {
     const r = await (await fetch("/api/recordings")).json();
@@ -398,6 +402,12 @@ async function loadRecordings() {
       ? `Recordings ${gb(d.recordings)}, ` + (savedBytes ? `saved videos ${gb(savedBytes)}, ` : "") +
         `other ${gb(Math.max(0, d.used - d.recordings - savedBytes))}, free ${gb(d.free)} of ${gb(d.total)}`
       : "The data partition is not available, so nothing is recorded.";
+    const files = r.files.slice(0, listed), older = r.files.length - files.length;
+    const list = JSON.stringify([saved, files, older]);
+    if (list === listShown) return;
+    listShown = list;
+    $("recordings_older").hidden = !older;
+    $("recordings_more").textContent = `Show more (${older.toLocaleString()} older)`;
     const savedRows = saved.map((v) => {
       const tr = document.createElement("tr");
       const first = tr.appendChild(document.createElement("td"));
@@ -412,7 +422,7 @@ async function loadRecordings() {
       cell.appendChild(del);
       return tr;
     });
-    const rows = r.files.map((f) => {
+    const rows = files.map((f) => {
       const tr = document.createElement("tr");
       const link = Object.assign(document.createElement("a"), {href: "/recordings/" + f.name, textContent: "Download", download: ""});
       const cell1 = tr.appendChild(Object.assign(document.createElement("td"), {textContent: when(f.start_ts) + (f.current ? " (recording now)" : "")}));
@@ -439,6 +449,7 @@ async function loadRecordings() {
     $("storage_text").textContent = "Could not be loaded.";
   }
 }
+$("recordings_more").addEventListener("click", () => { listed += 200; loadRecordings(); });
 keepFresh(["recordings", "settings"], loadRecordings, 30000);
 
 async function deleteRecordings(which, question) {

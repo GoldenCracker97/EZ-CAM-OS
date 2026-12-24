@@ -18,6 +18,7 @@ wait
 (check live; check clips; check workspace) &
 check connection &
 check sync &
+check recordings &
 check themes &
 check monkey desktop $RANDOM &
 check monkey phone $RANDOM &
