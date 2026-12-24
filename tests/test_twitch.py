@@ -208,3 +208,13 @@ def test_shorter_backup_minutes_count_for_the_backup_that_is_running():
     c = control()
     assert _play(c, BACKUP, (400, True, True), (100, False, True))[-1] == 498
     assert c.decide(500, replace(BACKUP, twitch_backup_minutes=1), False, True) is False
+
+
+def test_silence_of_the_stream_server_is_no_absence_of_obs():
+    # tests/life.py: OBS was about to reconnect when the stream server stopped answering. Nothing was known
+    # for 30 seconds, and the box went live.
+    c = control()
+    assert _play(c, BACKUP, (400, True, True), (8, False, True), (30, False, None), (18, False, True), (60, True, True)) == []
+    # A backup that is running goes on, though.
+    live = _play(control(), BACKUP, (400, True, True), (40, False, True), (10, False, None), (10, False, True))
+    assert live == list(range(420, 460, 2))

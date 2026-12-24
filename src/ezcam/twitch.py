@@ -65,6 +65,7 @@ class TwitchControl:
         self.session_start = None         # a short interruption doesn't end the session
         self.missed_since = None          # since when there is a picture that nobody fetches
         self.took_over = False
+        self.streaming = False            # the stream server's last answer
         self.manual = False
         self.connected_since = None
         self.last_viewer = None
@@ -78,7 +79,11 @@ class TwitchControl:
     def backing_up(self, now: float, cfg: Config) -> bool:
         return self.dropped_at is not None and now <= self.dropped_at + cfg.twitch_backup_minutes * 60 and not self.cancelled
 
-    def decide(self, now: float, cfg: Config, viewer: bool, streaming: bool, live: bool | None = None) -> bool:
+    def decide(self, now: float, cfg: Config, viewer: bool, streaming: bool | None, live: bool | None = None) -> bool:
+        """streaming: None when the stream server didn't answer. That is no news: a broadcast goes on, and
+        nobody is missed yet."""
+        news = streaming is not None
+        self.streaming = streaming = bool(streaming) if news else self.streaming
         guard = cfg.live_backup_guard and cfg.live_detection != "off" and live is not None
         if viewer:
             if self.connected_since is None:
@@ -94,7 +99,7 @@ class TwitchControl:
                     not (guard and not (live or self.live_with_viewer)):
                 self.dropped_at = now
             self.connected_since = None
-        if viewer or not streaming:
+        if viewer or not streaming or not news:
             self.missed_since = None
         elif self.missed_since is None:
             self.missed_since = now
@@ -106,7 +111,7 @@ class TwitchControl:
             return True
         if cfg.twitch_mode == "manual":
             return self.manual
-        if not viewer and self.backing_up(now, cfg) and now - self.missed_since >= self.wait_s:
+        if self.missed_since is not None and self.backing_up(now, cfg) and now - self.missed_since >= self.wait_s:
             self.took_over = True
         return self.took_over
 

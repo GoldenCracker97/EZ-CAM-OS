@@ -460,7 +460,6 @@ class TwitchRunner:
         self.run, self.restarts = run, restarts
         self.control = TwitchControl()
         self.live = False
-        self.streaming = False
         self.reason = None
         self.stops_seen = 0
         self._forget()
@@ -470,8 +469,6 @@ class TwitchRunner:
         self.looked, self.counted, self.drops = float("-inf"), None, []
 
     def update(self, now: float, cfg, viewer: bool, streaming: bool | None, control: dict, live: bool | None = None) -> None:
-        """streaming: None when the stream server didn't answer. That is no news: a broadcast goes on."""
-        self.streaming = streaming = self.streaming if streaming is None else streaming
         self.control.manual = bool(control.get("manual"))
         if int(control.get("stop_backup") or 0) > self.stops_seen:
             self.stops_seen = int(control.get("stop_backup") or 0)
