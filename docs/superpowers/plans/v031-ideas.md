@@ -17,4 +17,6 @@ new features wait here until v0.3.0 is out and stable.
 
 ## New
 
-Nothing yet.
+- **A switch to turn off the preview** on the status page. The preview is a second copy of the stream,
+  so without it the box has less to do and the network carries less while the page is open.
+  To decide: whether the box remembers it for everyone or each browser for itself.
