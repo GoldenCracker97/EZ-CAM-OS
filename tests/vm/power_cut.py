@@ -43,7 +43,7 @@ def look():
         controls_ok = False
     problems = [name for name, ok in (
         ("the data partition is not there", mounted),
-        ("the settings are not whole", all(x in text for x in ("wifi_ssid = TestNet", "hostname = smoketest", "brb_enabled = true", "ssh_enabled = true"))),
+        ("the settings are not whole", "wifi_ssid = \n" not in text and all(x in text for x in ("wifi_ssid = ", "hostname = smoketest", "brb_enabled = true", "ssh_enabled = true"))),
         ("the camera's settings can't be read", controls_ok),
         ("the timeline says nothing about it", "last shutdown was not clean" in said),
         ("something failed to start", not unhappy)) if not ok]

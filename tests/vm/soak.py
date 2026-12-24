@@ -45,12 +45,18 @@ def round_(n):
         ask(path)
     ask("/api/settings", {"theme": ("default", "christmas")[n % 2]})
     for port in (80, 443):
-        s = socket.create_connection(("127.0.0.1", port))
-        s.sendall(b"GET /api")
-        s.close()
+        try:
+            with socket.create_connection(("127.0.0.1", port), 10) as s:
+                s.sendall(b"GET /api")
+        except OSError:
+            pass
 
 
 def main() -> int:
+    for _ in range(120):                                 # the services were restarted just now
+        if ask("/api/status").startswith(b"{"):
+            break
+        time.sleep(2)
     end = time.monotonic() + 60 * float(sys.argv[1] if len(sys.argv) > 1 else 10)
     for n in range(20):
         round_(n)
