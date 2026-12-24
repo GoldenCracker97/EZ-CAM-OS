@@ -105,7 +105,7 @@ All off by default, under **Settings → Extras**:
 - **Logo:** upload a PNG (see-through parts stay see-through), pick a corner and a width.
 - **Be right back:** adds a button to the **Live** tab that switches the picture to a card and back at once, without restarting the stream. Upload your own card (PNG or JPEG) or use the plain one. The microphone stays on; mute it on the Live tab if you like.
 
-They're drawn on the graphics chip. If they keep stopping the stream, the box turns them off until it restarts and says so on the timeline. Clocks and alerts belong in Streamlabs or OBS, which do them well.
+They're drawn on the graphics chip. If they keep stopping the stream, the box turns them off and says so on the page and the timeline; they get one more try at the next start of the stream, and restarting the box brings them back. Clocks and alerts belong in Streamlabs or OBS, which do them well.
 
 ## Straight to Twitch
 
