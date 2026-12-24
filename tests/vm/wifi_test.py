@@ -4,7 +4,9 @@
 The kernel's simulated radios (mac80211_hwsim) are real to Linux: one stays with the box, one goes
 to a "router" and one to a "phone", each in a network of its own. So the box really joins, loses and
 finds a WiFi through NetworkManager, whatever its name and password, and a phone really uses the
-setup hotspot. The VM's network cable is pulled while that is tested.
+setup hotspot. The VM's network cable is pulled while that is tested, so its answers come at the end.
+
+    wifi_test.py [names]      names: only joining, not the hotspot
 """
 import json
 import os
@@ -153,6 +155,8 @@ def main():
                                      ("Café 漢字 😀", " leading and trailing ", False), ("back\\slash;semi", "f" * 63, False), ("Newer", "short", True),
                                      ("Open House", "", False), ("Home", "hunter2222", False)):
             joins(box, router_dev, name, password, wpa3)
+        if "names" in sys.argv:                          # only the names, passwords and kinds of WiFi
+            return 1 if failed else 0
         status = json.loads(ask("/api/status"))
         check("the page names the WiFi", (status.get("wifi") or {}).get("ssid") == "Home" or status["network_label"].startswith("Wired"), status.get("network_label"))
 
