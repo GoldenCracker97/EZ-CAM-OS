@@ -99,6 +99,8 @@ class World:
         self.twitch, self.twitch_changes = False, 0
         self.viewer_wanted, self.viewer_since, self.reconnect = False, None, 2     # OBS, and how long it takes to come back
         self.live, self.live_problem = False, None     # what Twitch or Streamlabs say
+        self.heavy = self.was_heavy = False            # too much to do for 60 fps or HEVC; was_heavy: since the last settings change
+        self.busy = self.idle = 0.0
         self.viewer_seen_at = self.opened_at = -1e9
         self.stood_in = False                          # the Twitch backup took over while OBS was really closed
         self.replug_at = None
@@ -118,7 +120,15 @@ class World:
             self.mono = min(end, self.mono + STEP_S)
             self.tick()
 
+    def fps(self) -> float:
+        return float(self.command[self.command.index("-framerate") + 1])
+
+    def read_text(self, path: str) -> str:
+        return f"cpu  {self.busy:.0f} 0 0 {self.idle:.0f} 0 0 0 0\n" if path == "/proc/stat" else ""
+
     def tick(self):
+        load = 0.97 if self.heavy else 0.5
+        self.busy, self.idle = self.busy + 400 * STEP_S * load, self.idle + 400 * STEP_S * (1 - load)
         if self.server_next is not None and self.mono >= self.server_next:
             self.server_next, self.server_up, self.server_hung = None, True, False
             cfg = load_saved(P.SAVED_CONFIG).config
@@ -195,7 +205,8 @@ class World:
                 self.ready, self.bytes = False, 0
             return
         self.dark_for, self.ready = 0.0, True
-        self.frames += int(30 * STEP_S)
+        slow = self.heavy and (self.fps() > 30 or "hevc_vaapi" in self.command)
+        self.frames += int(self.fps() * STEP_S * (0.6 if slow else 1))
         self.bytes += 700_000
 
     def end(self, auto: bool, delay: float = 0.0):
@@ -349,7 +360,8 @@ for _fn in (camctl.saved_framerate, camctl.saved_audio_delay, camctl.apply_saved
 network.apply_network = discovery.publish = lambda *a, **k: True
 wd._n_restarts = lambda *_a: W.auto_restarts
 wd.cleanup = lambda *a, **k: 0
-runner.query_modes = lambda _dev: ([Mode("MJPG", 1920, 1080, 30.0), Mode("MJPG", 1280, 720, 30.0)], False)
+runner.query_modes = lambda dev: ([Mode("MJPG", 1920, 1080, fps) for fps in ([60.0, 30.0] if dev == "/dev/video0" else [30.0])]
+                                  + [Mode("MJPG", 1280, 720, 30.0)], False)
 
 
 def _encoder():
@@ -397,7 +409,7 @@ class Watchdog:
     def __init__(self):
         W.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])
         P.NO_VIDEO.unlink(missing_ok=True)
-        self.fixed = [wd.Safely(), wd.StallDetector(), wd.HealthReporter(read_text=lambda _p: "", temp=lambda: 50.0), Listener(),
+        self.fixed = [wd.Safely(), wd.StallDetector(), wd.HealthReporter(read_text=W.read_text, temp=lambda: 50.0), Listener(),
                       wd.ViewerWatch(), wd.DeviceWatch(), wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(),
                       wd.RecordingControl(wd._api_get_camera_config, wd._api_set_record), wd.TwitchRunner(run=W.run, restarts=lambda: 0),
                       wd.AudioLevels(), wd.RestartWatch()]
@@ -446,6 +458,8 @@ class Life:
         actions = apply.actions_for(changed)
         if actions:
             apply.run_actions(actions, self.cfg, run=W.run)
+        if "pipeline" in actions:
+            W.was_heavy = W.heavy                      # a settings change tries everything again
 
     def e_plug(self):
         path = self.rnd.choice([*CAMERAS.values(), *MICS.values()]).usb_path
@@ -471,7 +485,7 @@ class Life:
     NAMES = [c.name for c in CAMERAS.values()]
     OPTIONS = {
         "camera": ["auto", "auto", *NAMES], "pip_camera": ["", *NAMES], "mic": ["auto", "auto", "none", "AT2020USB+", NAMES[1]],
-        "video_codec": ["h264", "hevc"], "logo_enabled": [True, False], "brb_enabled": [True, False], "framerate": [None, 30],
+        "video_codec": ["h264", "hevc"], "logo_enabled": [True, False], "brb_enabled": [True, False], "framerate": [None, None, 30, 60],
         "stream_encryption": [True, False], "srt_latency_ms": [120, 300, 800], "recording": [True, True, False],
         "recording_mode": ["always", "streaming"], "recording_file_minutes": [1, 60, 240],
         "twitch_mode": ["off", "manual", "backup", "always"], "twitch_stream_key": ["live_1", "live_2", "live_3", ""],
@@ -498,6 +512,8 @@ class Life:
                 self.did.append(f"{W.mono:9.1f}  {mend()}")
         if self.rnd.random() < 0.7:
             W.dark.clear()
+        if self.rnd.random() < 0.5:
+            W.heavy = False
         if not W.cameras() and self.rnd.random() < 0.9:
             W.plug(self.rnd.choice([*CAMERAS.values()]).usb_path, True)
 
@@ -529,6 +545,11 @@ class Life:
     def e_live(self):
         W.live, W.live_problem = self.rnd.choice([(True, None), (True, None), (False, None), (False, "Can't reach Twitch")])
         return f"live: {W.live_problem or W.live}"
+
+    def e_heavy(self):
+        W.heavy = not W.heavy
+        W.was_heavy = W.was_heavy or W.heavy
+        return f"{'too much' if W.heavy else 'not too much'} to do"
 
     def e_workspace(self):
         if workspace.busy() is None:
@@ -574,11 +595,11 @@ class Life:
         W.starts, W.said, W.replug_at, W.viewer_since, W.at = [], [], None, None, 0.0
         W.viewer_seen_at, W.opened_at, W.stood_in = -1e9, -1e9, False
         W.server_up, W.server_hung, W.deaf, W.server_next, W.record = False, False, 0, 8.0, False
-        W.state, W.next, W.auto_restarts, W.twitch, W.crashes = "down", 9.0, 0, False, 0
+        W.state, W.next, W.auto_restarts, W.twitch, W.crashes, W.was_heavy = "down", 9.0, 0, False, 0, W.heavy
         self.watchdog = Watchdog()
         return "the box restarted"
 
-    EVENTS = {"plug": 6, "quick_replug": 5, "dark": 2, "setting": 10, "stop_button": 3, "card": 2, "go_live": 2, "viewer": 4, "live": 2,
+    EVENTS = {"plug": 6, "quick_replug": 5, "dark": 2, "setting": 10, "stop_button": 3, "card": 2, "go_live": 2, "viewer": 4, "live": 2, "heavy": 2,
               "workspace": 1, "server_crash": 1, "server_hang": 1, "deaf": 2, "ffmpeg_dies": 1, "clock": 1, "watchdog": 1, "reboot": 1}
 
     def happen(self):
@@ -626,8 +647,15 @@ class Life:
             bad.append("extras or hardware decoding stay switched off")
         elif off:                                      # rightly: then there is no corner and no card to check
             return bad
-        if P.FPS_LIMIT.exists() or P.HEVC_SLOW.exists():
+        if (P.FPS_LIMIT.exists() or P.HEVC_SLOW.exists()) and not W.was_heavy:
             bad.append("frame rate or HEVC lowered for no reason")
+        if W.heavy and used and used.dev not in W.dark and streams:
+            if "hevc_vaapi" in W.command:
+                bad.append("HEVC, although the box can't keep up with it")
+            if W.fps() > 30 and cfg.framerate is None:
+                bad.append("60 fps, although the box can't keep up with them")
+        if cfg.framerate == 60 and used and used.dev == "/dev/video0" and W.fps() != 60:
+            bad.append("60 fps were chosen, and it gives 30")
         why = replug.reason(state, cfg, cams, W.mics(), plugged=lambda path: W.numbers.get(path))
         if why:
             bad.append(f"it should have restarted: {why}")
@@ -685,7 +713,8 @@ class Life:
             bad.append(f"it says Twitch {s['twitch_live']}, OBS {s['streamlabs_connected']}; it is {W.twitch}, {W.viewer}")
         corner_missing = bool(cfg.pip_camera) and want in ("streaming", "no_signal") and not state.get("pip")
         may = {"restarted": True, "corner": corner_missing, "Restart the box to try them again": W.crashes >= 3,
-               "silent": W.mono - W.at > 55}
+               "silent": W.mono - W.at > 55, "Frame rate lowered": W.was_heavy, "HEVC could not keep up": W.was_heavy,
+               "stuttering": W.heavy, "frames per second": W.heavy}
         for warning in s["warnings"]:
             if not any(ok for word, ok in may.items() if word in warning):
                 bad.append(f"a warning out of nowhere: {warning}")
