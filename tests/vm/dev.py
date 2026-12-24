@@ -170,6 +170,15 @@ def stop(how=signal.SIGTERM) -> None:
     (WORK / "pid").unlink(missing_ok=True)
 
 
+def crashed() -> bool:
+    """The emulator itself ended (seen once: a crash while it started). Says nothing about the box."""
+    try:
+        state = Path(f"/proc/{int((WORK / 'pid').read_text())}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, ValueError):
+        return (WORK / "pid").exists()
+    return state == "Z"
+
+
 def connect(patience_s: float) -> paramiko.SSHClient:
     password = re.search(r"^ssh_password *= *(\S+)", CONF.read_text(), re.M).group(1)
     end = time.time() + patience_s
@@ -183,6 +192,10 @@ def connect(patience_s: float) -> paramiko.SSHClient:
             return ssh
         except (OSError, paramiko.SSHException) as e:
             ssh.close()
+            if crashed():
+                print("     (QEMU itself crashed; starting the VM again)", flush=True)
+                power_on()
+                end = time.time() + 240 * SLOW
             if time.time() > end:
                 sys.exit(f"The VM can't be reached ({e}). Its log: {WORK / 'boot.log'}")
             time.sleep(3)
