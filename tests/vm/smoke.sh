@@ -165,8 +165,12 @@ echo "    over SRT the viewer got $srt_frames frames (needs at least $srt_need)"
 # The page's preview with sound: made on demand for its first viewer, picture copied, sound in
 # Opus, and the stream itself must not notice.
 starts_before=$(timeline | grep -c "Stream starting" || true)
-codecs=$(timeout 60 ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name -of csv=p=0 \
-  "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/preview" | sort | tr '\n' ' ' || true)
+# It has 15 seconds to start; on a busy machine without KVM that can take another try, as the page does.
+for _ in $(seq 1 "$slow"); do
+  codecs=$(timeout 60 ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name -of csv=p=0 \
+    "rtsps://ezcam:Smoke-Test_1.pw@127.0.0.1:18322/preview" | sort | tr '\n' ' ' || true)
+  [[ "$codecs" == *h264* && "$codecs" == *opus* ]] && break
+done
 echo "    preview with sound: $codecs"
 [[ "$codecs" == *h264* && "$codecs" == *opus* ]] || { echo "FAIL: the preview with sound did not start"; exit 1; }
 # And through the page, as a browser gets it: an offer in, the stream server's answer with the
