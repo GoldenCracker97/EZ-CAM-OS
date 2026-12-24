@@ -99,7 +99,8 @@ def walk_through(drive):
         time.sleep(0.5)
         check("a change brings up the save bar", js("return !document.querySelector('#savebar').hidden"), js("return document.querySelector('#savebar_text').textContent"))
         click("#savebar_save")
-        time.sleep(2.5)
+        drive("WebDriver:AcceptAlert")                       # the sample box is live, so it asks first
+        time.sleep(5)                                        # it says "Saved." for three seconds first
         sent = js("return performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/settings'))")
         kept = js("return document.querySelector('[name=video_bitrate_mbps]').value")
         check("and is saved", sent and kept == "14" and js("return document.querySelector('#savebar').hidden"), (sent, kept))
