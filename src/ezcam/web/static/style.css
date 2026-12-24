@@ -159,9 +159,12 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 
 /* ---------- Phone page: one screen per tab, nothing scrolls (iPhone 16: 393 x 659) ---------- */
 body[data-view="phone"] { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
-body[data-view="phone"] header { padding: .45rem .9rem 0; flex: none; }
+body[data-view="phone"] header { padding: .45rem max(.9rem, env(safe-area-inset-right)) 0 max(.9rem, env(safe-area-inset-left)); flex: none; }
 body[data-view="phone"] h1 { font-size: 1.1rem; margin-bottom: .4rem; }
-main.phone { flex: 1; overflow: hidden; padding: .6rem .75rem calc(60px + env(safe-area-inset-bottom)); min-height: 0; }
+/* Everything fits an iPhone 16 and nothing scrolls there. Sideways or on a smaller phone it can't: then it
+   scrolls, between the header and the tab bar, instead of being cut off. */
+main.phone { flex: 1; overflow: hidden auto; overscroll-behavior: contain; min-height: 0; margin-bottom: calc(56px + env(safe-area-inset-bottom));
+  padding: .6rem max(.75rem, env(safe-area-inset-right)) 4px max(.75rem, env(safe-area-inset-left)); }
 main.phone .panel { display: flex; flex-direction: column; gap: .6rem; height: 100%; }
 main.phone .panel[hidden] { display: none; }
 main.phone .card { display: none; }
@@ -186,12 +189,13 @@ main.phone #card-preview p { margin: 0; }
 #panel-live .tile { min-height: 44px; padding: .55rem .75rem; font-size: .95rem; }
 /* an opened card fills the space between its top bar and the tab bar */
 body.sheet main.phone .card.open { display: block; position: fixed; inset: 48px 0 calc(56px + env(safe-area-inset-bottom)) 0;
-  border-radius: 0; border: 0; overflow: hidden; padding: .75rem 1rem 3rem; z-index: 5; }
+  border-radius: 0; border: 0; overflow: hidden auto; overscroll-behavior: contain; scroll-padding-bottom: 3rem; z-index: 5;
+  padding: .75rem max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left)); }
 body.sheet main.phone .card.open h2 { display: none; }
 body.sheet main.phone .card.open label { margin-bottom: .55rem; }
 body.sheet main.phone .card.open .save-result { display: block; }
 .sheet-bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; z-index: 6; display: flex; align-items: center; gap: .5rem;
-  padding: 0 .6rem; background: var(--card); border-bottom: 1px solid var(--line); }
+  padding: 0 max(.6rem, env(safe-area-inset-right)) 0 max(.6rem, env(safe-area-inset-left)); background: var(--card); border-bottom: 1px solid var(--line); }
 .sheet-bar[hidden], .sheet-pager[hidden] { display: none; }
 #sheet_title { flex: 1; text-align: center; font-weight: 600; font-size: .9rem; line-height: 1.2; max-height: 2.4em; overflow: hidden; }
 .sheet-bar button { padding: .4rem .8rem; }
