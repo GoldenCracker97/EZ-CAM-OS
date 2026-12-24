@@ -116,8 +116,8 @@ def test_boot_partition_writers_are_masked():
 
 def test_ci_checks_out_the_event_ref():
     t = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert t.count('git fetch --quiet origin "$REF"') == 2 and t.count("checkout --quiet FETCH_HEAD") == 2
-    assert t.count("REF: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}") == 2
+    assert t.count('git fetch --quiet origin "$REF"') == 3 and t.count("checkout --quiet FETCH_HEAD") == 3
+    assert t.count("REF: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}") == 3
     assert "github.sha" not in t
 
 
@@ -497,3 +497,11 @@ def test_the_license_is_complete_and_goes_into_the_image():
     assert "usr/share/doc/ezcam/LICENSE" in (ROOT / "scripts/build.sh").read_text()
     assert "usr/share/doc/mediamtx/LICENSE" in (ROOT / "scripts/fetch-mediamtx.sh").read_text()
     assert "WithDocs=no" not in (SYS / "mkosi.conf").read_text()              # each package's own license stays in
+
+
+def test_no_release_is_built_while_the_status_page_is_broken():
+    t = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "run: tests/ui/run-all.sh" in t and "needs: [unit, browser]" in t
+    listed = (ROOT / "tests/ui/run-all.sh").read_text()
+    for check in (ROOT / "tests/ui").glob("*.js"):
+        assert check.stem == "screenshots" or f"check {check.stem}" in listed, check.name      # that one takes the README's pictures

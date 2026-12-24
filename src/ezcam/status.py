@@ -5,6 +5,7 @@ import json
 import urllib.request
 
 from .config import OLD_HOTSPOT_DEFAULT, Config
+from .health import uneven
 from .mediamtx import srt_address, srt_off_reason, stream_address
 from .paths import MEDIAMTX_API
 
@@ -103,7 +104,7 @@ def stutter_warning(health: dict | None) -> str | None:
     expected, camera, encode = health["expected_fps"], health["camera_fps"], health["encode_fps"]
     if expected and encode is not None and encode < 0.9 * expected:
         why = f"the box is encoding {encode:.0f} of {expected:g} frames per second."
-    elif expected and camera is not None and camera < 0.97 * expected:
+    elif expected and camera is not None and not uneven(health["repeated"] or 0, health["dropped"] or 0):
         why = f"the camera is delivering {camera:.0f} of {expected:g} frames per second."
     else:
         why = (f"frames are arriving unevenly ({health['repeated']} repeated, {health['dropped']} dropped "

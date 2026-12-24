@@ -35,7 +35,11 @@ def test_recording_settings_and_defaults():
                 "recording_file_minutes = 240", "recording_max_gb = 0"):
         assert key in text, key
     from ezcam.apply import actions_for
-    assert actions_for({"recording_keep_hours"}) == ["stream", "pipeline"]
+    # Changing how recordings are made or kept never interrupts the stream (v0.2.9).
+    assert actions_for({"recording_keep_hours"}) == []           # the box's own clean-up reads it each time
+    for key in ("recording", "recording_mode", "recording_file_minutes"):
+        assert actions_for({key}) == ["recording"]
+    assert actions_for({"recording", "protocol"}) == ["stream", "pipeline"]        # that restart reads them all
 
 
 # ---------- the stream server's settings ----------
@@ -57,7 +61,7 @@ def test_never_records_without_the_data_partition_or_when_off():
     # Without the data partition the folder would be in memory and fill it.
     for cfg, ok in ((Config(recording_mode="always"), False), (Config(recording=False, recording_mode="always"), True)):
         t = render_config(cfg, "k", "c", data_ok=ok)
-        assert "    record: false\n" in t and "recordPath" not in t
+        assert "    record: false\n" in t and ("recordPath" in t) == ok      # ready to be switched on
 
 
 # ---------- when to record ----------
@@ -314,3 +318,43 @@ def test_recording_light_says_what_is_happening_and_why(cfg, kw, on, problem, wo
     light = recording_light(Config(**cfg), **given)
     assert light["on"] is on and light["problem"] is problem and words in light["text"], light
     assert light["for_s"] == (900 if on else None)
+
+
+def test_recording_settings_reach_the_running_server_without_a_restart(monkeypatch):
+    import io
+    import json
+
+    from ezcam import apply, mediamtx
+
+    sent, ran = [], []
+    monkeypatch.setattr(mediamtx.os.path, "ismount", lambda p: True)
+
+    def opener(req, timeout):
+        sent.append((req.method, req.full_url.split("/v3/")[1], json.loads(req.data)))
+        return io.BytesIO()
+
+    real = mediamtx.apply_recording
+    monkeypatch.setattr(mediamtx, "apply_recording", lambda cfg: real(cfg, opener=opener))
+    apply.run_actions(["recording"], Config(recording_file_minutes=30), run=lambda *a, **k: ran.append(a[0]))
+    apply.run_actions(["recording"], Config(recording_mode="always"), run=lambda *a, **k: ran.append(a[0]))
+    assert ran == [] and sent == [
+        ("PATCH", "config/paths/patch/camera", {"recordSegmentDuration": "30m"}),     # the watchdog switches it
+        ("PATCH", "config/paths/patch/camera", {"recordSegmentDuration": "240m", "record": True})]
+
+    def refused(req, timeout):
+        raise ConnectionRefusedError
+    monkeypatch.setattr(mediamtx, "apply_recording", lambda cfg: real(cfg, opener=refused))
+    apply.run_actions(["recording"], Config(), run=lambda *a, **k: ran.append(a[0]))
+    assert ran == [["systemctl", "--no-block", "try-restart", "mediamtx.service"]]     # then it reads them itself
+
+
+def test_leaving_always_recording_is_noticed_at_once():
+    from ezcam.watchdog import RecordingControl
+
+    state, set_to = {"record": True}, []
+    rc = RecordingControl(lambda: state, lambda on: set_to.append(on) or True)
+    rc.update(0.0, Config(), viewer=False, data_ok=True)              # off, looked at just now
+    set_to.clear()
+    rc.update(1.0, Config(recording_mode="always"), viewer=False, data_ok=True)
+    rc.update(2.0, Config(), viewer=False, data_ok=True)
+    assert set_to == [False]

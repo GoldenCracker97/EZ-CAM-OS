@@ -271,3 +271,14 @@ def test_listener_passes_on_one_report_per_period_and_a_restart_at_once():
     finally:
         tx.close()
         listener.close()
+
+
+def test_a_webcam_warming_up_is_no_stutter_but_a_slow_one_is():
+    """A BRIO after hours off: 57.4 to 58.6 of 60 fps for its first minutes. Hardly to be seen."""
+    for repeated, alert in ((13, False), (9, False), (18, True)):
+        mon = HealthMonitor()
+        out = []
+        for i in range(9):
+            out += mon.feed(5.0 * i, {"frame": 300 * i, "dup": repeated * i, "drop": 0}, 60)
+        assert bool(out) is alert, repeated
+        assert not alert or "camera delivered 56.4 of 60 fps" in out[0]

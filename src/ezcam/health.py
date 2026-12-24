@@ -139,6 +139,17 @@ def _context(cpu, temp, wifi, cpu_peak=None) -> str:
 
 # ---------- the monitor ----------
 
+# Less than this share of repeated frames is no stutter worth an alert. A webcam that was off for hours
+# runs about 4% short for its first quarter of an hour (a BRIO: 57.5 of 60 fps), hardly to be seen.
+STUTTER_SHARE = 0.05
+
+
+def uneven(repeated: int, dropped: int) -> bool:
+    """Frames came at the wrong moments: some had to be repeated and others dropped. Only repeated
+    ones mean that the camera delivers too few."""
+    return dropped > 0 and 2 * dropped >= repeated
+
+
 class HealthMonitor:
     def __init__(self, warmup_s: float = 10, repeat_s: float = 60, calm_s: float = 15, summary_s: float = 300):
         self.warmup_s = warmup_s      # FFmpeg always repeats a few frames while it starts
@@ -210,7 +221,7 @@ class HealthMonitor:
         return out
 
     def _judge(self, now, dt, frames, dup, drop, camera_frames, expected_fps, cpu, temp, wifi) -> list[str]:
-        limit = max(5, round(0.03 * expected_fps * dt)) if expected_fps else 5
+        limit = max(5, round(STUTTER_SHARE * expected_fps * dt)) if expected_fps else 5
         slow_encode = bool(expected_fps) and frames / dt < 0.9 * expected_fps
         bad = dup >= limit or drop >= limit or slow_encode
         if not bad:
@@ -233,7 +244,7 @@ class HealthMonitor:
         if expected_fps:
             if slow_encode:
                 why = f" (the box encoded {frames / dt:.1f} of {expected_fps:g} fps)"
-            elif camera_frames / dt < 0.97 * expected_fps:
+            elif not uneven(dup, drop):
                 why = f" (camera delivered {camera_frames / dt:.1f} of {expected_fps:g} fps)"
             else:       # the right number of frames, at the wrong moments
                 why = f" (frames arrived unevenly; the camera delivered {camera_frames / dt:.1f} of {expected_fps:g} fps)"

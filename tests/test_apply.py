@@ -111,7 +111,8 @@ def test_icon_notes_match_the_design():
     assert disruption("srt_latency_ms").startswith("Saving this restarts the stream server.")
     assert disruption("stream_password").endswith("so update it in Streamlabs or OBS.")
     for quiet in ("mic_gain_db", "mic_muted", "twitch_mode", "theme", "web_password", "setup_hotspot_password",
-                  "live_detection", "recording_max_gb"):
+                  "live_detection", "recording_max_gb", "recording", "recording_mode", "recording_keep_hours",
+                  "recording_file_minutes"):
         assert disruption(quiet) is None, quiet
     assert disruption_effect("video_bitrate_mbps") == "restart the stream (a few seconds without picture)"
     assert DISRUPTIVE_BUTTONS["reboot"][1] == "restart the box (about 30 seconds without a stream)"

@@ -26,11 +26,13 @@ Test it in a virtual machine (needs QEMU, OVMF and FFmpeg; KVM makes it much fas
 SOAK_S=60 tests/vm/smoke.sh out/ezcam-installer-*.iso build/test-updates
 ```
 
-**CI** runs the unit tests on every pull request, push to `main` and release tag, then builds the image and runs the VM test. A newer push cancels an older pull request run, and pull requests that change only documentation skip the image build.
+**CI** runs the unit tests and the browser checks on every pull request, push to `main` and release tag, then builds the image and runs the VM test. A newer push cancels an older pull request run, and pull requests that change only documentation skip the image build.
 
 **Monthly refresh:** `.github/workflows/refresh.yml` runs on the 3rd of each month, or by hand from the Actions tab, where **dry run** only builds and tests, and **force** publishes even if the latest release is recent. It creates the next patch release on `main` and calls the CI workflow to build, test and attach it. If that build fails, it deletes the release again.
 
 **Releases:** publish a GitHub release with a new `vX.Y.Z` tag on `main`. CI then attaches the installer ISO, a sample `ezcam.conf`, and the files a box downloads to update itself (`ezcam-root-<version>.raw.zst`, `ezcam-uki-<version>.efi`, `SHA256SUMS`), about 20 minutes later.
+
+**Browser checks.** `tests/ui/run-all.sh` runs every check of the status page in a real browser, on a computer and a phone screen, in about two minutes (needs Playwright, FFmpeg and `scripts/fetch-mediamtx.sh`).
 
 **Preview check.** `node tests/ui/preview.js` plays a stand-in camera through the real stream server and the status page in a browser (run `scripts/fetch-mediamtx.sh` once first). `node tests/ui/killswitch.js` presses the kill switch the same way.
 

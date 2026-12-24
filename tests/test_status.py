@@ -317,3 +317,11 @@ def test_a_stopped_stream_does_not_claim_a_software_encoder_or_no_mic(status):
     s = summary({"status": status, "camera": None})
     assert s["encoder_label"] == s["audio_label"] == "Stopped with the stream"
     assert summary(PIPE_CAMLINK)["encoder_label"] == "Hardware (Intel)"          # back as soon as it streams
+
+
+def test_a_camera_a_little_short_is_not_called_uneven():
+    """The page switched from "delivering 57 of 60" to "arriving unevenly" while it was getting better."""
+    snap = dict(SNAP, stream={"camera_fps": 58.4, "encode_fps": 60.0, "repeated": 8, "dropped": 0, "seconds": 5,
+                              "stutter": True, "expected_fps": 60})
+    assert summary(health=health_summary(snap, now=1000.0))["warnings"][-1] == (
+        "The picture is stuttering: the camera is delivering 58 of 60 frames per second.")

@@ -38,7 +38,7 @@ SAVED_NAME = re.compile(r"^[\w.-]+\.mp4$")
 JOB_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 CAMERA = re.compile(r"^[\w:.-]{1,64}$")
 CONTROL = re.compile(r"^[a-z0-9_]{1,64}$")
-SETTING_ACTIONS = {"network", "stream", "pipeline", "mic", "twitch"}      # not ssh: never from the page
+SETTING_ACTIONS = {"network", "stream", "recording", "pipeline", "mic", "twitch"}      # not ssh: never from the page
 MAX_REQUEST = 4 * 1024 * 1024             # "delete all" can name a week of one-minute files
 SIMPLE = {   # action -> command, no arguments
     # In 3 seconds, so the page still gets its answer. Without AccuracySec, systemd may take up to a minute longer.
