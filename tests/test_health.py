@@ -1,4 +1,5 @@
 import socket
+import time
 
 from ezcam.health import (
     HealthMonitor,
@@ -183,7 +184,7 @@ def test_missing_readings_are_left_out():
 # ---------- receiving FFmpeg's reports ----------
 
 def test_listener_returns_the_newest_report_with_its_arrival_time():
-    listener = ProgressListener(port=0)
+    listener = ProgressListener(port=0, every=0)
     try:
         assert listener.wait(0.05) is None
         tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -249,3 +250,35 @@ def test_equal_repeats_and_drops_at_full_rate_are_called_uneven_arrival():
     assert len(out) == 1
     assert out[0].startswith("Stutter: 24 frames repeated, 25 dropped in 5s "
                              "(frames arrived unevenly; the camera delivered 30.2 of 30 fps)")
+
+
+def test_listener_passes_on_one_report_per_period_and_a_restart_at_once():
+    """FFmpeg reports twice a second so that it stops at once; stutter is still judged over the period."""
+    listener = ProgressListener(port=0, every=1.5)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    send = lambda n: tx.sendto(BLOCK.replace("frame=76", f"frame={n}").encode(), ("127.0.0.1", listener.port))
+    try:
+        send(100)
+        assert listener.wait(1)[1]["frame"] == 100
+        send(130)
+        started = time.monotonic()
+        assert listener.wait(0.4) is None and time.monotonic() - started >= 0.4      # and it keeps its pace
+        send(20)
+        assert listener.wait(1)[1]["frame"] == 20                                    # a new FFmpeg
+        time.sleep(1.4)
+        send(110)
+        assert listener.wait(1)[1]["frame"] == 110
+    finally:
+        tx.close()
+        listener.close()
+
+
+def test_a_webcam_warming_up_is_no_stutter_but_a_slow_one_is():
+    """A BRIO after hours off: 57.4 to 58.6 of 60 fps for its first minutes. Hardly to be seen."""
+    for repeated, alert in ((13, False), (9, False), (18, True)):
+        mon = HealthMonitor()
+        out = []
+        for i in range(9):
+            out += mon.feed(5.0 * i, {"frame": 300 * i, "dup": repeated * i, "drop": 0}, 60)
+        assert bool(out) is alert, repeated
+        assert not alert or "camera delivered 56.4 of 60 fps" in out[0]

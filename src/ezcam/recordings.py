@@ -99,7 +99,7 @@ def recording_light(cfg: Config, since: float | None, streaming: bool, viewer: b
     if on:
         light["for_s"] = max(0, round(now - since))
     elif not cfg.recording:
-        light["text"] = "Not recording. It's turned off under Recordings."
+        light["text"] = "Not recording. It's turned off under Settings, Recording."
     elif not streaming:
         light["text"] = "Not recording: there is no stream to record."
     elif want_recording(cfg, viewer, True, live):

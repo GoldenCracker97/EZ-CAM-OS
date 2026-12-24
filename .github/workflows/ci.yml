@@ -52,8 +52,32 @@ jobs:
       - run: pip install pytest flask
       - run: python -m pytest -q
 
+  # The status page in a real browser, on a computer and a phone screen, with the real stream server.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        env:
+          REF: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+        run: |
+          git clone --quiet "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git fetch --quiet origin "$REF"
+          git -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install the browser and tools
+        run: |
+          pip install flask pytest
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+          scripts/fetch-mediamtx.sh
+      - run: tests/ui/run-all.sh
+
   image:
-    needs: unit
+    needs: [unit, browser]
     if: needs.unit.outputs.image != 'false'
     runs-on: ubuntu-latest
     permissions:

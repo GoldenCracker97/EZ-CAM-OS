@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import Config, load_saved
-from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, mic_id, select_camera
+from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, mic_id, plug_number, select_camera
 from .audio import audio_filter
 from .camctl import apply_saved, camera_key, hold_frame_rate, saved_audio_delay, saved_framerate
 from .graph import DEFAULT_BRB, Extras, png_size
@@ -25,7 +25,7 @@ from .mediamtx import publish_url
 from .killswitch import is_off as stream_is_off
 from .workspace import busy as workspace_busy
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
+from .paths import (BRB_STATE, DEVICES_IN_USE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
                     PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
@@ -53,16 +53,18 @@ def plan_pipeline(
     hevc_slow: bool = False,
     camera_framerate: Callable[[str], int | None] = lambda key: None,
     camera_audio_delay: Callable[[str], int | None] = lambda key: None,
+    in_use: dict | None = None,
 ) -> PipelinePlan:
     """fps_limit: the watchdog's lowered frame rate (see watchdog.FpsGuard); only used on automatic."""
-    camera, fallback = select_camera(cameras, cfg.camera)
-    audio, audio_fallback = choose_audio(mics, camera, cameras, cfg.mic)
+    in_use = in_use or {}                        # the camera and microphone of the last stream since the box started
+    camera, fallback = select_camera(cameras, cfg.camera, in_use.get("camera"))
+    audio, audio_fallback = choose_audio(mics, camera, cameras, cfg.mic, in_use.get("mic"))
     state = {
         "camera": None,
         "camera_fallback": fallback,
         "camera_setting": cfg.camera,
         "audio": {"kind": audio.kind, "name": audio.mic.name if audio.mic else None,
-                  "id": mic_id(audio.mic)},
+                  "id": mic_id(audio.mic), "plug": plug_number(audio.mic.usb_path) if audio.mic else None},
         "audio_fallback": audio_fallback,
         "audio_setting": cfg.mic,
         "encoder": enc.kind,
@@ -103,7 +105,8 @@ def plan_pipeline(
         # graphics chip's decoder, an automatic frame rate stops at 30.
         state["decode_cap"] = {"limit": CPU_DECODE_MAX_FPS, "from": mode.fps}
         mode = choose_mode(modes, CPU_DECODE_MAX_FPS)
-    state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind, "dev": camera.dev}
+    state["camera"] = {"id": camera.id, "name": camera.name, "kind": camera.kind, "dev": camera.dev,
+                       "plug": plug_number(camera.usb_path)}
     if mode is None:
         state["status"] = "no_mode"
         return PipelinePlan(None, state)
@@ -348,12 +351,13 @@ def main() -> int:
                              want_extras=guard_extras(wanted, deliberate=deliberate),
                              brb_on=bool(read_json(BRB_STATE, {}).get("on")),
                              hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate,
-                             camera_audio_delay=saved_audio_delay)
+                             camera_audio_delay=saved_audio_delay, in_use=read_json(DEVICES_IN_USE, {}))
         write_json_atomic(PIPELINE_STATE, plan.state)
         if plan.command is not None:
             if enc.driver:
                 os.environ["LIBVA_DRIVER_NAME"] = enc.driver
             camera = plan.state["camera"]
+            write_json_atomic(DEVICES_IN_USE, {"camera": camera["id"], "mic": plan.state["audio"]["id"]})
             if camera.get("kind") == "webcam" and hold_frame_rate(camera["dev"]):
                 event(f"{camera['name']} set to keep its frame rate in dim light")
             if apply_saved(camera["dev"], camera_key(camera)):

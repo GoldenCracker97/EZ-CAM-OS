@@ -14,7 +14,10 @@ from pathlib import Path
 
 PROGRESS_HOST = "127.0.0.1"
 PROGRESS_PORT = 9998
-PROGRESS_PERIOD_S = 5
+PROGRESS_PERIOD_S = 5        # stutter is judged over this long
+# FFmpeg (7) looks for the stop signal only when it reports: at 5 s, every restart of the stream kept
+# viewers waiting up to 5 s longer.
+FFMPEG_REPORT_S = 0.5
 
 
 def parse_progress(text: str) -> dict | None:
@@ -28,14 +31,28 @@ def parse_progress(text: str) -> dict | None:
 class ProgressListener:
     """Receives FFmpeg's progress reports on a local UDP port."""
 
-    def __init__(self, port: int = PROGRESS_PORT):
+    def __init__(self, port: int = PROGRESS_PORT, every: float = PROGRESS_PERIOD_S):
+        self.every = every                           # FFmpeg reports more often than is of use here
+        self.last: tuple[float, dict] | None = None
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((PROGRESS_HOST, port))
         self.sock.setblocking(False)
         self.port = self.sock.getsockname()[1]
 
     def wait(self, timeout: float) -> tuple[float, dict] | None:
-        """Wait up to `timeout` seconds; returns (arrival time, newest report) or None."""
+        """Wait up to `timeout` seconds; returns (arrival time, newest report) or None. One report every
+        `every` seconds, and the first of a restarted FFmpeg (it counts from zero again) at once."""
+        end = time.monotonic() + timeout
+        while True:
+            got = self._receive(max(0.0, end - time.monotonic()))
+            if got and (self.last is None or got[0] - self.last[0] > self.every - FFMPEG_REPORT_S / 2
+                        or got[1]["frame"] < self.last[1]["frame"]):
+                self.last = got
+                return got
+            if time.monotonic() >= end:
+                return None
+
+    def _receive(self, timeout: float) -> tuple[float, dict] | None:
         newest = None
         ready, _, _ = select.select([self.sock], [], [], timeout)
         while ready:
@@ -122,6 +139,17 @@ def _context(cpu, temp, wifi, cpu_peak=None) -> str:
 
 # ---------- the monitor ----------
 
+# Less than this share of repeated frames is no stutter worth an alert. A webcam that was off for hours
+# runs about 4% short for its first quarter of an hour (a BRIO: 57.5 of 60 fps), hardly to be seen.
+STUTTER_SHARE = 0.05
+
+
+def uneven(repeated: int, dropped: int) -> bool:
+    """Frames came at the wrong moments: some had to be repeated and others dropped. Only repeated
+    ones mean that the camera delivers too few."""
+    return dropped > 0 and 2 * dropped >= repeated
+
+
 class HealthMonitor:
     def __init__(self, warmup_s: float = 10, repeat_s: float = 60, calm_s: float = 15, summary_s: float = 300):
         self.warmup_s = warmup_s      # FFmpeg always repeats a few frames while it starts
@@ -193,7 +221,7 @@ class HealthMonitor:
         return out
 
     def _judge(self, now, dt, frames, dup, drop, camera_frames, expected_fps, cpu, temp, wifi) -> list[str]:
-        limit = max(5, round(0.03 * expected_fps * dt)) if expected_fps else 5
+        limit = max(5, round(STUTTER_SHARE * expected_fps * dt)) if expected_fps else 5
         slow_encode = bool(expected_fps) and frames / dt < 0.9 * expected_fps
         bad = dup >= limit or drop >= limit or slow_encode
         if not bad:
@@ -216,7 +244,7 @@ class HealthMonitor:
         if expected_fps:
             if slow_encode:
                 why = f" (the box encoded {frames / dt:.1f} of {expected_fps:g} fps)"
-            elif camera_frames / dt < 0.97 * expected_fps:
+            elif not uneven(dup, drop):
                 why = f" (camera delivered {camera_frames / dt:.1f} of {expected_fps:g} fps)"
             else:       # the right number of frames, at the wrong moments
                 why = f" (frames arrived unevenly; the camera delivered {camera_frames / dt:.1f} of {expected_fps:g} fps)"

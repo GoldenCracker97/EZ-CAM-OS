@@ -64,6 +64,11 @@ def _usb_device(node: Path) -> Path | None:
     return None
 
 
+def plug_number(usb_path: str, sys_root: Path = Path("/sys")) -> str | None:
+    """The number the kernel gave this USB device when it was plugged in: a new one every time."""
+    return _read(Path(sys_root) / "bus" / "usb" / "devices" / usb_path / "devnum") or None
+
+
 def list_cameras(sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev")) -> list[Camera]:
     base = Path(sys_root) / "class" / "video4linux"
     if not base.is_dir():
@@ -125,12 +130,12 @@ def list_mics(sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc")) ->
     return sorted(result, key=lambda m: m.usb_path)
 
 
-def select_camera(cameras: list[Camera], setting: str) -> tuple[Camera | None, bool]:
+def select_camera(cameras: list[Camera], setting: str, in_use: str | None = None) -> tuple[Camera | None, bool]:
+    """in_use: the id of the camera streaming now. On automatic it stays, so plugging in another
+    webcam never takes over a live stream; only a capture device goes before a webcam."""
     def auto() -> Camera | None:
-        for c in cameras:
-            if c.kind == "camlink":
-                return c
-        return cameras[0] if cameras else None
+        first = [c for c in cameras if c.kind == "camlink"] or cameras
+        return next((c for c in first if c.id == in_use), first[0] if first else None)
 
     if setting.lower() == "auto":
         return auto(), False
@@ -153,11 +158,12 @@ def mic_kind(mic: Mic, cameras: list[Camera]) -> Literal["usb-mic", "webcam-mic"
     return "usb-mic"
 
 
-def select_audio(mics: list[Mic], camera: Camera | None, cameras: list[Camera]) -> AudioSource:
-    """The automatic choice: a dedicated USB mic, else the selected webcam's mic, else silence."""
-    for m in mics:
-        if mic_kind(m, cameras) == "usb-mic":
-            return AudioSource("usb-mic", m)
+def select_audio(mics: list[Mic], camera: Camera | None, cameras: list[Camera], in_use: str | None = None) -> AudioSource:
+    """The automatic choice: a dedicated USB mic (the one in use, if there are several), else the
+    selected webcam's mic, else silence."""
+    dedicated = [m for m in mics if mic_kind(m, cameras) == "usb-mic"]
+    if dedicated:
+        return AudioSource("usb-mic", next((m for m in dedicated if mic_id(m) == in_use), dedicated[0]))
     if camera is not None:
         for m in mics:
             if mic_kind(m, cameras) == "webcam-mic" and m.usb_path == camera.usb_path:
@@ -166,13 +172,13 @@ def select_audio(mics: list[Mic], camera: Camera | None, cameras: list[Camera]) 
 
 
 def choose_audio(mics: list[Mic], camera: Camera | None, cameras: list[Camera],
-                 setting: str) -> tuple[AudioSource, bool]:
+                 setting: str, in_use: str | None = None) -> tuple[AudioSource, bool]:
     """Apply the `mic` setting. The bool is True when a named mic wasn't found and auto was used."""
     if setting.lower() == "auto":
-        return select_audio(mics, camera, cameras), False
+        return select_audio(mics, camera, cameras, in_use), False
     if setting.lower() == "none":
         return AudioSource("silent", None), False
     for m in mics:
         if m.name.lower() == setting.lower():
             return AudioSource(mic_kind(m, cameras), m), False
-    return select_audio(mics, camera, cameras), True
+    return select_audio(mics, camera, cameras, in_use), True

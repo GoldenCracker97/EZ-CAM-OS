@@ -12,8 +12,8 @@ NETWORK_KEYS = {"wifi_ssid", "wifi_password", "wifi_country", "wifi_band", "wifi
 PIPELINE_KEYS = {"camera", "mic", "framerate", "video_bitrate_mbps", "audio_delay_ms", "video_codec",
                  "pip_camera", "pip_corner", "pip_size_pct", "logo_enabled", "logo_corner", "logo_size_pct",
                  "brb_enabled"}
-STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol", "recording", "recording_mode",
-               "recording_keep_hours", "recording_file_minutes"}
+STREAM_KEYS = {"stream_password", "stream_encryption", "srt_latency_ms", "protocol"}
+RECORDING_KEYS = {"recording", "recording_mode", "recording_file_minutes"}      # changed while streaming, no restart
 SSH_KEYS = {"ssh_enabled", "ssh_password"}
 MIC_KEYS = {"mic_gain_db", "mic_muted"}       # sent to the running stream, no restart
 TWITCH_KEYS = {"twitch_mode", "twitch_stream_key", "twitch_server", "twitch_bitrate_mbps", "twitch_backup_minutes"}
@@ -101,6 +101,8 @@ def actions_for(changed: set[str]) -> list[str]:
         actions.append("network")
     if changed & STREAM_KEYS:
         actions.append("stream")  # the stream server re-reads its settings when it restarts
+    elif changed & RECORDING_KEYS:
+        actions.append("recording")
     if changed & (PIPELINE_KEYS | STREAM_KEYS):
         actions.append("pipeline")
     if changed & SSH_KEYS:
@@ -135,6 +137,11 @@ def run_actions(actions: list[str], cfg: Config, run=subprocess.run) -> None:
         apply_network(cfg, run)
     if "stream" in actions:
         run(["systemctl", "--no-block", "try-restart", "mediamtx.service"])
+    if "recording" in actions:
+        from .mediamtx import apply_recording
+
+        if not apply_recording(cfg):                 # it reads them when it starts
+            run(["systemctl", "--no-block", "try-restart", "mediamtx.service"])
     if "pipeline" in actions:
         FPS_LIMIT.unlink(missing_ok=True)            # a settings change undoes a lowered frame rate
         HEVC_SLOW.unlink(missing_ok=True)            # and tries HEVC again

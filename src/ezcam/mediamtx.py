@@ -11,11 +11,12 @@ import json
 import logging
 import os
 import subprocess
+import urllib.request
 from pathlib import Path
 
 from .events import event
 from .config import Config, load_saved
-from .paths import MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
+from .paths import MEDIAMTX_API, MEDIAMTX_CONFIG, RUN_DIR, SAVED_CONFIG
 from .tls import box_addresses, ensure_certificate, tls_dir  # noqa: F401  (also used by tests)
 
 log = logging.getLogger("ezcam.mediamtx")
@@ -66,9 +67,10 @@ def publish_url(cfg: Config) -> str:
 def _record_config(cfg: Config, data_ok: bool) -> str:
     """Backup recording. With recording_mode "streaming" the watchdog switches it on and off
     through the API as Streamlabs or OBS comes and goes."""
-    if not cfg.recording or not data_ok:
+    if not data_ok:
         return "    record: false\n"
-    return (f"    record: {'true' if cfg.recording_mode == 'always' else 'false'}\n"
+    # The rest is there even with recording off: it can then be switched on without a restart.
+    return (f"    record: {'true' if cfg.recording and cfg.recording_mode == 'always' else 'false'}\n"
             "    recordPath: /data/recordings/%path/%Y-%m-%d_%H-%M-%S-%f\n"
             "    recordFormat: fmp4\n"
             "    recordPartDuration: 1s\n"
@@ -76,6 +78,21 @@ def _record_config(cfg: Config, data_ok: bool) -> str:
             # 0s: the box deletes old recordings itself (recordings.cleanup), keeping the ones made
             # while you were live longer and those waiting in the Workspace queue.
             "    recordDeleteAfter: 0s\n")
+
+
+def apply_recording(cfg: Config, api: str = MEDIAMTX_API, opener=urllib.request.urlopen) -> bool:
+    """Give the running stream server changed recording settings. Nobody is disconnected; a recording
+    in progress goes on in a new file. Switching on and off with viewers is the watchdog's job."""
+    change = {"recordSegmentDuration": f"{cfg.recording_file_minutes}m"}
+    if cfg.recording and cfg.recording_mode == "always" and os.path.ismount(SAVED_CONFIG.parent):
+        change["record"] = True
+    req = urllib.request.Request(f"{api}/v3/config/paths/patch/camera", method="PATCH",
+                                 data=json.dumps(change).encode(), headers={"Content-Type": "application/json"})
+    try:
+        opener(req, timeout=3).close()
+        return True
+    except OSError:
+        return False
 
 
 def stream_address(cfg: Config) -> str | None:

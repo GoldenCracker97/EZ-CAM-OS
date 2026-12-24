@@ -397,6 +397,7 @@ class RecordingControl:
 
     def update(self, now: float, cfg, viewer: bool, data_ok: bool, live: bool | None = None) -> None:
         if cfg.recording_mode == "always" and cfg.recording:
+            self.on = self.checked = None            # look at once when that is changed
             return                                   # the stream server records by itself
         want = want_recording(cfg, viewer, data_ok, live)
         by_live = live is not None and cfg.live_detection != "off" and cfg.live_record_only

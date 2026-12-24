@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Try the current source on a real booted box, without building an image first.
+
+    tests/vm/dev.py              boot, copy the source in, run the USB plug test
+    tests/vm/dev.py --keep       the same, and leave the VM running for more (see --run)
+    tests/vm/dev.py --run CMD    copy the source into the running VM again and run CMD there as root
+    tests/vm/dev.py --stop       stop it
+
+It starts from the newest image built here (build/payload, made by scripts/build.sh), so changes to
+the package list or the kernel need a new build. The box's system can be changed while it runs: the
+changes are gone after a restart. Needs QEMU, OVMF, mtools, dosfstools, zstd and paramiko.
+"""
+import argparse
+import io
+import json
+import logging
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+import paramiko
+
+logging.getLogger("paramiko").setLevel(logging.CRITICAL)          # it reports every try while the VM still boots
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+from ezcam.installer import sfdisk_script  # noqa: E402
+
+WORK = Path(os.environ.get("EZCAM_VM", "/tmp/ezcam-vm"))
+PAYLOAD = ROOT / "build/payload"
+CONF = ROOT / "tests/vm/ezcam-test.conf"
+KVM = os.access("/dev/kvm", os.W_OK)
+SLOW = 1 if KVM else 4
+SERVICES = ("ezcam-actions ezcam-web ezcam-netwatch ezcam-watchdog mediamtx ezcam-pipeline").split()
+
+
+def run(*cmd, **kw):
+    return subprocess.run([str(c) for c in cmd], check=True, **kw)
+
+
+def make_disk() -> None:
+    """The disk as the installer leaves it, from the built image."""
+    boot, base = WORK / "esp.raw", WORK / "base.raw"
+    run("zstd", "-dqf", PAYLOAD / "esp.raw.zst", "-o", boot)
+    names = subprocess.run(["mdir", "-b", "-i", boot, "::/EFI/Linux"], capture_output=True, text=True).stdout
+    version = re.search(r"ezcam_(.+)\.efi", names, re.I).group(1)
+    with open(base, "wb") as f:
+        f.truncate(12 * 1024**3)
+    run("sfdisk", "-q", base, input=sfdisk_script(version).encode(), stdout=subprocess.DEVNULL)
+    table = json.loads(subprocess.run(["sfdisk", "-J", base], capture_output=True, check=True).stdout)["partitiontable"]
+    at = [p["start"] * 512 for p in table["partitions"]]
+    for source, offset in ((boot, at[0]), (None, at[1])):
+        with open(base, "r+b") as f:
+            f.seek(offset)
+            if source:
+                f.write(source.read_bytes())
+            else:
+                p = subprocess.Popen(["zstd", "-dqc", PAYLOAD / "root.raw.zst"], stdout=subprocess.PIPE)
+                while chunk := p.stdout.read(1 << 22):
+                    f.write(chunk)
+    size = table["partitions"][3]["size"] * 512 // 1024
+    run("mke2fs", "-q", "-F", "-t", "ext4", "-L", "ezcam-data", "-E", f"offset={at[3]}", base, f"{size}k",
+        stderr=subprocess.DEVNULL)
+    boot.unlink()
+    (WORK / "made-from").write_text(version)
+
+
+def start() -> None:
+    WORK.mkdir(parents=True, exist_ok=True)
+    built = (PAYLOAD / "root.raw.zst").stat().st_mtime
+    if not (WORK / "made-from").exists() or (WORK / "made-from").stat().st_mtime < built:
+        make_disk()
+    print(f"==> Booting {(WORK / 'made-from').read_text()}{'' if KVM else ' (no KVM here: this takes a few minutes)'}", flush=True)
+    (WORK / "disk.qcow2").unlink(missing_ok=True)
+    run("qemu-img", "create", "-q", "-f", "qcow2", "-b", WORK / "base.raw", "-F", "raw", WORK / "disk.qcow2")
+    (WORK / "cfg.img").unlink(missing_ok=True)
+    run("mkfs.vfat", "-C", WORK / "cfg.img", "32768", stdout=subprocess.DEVNULL)
+    run("mcopy", "-i", WORK / "cfg.img", CONF, "::EZCAM.CONF")
+    (WORK / "vars.fd").write_bytes(Path("/usr/share/OVMF/OVMF_VARS_4M.fd").read_bytes())
+    accel = ["-accel", "kvm", "-cpu", "host"] if KVM else ["-accel", "tcg,thread=multi", "-cpu", "max"]
+    vm = subprocess.Popen(
+        ["qemu-system-x86_64", "-name", "ezcam-dev", "-machine", "q35", "-m", "2048", "-smp", "4", *accel,
+         "-uuid", "5b1c6e7a-2f43-4d0e-9a51-3c8e2d7f6a10", "-display", "none",
+         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+         "-drive", f"if=pflash,format=raw,file={WORK / 'vars.fd'}",
+         "-drive", f"file={WORK / 'disk.qcow2'},if=virtio,format=qcow2", "-device", "qemu-xhci",
+         "-drive", f"file={WORK / 'cfg.img'},if=none,id=stick,format=raw", "-device", "usb-storage,drive=stick",
+         "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:28443-:443,hostfwd=tcp:127.0.0.1:28022-:22",
+         "-serial", f"file:{WORK / 'boot.log'}"], start_new_session=True)
+    (WORK / "pid").write_text(str(vm.pid))
+
+
+def stop() -> None:
+    try:
+        pid = int((WORK / "pid").read_text())
+        if b"ezcam-dev" in Path(f"/proc/{pid}/cmdline").read_bytes():      # really ours
+            os.kill(pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    (WORK / "pid").unlink(missing_ok=True)
+
+
+def connect(patience_s: float) -> paramiko.SSHClient:
+    password = re.search(r"^ssh_password *= *(\S+)", CONF.read_text(), re.M).group(1)
+    end = time.time() + patience_s
+    while True:
+        ssh = paramiko.SSHClient()
+        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            ssh.connect("127.0.0.1", 28022, "ezcam", password, timeout=20, banner_timeout=60, auth_timeout=60,
+                        look_for_keys=False, allow_agent=False)
+            ssh.password = password
+            return ssh
+        except (OSError, paramiko.SSHException) as e:
+            ssh.close()
+            if time.time() > end:
+                sys.exit(f"The VM can't be reached ({e}). Its log: {WORK / 'boot.log'}")
+            time.sleep(3)
+
+
+def root(ssh, command: str, data: bytes = b"") -> int:
+    """Run a command as root and show its output as it comes."""
+    out = ssh.get_transport().open_session()
+    out.set_combine_stderr(True)
+    out.exec_command(f"sudo -S -p '' sh -c {shlex.quote(command)} 2>&1 | grep --line-buffered -v 'unable to resolve host'; exit ${{PIPESTATUS[0]}}")
+    out.sendall(ssh.password.encode() + b"\n" + data)
+    out.shutdown_write()
+    while chunk := out.recv(65536):
+        sys.stdout.write(chunk.decode(errors="replace"))
+        sys.stdout.flush()
+    return out.recv_exit_status()
+
+
+def copy_source(ssh, source: Path = ROOT) -> None:
+    """The Python code, the units, the udev rules and the tests for the VM."""
+    buf = io.BytesIO()
+    clean = lambda t: None if "__pycache__" in t.name or t.name.endswith(("mediamtx", "build.json")) else t
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        tar.add(source / "src/ezcam", "usr/lib/python3/dist-packages/ezcam", filter=clean)
+        for part in ("usr/lib/systemd/system", "usr/lib/udev/rules.d"):
+            tar.add(source / "os/system/mkosi.extra" / part, part, filter=clean)
+        tar.add(ROOT / "tests/vm/usb_plug.py", "run/usb_plug.py")
+    if root(ssh, "tar -xzf - -C / --no-same-owner && systemctl daemon-reload && udevadm control --reload && "
+                 f"systemctl restart {' '.join(SERVICES)}", buf.getvalue()):
+        sys.exit("The source could not be copied into the VM")
+    print(f"==> The box now runs the source from {source}", flush=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--run")
+    ap.add_argument("--stop", action="store_true")
+    ap.add_argument("--source", type=Path, default=ROOT, help="another checkout, to see whether an old version had a bug")
+    a = ap.parse_args()
+    if a.stop:
+        stop()
+        return 0
+    if not a.run:
+        stop()
+        start()
+    ssh = connect(60 if a.run else 240 * SLOW)
+    try:
+        copy_source(ssh, a.source.resolve())
+        if a.run:
+            return root(ssh, a.run)
+        root(ssh, """python3 -c '
+import time
+from ezcam.status import fetch_path_info
+end = time.time() + 240
+while time.time() < end and not (fetch_path_info() or {}).get("ready"): time.sleep(2)
+'""")
+        return root(ssh, f"SLOW={1 if KVM else 2} python3 /run/usb_plug.py")
+    finally:
+        ssh.close()
+        if not (a.keep or a.run):
+            stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
