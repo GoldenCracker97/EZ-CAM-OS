@@ -156,6 +156,10 @@ def dark():
     """The camera stops sending pictures, as when it is switched off behind a capture stick."""
     dev = json.loads(Path("/run/ezcam/pipeline.json").read_text())["camera"]["dev"]
     drop = lambda percent: sh("v4l2-ctl", "-d", dev, "-c", f"percentage_of_dropped_buffers={percent}")      # noqa: E731
+    # Without KVM the encoder is far too slow and the stream minutes behind (a real box would lower its frame
+    # rate, see watchdog.LagGuard): only a fresh one shows the dark camera soon.
+    sh("systemctl", "restart", "ezcam-pipeline.service")
+    back("a fresh stream", 60 * SLOW)
     t0 = now()
     drop(100)
     wait(lambda: not flows(8), 120 * SLOW)                       # without KVM a minute of pictures is still queued up
