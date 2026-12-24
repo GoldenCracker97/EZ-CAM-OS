@@ -198,13 +198,15 @@ def full():
 
 def network():
     """The network cable is pulled for two minutes."""
-    nic = next(p.name for p in Path("/sys/class/net").iterdir() if p.name != "lo")
+    nic = re.search(r"dev (\S+)", sh("ip", "route", "show", "default")).group(1)       # not a radio of the pretend WiFi
     t0, old = now(), pid("stream")
     sh("ip", "link", "set", nic, "down")
     time.sleep(120)
     lines = said(t0)
     sh("ip", "link", "set", nic, "up")
-    check("no network: said once", sum("connection lost" in x for x in lines) == 1 and sum("no WiFi" in x for x in lines) == 1, lines)
+    radio = any((p / "phy80211").exists() for p in Path("/sys/class/net").iterdir())            # left by the pretend WiFi
+    then = "starting the EZCam-Setup hotspot" if radio else "no WiFi"
+    check("no network: said once", sum("connection lost" in x for x in lines) == 1 and sum(then in x for x in lines) == 1, lines)
     check("the stream itself went on", pid("stream") == old and flows())
     took = wait(lambda: any("Network connected" in x for x in said(t0)), 60)
     check("the network is back", took is not None, said(t0))
