@@ -150,7 +150,9 @@ class World:
         else:
             self.viewer_since = None
         if self.viewer:
-            self.viewer_seen_at, self.stood_in = self.mono, False
+            self.viewer_seen_at = self.mono
+            if self.mono - self.viewer_since >= 5:     # the watchdog looks every 2 seconds: a shorter visit it can't know of
+                self.stood_in = False
 
     @property
     def viewer(self) -> bool:
@@ -768,7 +770,8 @@ class Life:
         bad = [*dict.fromkeys(W.problems), *self.wrong(since), *self.page()]
         lines = [t for t in W.said if t[0] > since]
         used_dark = W.state == "run" and W.command[W.command.index("-i") + 1] in W.dark
-        if len(lines) > (6 if used_dark else 3):
+        catching_up = W.heavy and any("restarting it to catch up" in t[1] for t in lines)     # with 60 fps the user chose
+        if len(lines) > (6 if used_dark or catching_up else 3):
             bad.append(f"{len(lines)} timeline lines with nothing going on: {[t[1] for t in lines][:5]}")
         if not bad and W.state == "run" and W.ready and self.rnd.random() < 0.5:
             bad += self.harmless()

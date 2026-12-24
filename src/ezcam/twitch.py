@@ -65,6 +65,7 @@ class TwitchControl:
         self.session_start = None         # a short interruption doesn't end the session
         self.missed_since = None          # since when there is a picture that nobody fetches
         self.took_over = False
+        self.gone_since = None            # since when there is no picture at all
         self.streaming = False            # the stream server's last answer
         self.manual = False
         self.connected_since = None
@@ -103,7 +104,11 @@ class TwitchControl:
             self.missed_since = None
         elif self.missed_since is None:
             self.missed_since = now
-        if viewer or not self.backing_up(now, cfg):
+        self.gone_since = None if streaming else now if self.gone_since is None else self.gone_since
+        # After a restart of the stream it goes on at once. After a longer break, Streamlabs may have been
+        # opened again meanwhile and needs some seconds to connect.
+        long_gone = self.gone_since is not None and now - self.gone_since > self.same_session_s
+        if viewer or long_gone or not self.backing_up(now, cfg):
             self.took_over = False
         if cfg.twitch_mode == "off" or not cfg.twitch_stream_key or not streaming:
             return False

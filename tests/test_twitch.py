@@ -196,6 +196,22 @@ def test_a_backup_goes_on_at_once_after_a_restart_of_the_stream():
     assert 442 not in live and 444 in live
 
 
+def test_a_backup_waits_again_when_the_stream_was_gone_for_long():
+    # Found by a simulated life: while the backup ran, the camera was unplugged for 6 minutes, and OBS was opened
+    # meanwhile. With the camera back, the backup went live at once, 5 seconds before OBS could connect.
+    cfg = Config(twitch_mode="backup", twitch_stream_key="k", twitch_backup_minutes=30)
+    c = TwitchControl()
+    for t in range(0, 400, 2):
+        c.decide(t, cfg, viewer=True, streaming=True)
+    assert [c.decide(t, cfg, viewer=False, streaming=True) for t in range(400, 424, 2)][-1] is True     # it stepped in
+    assert not any(c.decide(t, cfg, viewer=False, streaming=False) for t in range(424, 784, 2))
+    after = [c.decide(t, cfg, viewer=False, streaming=True) for t in range(784, 820, 2)]
+    assert after[:10] == [False] * 10 and after[-1] is True         # 20 seconds for OBS, then it goes on
+    # A restart of the box's own stream is no such break.
+    assert not c.decide(820, cfg, viewer=False, streaming=False)
+    assert c.decide(830, cfg, viewer=False, streaming=True) is True
+
+
 def test_no_backup_after_the_stop_button():
     c = control()
     _play(c, BACKUP, (400, True, True))
