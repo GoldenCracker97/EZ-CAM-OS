@@ -1133,6 +1133,59 @@ def test_what_the_box_does_about_it():
     assert easier("h264", 60.0, False, None) is None                                      # chosen by the user: it stays
 
 
+def test_the_guards_go_by_the_time_of_the_report(monkeypatch, tmp_path):
+    # Found by a simulated life: the stream server hung, the watchdog restarted the stream, and the last
+    # report from before that was held against the box again and again until the 10 seconds were over.
+    import ezcam.watchdog as wd
+    given = []
+    _numbers(monkeypatch, wd)
+    for guard in ("FpsGuard", "CodecGuard", "LagGuard"):
+        real = getattr(wd, guard)
+        monkeypatch.setattr(wd, guard, type(guard, (real,), {"feed": lambda self, at, *a, _real=real: given.append(at) or _real.feed(self, at, *a)}))
+    lag = wd.LagGuard()
+    for _ in range(3):
+        assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=lag, state={"codec": "hevc", "framerate_auto": True})[0]
+    assert given == [123.0] * 9
+
+
+def _numbers(monkeypatch, wd):
+    """A reporter whose newest report, a bad one, came at 123.0."""
+    made = []
+
+    class Reporter(wd.HealthReporter):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.last_at, self.behind = 123.0, 10.0
+            self.monitor.latest = {"camera_fps": 5.0, "encode_fps": 5.0, "stutter": True}
+            made.append(self)
+    monkeypatch.setattr(wd, "HealthReporter", Reporter)
+    return made
+
+
+@pytest.mark.parametrize("acts", ["FpsGuard", "CodecGuard", "LagGuard"])
+def test_one_guard_acts_and_then_all_start_from_scratch(monkeypatch, tmp_path, acts):
+    # Two of them restarted the stream one after the other, two seconds apart, for the same reason.
+    import ezcam.watchdog as wd
+    monkeypatch.setattr(wd, "FPS_LIMIT", tmp_path / "fps_limit.json")
+    monkeypatch.setattr(wd, "HEVC_SLOW", tmp_path / "hevc_slow.json")
+    made = _numbers(monkeypatch, wd)
+    order = ["FpsGuard", "CodecGuard", "LagGuard"]
+    for guard in order[order.index(acts):]:                         # this one and those after it would act
+        monkeypatch.setattr(wd, guard, type(guard, (getattr(wd, guard),), {"feed": lambda self, *a, _g=guard: 30 if _g == "FpsGuard" else True}))
+    ran, _said = _pass(monkeypatch, tmp_path, lag=wd.LagGuard(), state={"codec": "hevc", "framerate_auto": True})
+    assert ran.count(RESTART_STREAM) == 1
+    assert made[-1].monitor.latest is None and made[-1].behind is None
+
+
+def test_a_guard_that_leaves_the_stream_alone_keeps_its_numbers(monkeypatch, tmp_path):
+    # Else the page says "in step" although the stream is behind, and every stutter is announced as a new one.
+    import ezcam.watchdog as wd
+    made = _numbers(monkeypatch, wd)
+    lag = type("Lagging", (wd.LagGuard,), {"feed": lambda self, *_a: True})()
+    ran, _said = _pass(monkeypatch, tmp_path, lag=lag, state={"codec": "h264", "framerate_auto": False, "updated_at": wd.time.time() - 60})
+    assert RESTART_STREAM not in ran and made[-1].monitor.latest and made[-1].behind == 10.0
+
+
 def test_the_loop_makes_it_easier_or_catches_up(monkeypatch, tmp_path):
     import json
 
@@ -1157,7 +1210,11 @@ def test_the_loop_makes_it_easier_or_catches_up(monkeypatch, tmp_path):
     # Nothing left to make easier: start again in step, but not all the time.
     ran, said = _pass(monkeypatch, tmp_path, lag=guard, state=state)
     assert ran.count(RESTART_STREAM) == 1 and "catch up" in said[-1]
-    assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=guard, state=state)[0]
+    # (Also after the watchdog itself was restarted: a new guard knows no more than this.)
+    state["updated_at"] = wd.time.time() - 500
+    assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=Lagging(), state=state)[0]
+    state["updated_at"] = wd.time.time() + 5000                    # the clock was set back: that must not stop it for hours
+    assert RESTART_STREAM in _pass(monkeypatch, tmp_path, lag=Lagging(), state=state)[0]
     ran, said = _pass(monkeypatch, tmp_path, lag=Lagging(), state={"codec": "hevc", "framerate_auto": False})
     assert ran.count(RESTART_STREAM) == 1 and (tmp_path / "hevc_slow.json").exists() and "H.264" in said[-1]
     # A virtual machine without a graphics chip is always too slow: its tests are about other things.

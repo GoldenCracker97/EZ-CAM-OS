@@ -74,6 +74,24 @@ def runs(version):
     return look
 
 
+def back_on(version):
+    """Releases up to v0.2.9 can miss the moment to accept themselves (fixed in v0.3.0): "healthy but
+    could not be marked as accepted". They try again at the next start, so restart them, as a person would."""
+    def missed():
+        this_start = str(ask("/api/logs?view=timeline&lines=1000")).rpartition("Box started")[2]
+        return version in this_start and "could not be marked as accepted" in this_start
+    for _ in range(3):
+        wait(lambda: runs(version)() or missed(), 15)
+        if runs(version)():
+            return True
+        if not missed():
+            return False
+        print(f"     {version} missed accepting itself (its own bug); restarting it", flush=True)
+        ask("/api/reboot", {"confirm": True})
+        time.sleep(30)
+    return False
+
+
 def serve(version: str, files: list[Path]) -> None:
     """A pretend GitHub: the VM asks for the newest release at 10.0.2.2:18999 (tests/vm/ezcam-test.conf)."""
     folder = dev.WORK / "serve" / "current"
@@ -138,7 +156,7 @@ def main() -> int:
         same(new[0])
         answer = ask("/api/update/go-back", {"version": old[0], "confirm": True})
         check(f"going back to {old[0]} starts", isinstance(answer, dict) and answer.get("ok"), answer)
-        check(f"the box is back on {old[0]}", wait(runs(old[0]), 15), ask("/api/update"))
+        check(f"the box is back on {old[0]}", back_on(old[0]), ask("/api/update"))
         same(f"back on {old[0]}")
         install(new[0])
         same(f"{new[0]} again")

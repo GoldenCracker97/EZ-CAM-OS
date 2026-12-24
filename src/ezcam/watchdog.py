@@ -210,12 +210,17 @@ class HealthReporter:
         except OSError:
             return ""
 
+    def forget(self) -> None:
+        """The stream is started again: its numbers so far say nothing about the next one."""
+        self.lag, self.behind = Behind(), None
+        self.monitor.new_stream()
+
     def step(self, now: float, got, expected_fps, stream=None) -> list[str]:
         """`got` is (arrival time, report) or None; stream changes at each start of the stream.
         Returns the lines to log."""
         if stream != self.stream:
-            self.stream, self.lag, self.behind = stream, Behind(), None
-            self.monitor.new_stream()
+            self.stream = stream
+            self.forget()
         if got is None:
             if self.last_at is not None and now - self.last_at > self.quiet_s:
                 self.monitor.reset()                 # no reports: the stream stopped
@@ -323,7 +328,6 @@ class LagGuard:
     def __init__(self, limit_s: float = 8, hold_s: float = 10, rest_s: float = 600):
         self.limit_s, self.hold_s, self.rest_s = limit_s, hold_s, rest_s
         self.since: float | None = None
-        self.caught_up_at: float | None = None
 
     def feed(self, now: float, stream: dict | None, behind: float | None, expected_fps) -> bool:
         fps = (stream or {}).get("encode_fps")
@@ -339,12 +343,9 @@ class LagGuard:
         self.since = None
         return True
 
-    def may_restart(self, now: float) -> bool:
-        """Only to catch up: every few minutes at most."""
-        if self.caught_up_at is not None and now - self.caught_up_at < self.rest_s:
-            return False
-        self.caught_up_at = now
-        return True
+    def may_restart(self, started: float | None) -> bool:
+        """Only to catch up: not a stream that was started, in step, a few minutes ago. `started`: wall clock."""
+        return started is None or not 0 <= time.time() - started < self.rest_s
 
 
 def easier(codec, fps, auto: bool, limited: int | None) -> tuple[str, int | None] | None:
@@ -358,13 +359,14 @@ def easier(codec, fps, auto: bool, limited: int | None) -> tuple[str, int | None
     return ("limit", step) if fps > step + 0.5 and (limited is None or limited > step) else None
 
 
-def catch_up(lag: LagGuard, now: float, state: dict, cfg, behind: float | None) -> None:
-    """The stream is far behind and too slow: make it easier, or start it again in step."""
+def catch_up(lag: LagGuard, state: dict, cfg, behind: float | None) -> bool:
+    """The stream is far behind and too slow: make it easier, or start it again in step. False when
+    it goes on as it is, because it was started only minutes ago."""
     camera, limited = state.get("camera") or {}, read_json(FPS_LIMIT, {})
     step = easier(state.get("codec"), camera.get("fps"), state.get("framerate_auto", cfg.framerate is None), limited.get("limit"))
     if step is None:
-        if not lag.may_restart(now):
-            return
+        if not lag.may_restart(state.get("updated_at")):
+            return False
         doing = "restarting it to catch up"
     elif step[0] == "codec":
         write_json_atomic(HEVC_SLOW, {"behind_s": behind})
@@ -375,6 +377,7 @@ def catch_up(lag: LagGuard, now: float, state: dict, cfg, behind: float | None) 
     event(f"The box could not keep up, and the stream was {behind or 0:.0f} s behind; {doing}", "warning")
     mark_restart_asked()
     subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    return True
 
 
 class ControlsWatch:
@@ -1079,7 +1082,10 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     safe.run("snapshot", write_snapshot, snapshot)
     # automatic: neither this camera nor the general setting fixes the frame rate
     auto = state.get("framerate_auto", cfg.framerate is None) and not FPS_LIMIT.exists()
-    step = None if paused else safe.run("frame rate guard", guard.feed, now, reporter.monitor.latest,
+    # The guards go by the time of the report, not of this look: when the stream stops, its last
+    # report would otherwise count on and on, and the box be blamed for a hung stream server.
+    seen = reporter.last_at
+    step = None if paused else safe.run("frame rate guard", guard.feed, seen, reporter.monitor.latest,
                                         snapshot.get("cpu_percent"), (camera or {}).get("fps"), auto)
     if step:
         fps = (camera or {}).get("fps")
@@ -1088,7 +1094,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
               f"frame rate to {step} fps until the next restart or settings change", "warning")
         mark_restart_asked()                     # a change on purpose, not a failed start
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
-    if not paused and safe.run("codec guard", codec_guard.feed, now, reporter.monitor.latest, state.get("codec"),
+        reporter.forget()                        # one guard acts, and none goes by what was before
+    elif not paused and safe.run("codec guard", codec_guard.feed, seen, reporter.monitor.latest, state.get("codec"),
                                (camera or {}).get("fps"), default=False):
         write_json_atomic(HEVC_SLOW, {"fps": (reporter.monitor.latest or {}).get("camera_fps")})
         event(f"HEVC could not keep up: the camera was read at {(reporter.monitor.latest or {}).get('camera_fps')} "
@@ -1096,10 +1103,12 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
               "warning")
         mark_restart_asked()
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+        reporter.forget()
     # Without a graphics chip, the virtual machine of the tests (test_camera) is always too slow.
-    if lag is not None and not paused and not step and not cfg.test_camera and safe.run(
-            "lag guard", lag.feed, now, reporter.monitor.latest, snapshot.get("behind_s"), (camera or {}).get("fps"), default=False):
-        catch_up(lag, now, state, cfg, snapshot.get("behind_s"))
+    elif lag is not None and not paused and not cfg.test_camera and safe.run(
+            "lag guard", lag.feed, seen, reporter.monitor.latest, snapshot.get("behind_s"), (camera or {}).get("fps"), default=False):
+        if catch_up(lag, state, cfg, snapshot.get("behind_s")):
+            reporter.forget()
     if time.monotonic() - health_logged >= HEALTH_LOG_S:
         health_logged = time.monotonic()
         srt_last = safe.run("srt", lambda: srt_watch.update(fetch_srt_conns()))   # once a minute
