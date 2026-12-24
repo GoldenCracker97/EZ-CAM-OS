@@ -412,8 +412,7 @@ def waiting_line(state: dict) -> str:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     last_status = None
-    # This start follows a restart on purpose, a pulled plug or a restarted stream server: no failure of the stream.
-    deliberate = restart_was_asked() or outside_cause(read_json(PIPELINE_STATE, {}), list_cameras(), list_mics())
+    asked, last = restart_was_asked(), read_json(PIPELINE_STATE, {})
     while True:
         if stream_is_off():
             # The kill switch: nothing touches the camera or the microphone until it is pressed
@@ -434,9 +433,11 @@ def main() -> int:
             time.sleep(WAIT_S)
             continue
         wait_for_server()
-        cfg = load_saved(SAVED_CONFIG).config
+        cfg, cameras, mics = load_saved(SAVED_CONFIG).config, list_cameras(), list_mics()
+        # This start follows a restart on purpose, a pulled plug or a restarted stream server: no failure of the stream.
+        deliberate = asked or outside_cause(last, cameras, mics)
         enc = guard_hw_decode(_encoder(), deliberate=deliberate)
-        plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),
+        plan = plan_pipeline(cfg, cameras, mics, query_modes, enc, read_json(FPS_LIMIT, None),
                              want_extras=guard_extras(wants_extras(cfg), deliberate=deliberate),
                              brb_on=bool(read_json(BRB_STATE, {}).get("on")),
                              hevc_slow=HEVC_SLOW.exists(), camera_framerate=saved_framerate,

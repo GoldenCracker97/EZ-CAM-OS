@@ -769,3 +769,24 @@ def test_it_was_the_camera(tmp_path, monkeypatch):
     (tmp_path / "EXTRAS_STATE").write_text(json.dumps({"off": True}))
     assert runner.clear_guards() is True
     assert read_json(tmp_path / "ENCODER_CACHE", {})["mjpeg_hw_decode"] is False                 # a chip that can't: stays
+
+
+def test_the_stream_server_is_waited_for_before_its_restart_is_judged(monkeypatch, tmp_path):
+    """Both come back 2 seconds after a crash. Looked at too early, the end counted as a failure of the stream."""
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [WEBCAM])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "_encoder", lambda: VAAPI)
+    numbers = runner.plug_number(WEBCAM.usb_path)
+    (tmp_path / "pipeline.json").write_text(json.dumps({"camera": {"id": WEBCAM.id, "plug": numbers}, "updated_at": 1000.0}))
+    monkeypatch.setattr(runner, "wait_for_server", lambda: (tmp_path / "mediamtx.yml").write_text("started again"))
+    seen = []
+
+    def judged(enc, deliberate):
+        seen.append(deliberate)
+        raise StopLoop
+    monkeypatch.setattr(runner, "guard_hw_decode", judged)
+    with pytest.raises(StopLoop):
+        runner.main()
+    assert seen == [True]
