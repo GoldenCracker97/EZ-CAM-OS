@@ -259,7 +259,15 @@ button.kill.start { background: var(--on); color: #fff; border-color: var(--on);
 body[data-view="phone"] .killbox { display: none; }
 body[data-view="phone"] #ph_kill { padding: .45rem .5rem; font-size: 1rem; }
 /* Beside the LIVE clock there is only room for the light itself. */
-body[data-view="phone"] header { gap: .4rem .7rem; }
+body[data-view="phone"] header { gap: .4rem .7rem; flex-wrap: nowrap; }
+body[data-view="phone"] header > * { flex: none; }
+/* Phones have different fonts. With a wide one the version gives way, then the preview gets a little smaller. */
+body[data-view="phone"] header .version { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+main.phone #panel-live > * { flex: none; }
+main.phone #panel-live > #card-preview { flex: 0 1 auto; min-height: 9rem; display: flex; flex-direction: column; }
+main.phone #card-preview > * { flex: none; }
+main.phone #card-preview .preview { flex: 0 1 auto; min-height: 0; aspect-ratio: 16 / 9; width: 100%; }
+main.phone .preview video { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; }
 body[data-view="phone"] header:has(#live_badge:not([hidden])) .rec-text { display: none; }
 main.phone #card-preview .rec-line { margin: .3rem 0 -.35rem; }
 fieldset.when-on { border: 1px solid var(--line, #8884); border-radius: .5rem; padding: .5rem .75rem; margin: .5rem 0; }
@@ -334,8 +342,8 @@ main.phone .topic-row span { font-size: .8rem; }
 body[data-view="phone"][data-tab="settings"] .nudge { display: none; }
 body[data-view="phone"] #savebar { top: 0; bottom: auto; height: 48px; padding: 0 .6rem; gap: .4rem; border-top: 0;
   border-bottom: 3px solid var(--accent); box-shadow: none; z-index: 8; }
-body[data-view="phone"].sheet #savebar { left: 5.4rem; }
-body[data-view="phone"] #savebar_text { font-size: .78rem; line-height: 1.15; max-height: 2.4em; overflow: hidden; }
+body[data-view="phone"].sheet #savebar { left: 5.9rem; }
+body[data-view="phone"] #savebar_text { font-size: .78rem; line-height: 1.15; max-height: 3.5em; overflow: hidden; }
 body[data-view="phone"] #savebar button { min-height: 44px; padding: .3rem .65rem; }
 body[data-view="phone"].unsaved main.phone { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
 main.phone summary { min-height: 44px; display: flex; align-items: center; }
