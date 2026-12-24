@@ -80,3 +80,32 @@ def test_a_real_box_a_spare_webcam_leaves_and_the_stream_stays(tmp_path):
     assert reason(state, cfg, *look(), plugged=number) is None
     (tmp_path / BUS / "1-2/devnum").write_text("6\n")                   # the microphone in use, out and in again
     assert "microphone was plugged in again" in reason(state, cfg, *look(), plugged=number)
+
+
+def test_a_second_webcam_or_mic_never_takes_over_a_live_stream():
+    """Both sort before the ones in use (by USB port), and the settings are on automatic."""
+    numbers = {"2-4": "2", "1-2": "3", "1-1": "7"}.get
+    yeti = Mic("Yeti", "Yeti", "plughw:CARD=Yeti,DEV=0", "1-1", "b58e", "9e84")
+    assert reason(running(), Config(), [C920, BRIO], [C920_MIC, AT], plugged=numbers) is None
+    assert reason(running(), Config(), [BRIO], [yeti, AT], plugged=numbers) is None
+    assert "another camera" in reason(running(), Config(), [C920, LINK, BRIO], [AT], plugged=numbers)   # a capture device does
+
+
+def test_the_next_start_keeps_the_devices_in_use():
+    from ezcam.encoder import EncoderChoice
+    from ezcam.modes import Mode
+    from ezcam.runner import plan_pipeline
+    plan = lambda in_use, cfg=Config(): plan_pipeline(cfg, [C920, BRIO], [AT], lambda dev: ([Mode("MJPG", 1920, 1080, 60.0)], False),
+                                                      EncoderChoice("vaapi", "iHD", True), in_use=in_use).state["camera"]["name"]
+    assert plan({}) == plan({"camera": "gone@9-9", "mic": None}) == C920.name          # nothing in use: the first one
+    assert plan({"camera": BRIO.id, "mic": None}) == BRIO.name
+    assert plan({"camera": BRIO.id}, Config(camera=C920.name)) == C920.name            # a chosen camera always wins
+
+
+def test_a_replug_restart_is_not_counted_as_a_failed_start(monkeypatch, tmp_path):
+    from ezcam import apply, replug
+    ran = []
+    monkeypatch.setattr(replug, "reason", lambda *a: "the camera was plugged in again")
+    monkeypatch.setattr(replug, "load_saved", lambda p: type("R", (), {"config": Config()}))
+    monkeypatch.setattr(replug.subprocess, "run", lambda cmd, **k: ran.append((cmd, apply.RESTART_ASKED.exists())))
+    assert replug.main() == 0 and ran == [(["systemctl", "--no-block", "try-restart", "ezcam-pipeline.service"], True)]

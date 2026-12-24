@@ -17,7 +17,7 @@ With an HDMI capture device (Cam Link or capture stick) and a webcam plugged in,
 camera = HD Pro Webcam C920
 ```
 
-If the chosen camera is unplugged, the box switches back to the automatic choice and says so on the status page.
+If the chosen camera is unplugged, the box switches back to the automatic choice and says so on the status page. Plugging in another webcam or microphone never takes over a running stream: on automatic, the ones in use stay. Only an HDMI capture device goes before a webcam.
 
 ## Choosing the microphone
 

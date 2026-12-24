@@ -29,6 +29,7 @@ ENCODER_KEPT = SAVED_CONFIG.parent / "encoder.json"
 # Left by whoever restarts the stream on purpose (a settings change), so the stream's failure
 # guards don't count that restart as a quick failure.
 RESTART_ASKED = RUN_DIR / "restart-asked.json"
+DEVICES_IN_USE = RUN_DIR / "devices-in-use.json"   # which camera and microphone the last stream used
 # The Workspace (shrink and join recordings): its queue and protected pieces, the saved videos,
 # and the mark that the stream is stopped for a job.
 WORKSPACE_DIR = SAVED_CONFIG.parent / "workspace"

@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import subprocess
 
+from .apply import mark_restart_asked
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, mic_id, plug_number, select_camera
 from .paths import PIPELINE_STATE, SAVED_CONFIG
@@ -23,12 +24,14 @@ def reason(state: dict, cfg: Config, cameras: list[Camera], mics: list[Mic], plu
     device file is no sign of it: on a real box that had changed for a microphone nobody touched.)"""
     if state.get("status") != "starting":
         return None                                  # not streaming: the stream service looks for devices itself
-    used, camera = state.get("camera") or {}, select_camera(cameras, cfg.camera)[0]
+    used = state.get("camera") or {}
+    camera = select_camera(cameras, cfg.camera, used.get("id"))[0]
     if camera is None or camera.id != used.get("id"):
         return "another camera is to be used" if camera else "the camera is gone"
     if camera.dev != used.get("dev") or plugged(camera.usb_path) != used.get("plug"):
         return "the camera was plugged in again"     # the stream still holds the old connection
-    heard, audio = state.get("audio") or {}, choose_audio(mics, camera, cameras, cfg.mic)[0]
+    heard = state.get("audio") or {}
+    audio = choose_audio(mics, camera, cameras, cfg.mic, heard.get("id"))[0]
     if audio.kind != heard.get("kind") or mic_id(audio.mic) != heard.get("id"):
         return "another microphone is to be used" if audio.mic else "the microphone is gone"
     if audio.mic and plugged(audio.mic.usb_path) != heard.get("plug"):
@@ -44,6 +47,7 @@ def main() -> int:
     why = reason(read_json(PIPELINE_STATE, {}), load_saved(SAVED_CONFIG).config, list_cameras(), list_mics())
     log.info("Devices changed: %s", f"restarting the stream ({why})" if why else "nothing the stream uses")
     if why:
+        mark_restart_asked()                         # not a stream that failed to start
         subprocess.run(["systemctl", "--no-block", "try-restart", "ezcam-pipeline.service"])
     return 0
 

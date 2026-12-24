@@ -20,3 +20,11 @@ new features wait here until v0.3.0 is out and stable.
 - **A switch to turn off the preview** on the status page. The preview is a second copy of the stream,
   so without it the box has less to do and the network carries less while the page is open.
   To decide: whether the box remembers it for everyone or each browser for itself.
+- **A sound delay that works in both directions.** The setting can only hold the sound back (0 or more
+  milliseconds), which helps when the sound is early. When it is late, the picture has to be held back
+  instead. To check: what a delayed picture costs in memory, and that the lip-sync test can then set
+  either one by itself.
+- **Show whether picture and sound are lined up.** The box already stamps both with the time they
+  arrive, and players line them up by that. New would be a check on the status page: how far apart the
+  two stamps are, so drift during a long stream shows. The delay inside a camera or microphone, before
+  anything reaches the box, can't be seen this way; the lip-sync test measures that.
