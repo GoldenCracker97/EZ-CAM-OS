@@ -578,6 +578,7 @@ def _start_older_next(env, esp: str, version: str, booted: str) -> bool:
             return False
         if older.tries_left is None:
             os.replace(older.path, older.path.with_name(f"ezcam_{version}+{TRIES}.efi"))
+            os.sync()       # one at a time: a power cut may lose a file whose new name isn't written yet
         os.replace(current.path, current.path.with_name(f"ezcam_{booted}+0-1.efi"))
         os.sync()
         return True
@@ -673,6 +674,7 @@ def bless(env) -> int:
     try:
         bless_uki(esp_dir, booted)
         if going_back:
+            os.sync()                            # its new name is written before the other one goes
             prune_ukis(esp_dir, booted)          # normal starts boot the older version from now on
         os.sync()
     finally:
