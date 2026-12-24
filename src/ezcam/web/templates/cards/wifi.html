@@ -1,11 +1,11 @@
 <section class="card topic" id="card-wifi" data-tab="settings" data-title="WiFi">
   <h2>WiFi</h2>
   <form class="settings">
-    <label>WiFi name {{ warn("wifi_ssid") }} <input name="wifi_ssid" autocomplete="off"></label>
-    <label>WiFi password {{ warn("wifi_password") }} <input name="wifi_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret></label>
+    <label>WiFi name {{ warn("wifi_ssid") }} <input name="wifi_ssid" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+    <label>WiFi password {{ warn("wifi_password") }} <input name="wifi_password" type="password" placeholder="unchanged" autocomplete="new-password" data-secret autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     <details class="adv"><summary>Advanced</summary>
       <div class="row2">
-        <label>Country (e.g. US) {{ warn("wifi_country") }} <input name="wifi_country" maxlength="2" size="2" autocomplete="off"></label>
+        <label>Country (e.g. US) {{ warn("wifi_country") }} <input name="wifi_country" maxlength="2" size="2" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
         <label>Band {{ warn("wifi_band") }} <select name="wifi_band">
           <option value="auto">Automatic</option>
           <option value="5">5 GHz only (faster)</option>

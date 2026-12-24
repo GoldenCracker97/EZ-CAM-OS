@@ -2244,3 +2244,22 @@ def test_saves_from_two_devices_at_the_same_moment_are_both_kept(client, fake):
     [t.join() for t in threads]
     cfg = load_saved(fake.saved).config
     assert (cfg.audio_delay_ms, cfg.recording_keep_hours, cfg.mic_gain_db, cfg.theme) == (110, 12, 4, "christmas")
+
+
+def test_a_phones_keyboard_leaves_names_and_keys_as_they_are_typed():
+    # An iPhone makes the first letter a capital, "corrects" words and bends quotes: a WiFi name typed on the
+    # setup page was then another one, and the box could not join.
+    from pathlib import Path
+
+    import ezcam.web
+    folder = Path(ezcam.web.__file__).parent / "templates"
+    seen = 0
+    for page in folder.rglob("*.html"):
+        for field in re.findall(r"<input[^>]*>", page.read_text()):
+            kind = re.search(r'type="(\w+)"', field)
+            if (kind and kind.group(1) not in ("text", "password")) or 'inputmode="numeric"' in field:
+                continue
+            seen += 1
+            for needed in ('autocapitalize="none"', 'autocorrect="off"', 'spellcheck="false"'):
+                assert needed in field, (page.name, field)
+    assert seen >= 15
