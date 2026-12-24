@@ -15,6 +15,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ import time
 from pathlib import Path
 
 from .paths import RENDER_NODE, WORKSPACE_BUSY
-from .state import read_json, write_json_atomic
+from .state import fsync_dir, read_json, write_json_atomic
 
 PRESETS = {
     "smaller": {"label": "Smaller", "resolution": "1080p60", "codec": "hevc", "mbps": 6},
@@ -136,6 +137,9 @@ class Queue:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
 
+_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
+
+
 def _new_id() -> str:
     return time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
 
@@ -175,6 +179,20 @@ def remove_links(sources_root: Path, job_id: str) -> None:
         for p in folder.iterdir():
             p.unlink(missing_ok=True)
         folder.rmdir()
+
+
+def sweep_links(sources_root: Path, jobs: list[dict], now: float | None = None, min_age_s: float = 600) -> None:
+    """Links of a job that is done, or that never got into the queue (the power went out while it was
+    added), only hold on to the space of the recordings. A fresh folder may be a job being added."""
+    keep, now = {j["id"] for j in jobs if j["state"] != "done"}, time.time() if now is None else now
+    try:
+        folders = [p for p in Path(sources_root).iterdir() if _ID.match(p.name) and p.name not in keep]
+    except OSError:
+        return
+    for folder in folders:
+        with contextlib.suppress(OSError):
+            if now - folder.stat().st_mtime > min_age_s:
+                remove_links(sources_root, folder.name)
 
 
 def remove_job(queue: Queue, sources_root: Path, job_id: str) -> bool:
@@ -278,6 +296,13 @@ def restore(env) -> None:
                     (Path(env.saved_dir) / (j["output"] + ".part")).unlink(missing_ok=True)
                     j["output"] = None
         env.queue.save(jobs)
+        sweep_links(env.sources_root, jobs)
+
+
+def _write_out(path: Path) -> None:
+    """Wait until a finished file is on the drive: until then a power cut may lose it, for up to half a minute."""
+    with open(path, "rb") as f:
+        os.fsync(f.fileno())
 
 
 def _save_speed(env, kind: str, speed: float) -> None:
@@ -345,7 +370,13 @@ def run_queue(env) -> int:
                 return 0
             elapsed = max(1e-6, env.now() - started)
             if code == 0 and part.exists():
+                try:
+                    _write_out(part)                 # before anything it replaces is deleted
+                except OSError as e:
+                    code, error = 1, str(e)
+            if code == 0 and part.exists():
                 part.rename(saved / name)
+                fsync_dir(saved)
                 size = (saved / name).stat().st_size
                 _update(env.queue, job["id"], state="done", percent=100, left_s=0, size=size)
                 _save_speed(env, "shrink" if shrink else "join", seconds / elapsed)
