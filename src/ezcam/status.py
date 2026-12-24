@@ -167,7 +167,7 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     if stutter:
         warnings.append(stutter)
     if pipeline.get("emergency"):
-        warnings.append("No hardware video encoder was found. EZ-RTSP-OS needs an Intel or AMD graphics chip; "
+        warnings.append("No hardware video encoder was found. EZ-CAM-OS needs an Intel or AMD graphics chip; "
                         "until then the processor encodes the stream at 30 fps at most, and it may stutter.")
     if pipeline.get("codec_fallback"):
         warnings.append("HEVC is not supported by this graphics chip, so the stream uses H.264.")

@@ -5,8 +5,8 @@
 **Turn a small mini PC into a plug-and-play camera box for live streaming.**<br>
 Plug in a camera and a mic, power it on, and Streamlabs or OBS picks up the picture and sound over your WiFi.
 
-[![Latest release](https://img.shields.io/github/v/release/GoldenCracker97/EZ-RTSP-OS?label=release)](../../releases/latest)
-[![Checks](https://github.com/GoldenCracker97/EZ-RTSP-OS/actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/GoldenCracker97/EZ-CAM-OS?label=release)](../../releases/latest)
+[![Checks](https://github.com/GoldenCracker97/EZ-CAM-OS/actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 ![1080p60](https://img.shields.io/badge/video-1080p60%20H.264%20%2F%20HEVC-blue)
 ![RTSP and SRT](https://img.shields.io/badge/stream-RTSP%20%7C%20SRT-blue)
 
@@ -18,7 +18,7 @@ Plug in a camera and a mic, power it on, and Streamlabs or OBS picks up the pict
 
 ```
  Camera ──HDMI──▶ capture device ──USB──┐
- or a USB webcam ─────────────USB───────┼──▶ mini PC (EZ-RTSP-OS) ──WiFi──▶ Streamlabs / OBS ──▶ Twitch
+ or a USB webcam ─────────────USB───────┼──▶ mini PC (EZ-CAM-OS) ──WiFi──▶ Streamlabs / OBS ──▶ Twitch
  USB microphone ──────────────USB───────┘
 ```
 
@@ -85,6 +85,6 @@ These are examples, not requirements. Any PC that boots in UEFI mode and has an 
 
 ## License
 
-EZ-RTSP-OS is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it; if you share a changed version, share its code under the same license. It comes without any warranty.
+EZ-CAM-OS is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it; if you share a changed version, share its code under the same license. It comes without any warranty.
 
 The system image also contains other software under its own licenses: see [what's inside](docs/licenses.md).

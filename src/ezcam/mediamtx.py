@@ -115,7 +115,7 @@ def render_config(cfg: Config, key_path: str | Path, cert_path: str | Path, data
     rtsp_host = "" if "rtsp" in protocols else "127.0.0.1"
     encrypted = cfg.stream_encryption
     return (
-        "# Written by EZ-RTSP-OS at each start of the stream server. Do not edit.\n"
+        "# Written by EZ-CAM-OS at each start of the stream server. Do not edit.\n"
         "logLevel: info\n"
         "# Packets held for each viewer. The default (512) is half a second at 12 Mbps: a viewer\n"
         "# whose WiFi dips for longer loses video (\"reader is too slow\").\n"

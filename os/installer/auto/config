@@ -1,5 +1,5 @@
 #!/bin/sh
-# live-build settings for the EZ-RTSP-OS installer ISO.
+# live-build settings for the EZ-CAM-OS installer ISO.
 set -e
 lb config noauto \
   --distribution trixie \
@@ -9,8 +9,8 @@ lb config noauto \
   --bootloaders "grub-efi,syslinux" \
   --debian-installer none \
   --iso-volume EZCAM_INSTALL \
-  --iso-application "EZ-RTSP-OS installer" \
-  --iso-publisher "EZ-RTSP-OS" \
+  --iso-application "EZ-CAM-OS installer" \
+  --iso-publisher "EZ-CAM-OS" \
   --memtest none \
   --mirror-bootstrap http://deb.debian.org/debian/ \
   --mirror-chroot-security http://deb.debian.org/debian-security/ \

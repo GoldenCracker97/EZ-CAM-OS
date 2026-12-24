@@ -1,4 +1,4 @@
-# Build environment for EZ-RTSP-OS images.
+# Build environment for EZ-CAM-OS images.
 FROM debian:trixie
 # Optional: extra CA certificates for building behind a TLS-inspecting proxy
 # (scripts/build.sh puts them here when EZCAM_BUILD_CA is set; normally empty).

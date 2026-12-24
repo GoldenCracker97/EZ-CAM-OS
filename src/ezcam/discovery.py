@@ -26,7 +26,7 @@ def render_service(cfg: Config) -> str:
     services = "".join(f"  <service>\n{p}  </service>\n" for p in parts)
     return ("<?xml version=\"1.0\" standalone='no'?>\n"
             "<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n"
-            "<!-- Written by EZ-RTSP-OS from its settings. -->\n"
+            "<!-- Written by EZ-CAM-OS from its settings. -->\n"
             "<service-group>\n"
             "  <name replace-wildcards=\"yes\">EZCam (%h)</name>\n"
             f"{services}"

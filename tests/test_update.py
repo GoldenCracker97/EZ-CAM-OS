@@ -59,7 +59,7 @@ def test_booted_version_from_kernel_command_line():
 
 
 def test_build_info_defaults(tmp_path):
-    assert read_build_info(tmp_path / "missing.json") == {"version": "dev", "repo": "GoldenCracker97/EZ-RTSP-OS"}
+    assert read_build_info(tmp_path / "missing.json") == {"version": "dev", "repo": "GoldenCracker97/EZ-CAM-OS"}
     p = tmp_path / "build.json"
     p.write_text('{"version": "v0.1.3", "repo": "someone/fork"}')
     assert read_build_info(p) == {"version": "v0.1.3", "repo": "someone/fork"}
@@ -68,8 +68,8 @@ def test_build_info_defaults(tmp_path):
 
 
 def test_api_base():
-    build = {"version": "v0.1.3", "repo": "GoldenCracker97/EZ-RTSP-OS"}
-    assert api_base(Config(), build) == "https://api.github.com/repos/GoldenCracker97/EZ-RTSP-OS"
+    build = {"version": "v0.1.3", "repo": "GoldenCracker97/EZ-CAM-OS"}
+    assert api_base(Config(), build) == "https://api.github.com/repos/GoldenCracker97/EZ-CAM-OS"
     assert api_base(Config(update_url="http://10.0.2.2:18999/current/"), build) == "http://10.0.2.2:18999/current"
 
 
@@ -294,7 +294,7 @@ def env(tmp_path, monkeypatch):
     return FakeEnv(tmp_path)
 
 
-BUILD = {"version": "v0.1.3", "repo": "GoldenCracker97/EZ-RTSP-OS"}
+BUILD = {"version": "v0.1.3", "repo": "GoldenCracker97/EZ-CAM-OS"}
 
 
 def state():
