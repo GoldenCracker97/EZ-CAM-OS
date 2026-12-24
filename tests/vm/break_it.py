@@ -146,14 +146,20 @@ def dark():
     drop = lambda percent: sh("v4l2-ctl", "-d", dev, "-c", f"percentage_of_dropped_buffers={percent}")      # noqa: E731
     t0 = now()
     drop(100)
-    took = wait(lambda: any("Still no video" in line for line in said(t0)), 240)
-    check("a camera without pictures: the box says so, then keeps quiet", took is not None, said(t0))
+    wait(lambda: not flows(8), 120 * SLOW)                       # without KVM a minute of pictures is still queued up
+    dark_at = time.monotonic()
+    took = wait(lambda: any("No video for over 10s" in line for line in said(t0)), 45)
+    check("a camera without pictures: the stream is restarted" + (f" after {took:.0f} s" if took else ""), took is not None, said(t0))
+    took = wait(lambda: any("Still no video" in line for line in said(t0)), 100 + 40 * SLOW)
+    check(f"after some tries the box says that it keeps quiet ({time.monotonic() - dark_at:.0f} s)", took is not None, said(t0))
     n = len(said(t0))
     time.sleep(130)
     check("no more lines while it stays dark", len(said(t0)) == n, said(t0)[n:])
     drop(0)
     back("the camera sends pictures again", 120 * SLOW)
     check("and says that it is back", wait(lambda: any("sends video again" in line for line in said(t0)), 20) is not None, said(t0)[-3:])
+    off = json.loads(Path("/run/ezcam/extras.json").read_text()).get("off")
+    check("the picture's extras are not switched off for it", not off and "-filter_complex" in Path(f"/proc/{pid('stream')}/cmdline").read_text(), off)
 
 
 def full():

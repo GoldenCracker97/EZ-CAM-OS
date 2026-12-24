@@ -59,8 +59,8 @@ class StallDetector:
                frames: int | None = None) -> bool:
         """started: changes at each stream start (the stream runner's state time); a new start
         gets the full grace again, so a restart is never mistaken for a stall.
-        frames: FFmpeg's own count, None while it says nothing. The data alone doesn't tell: when
-        the camera hangs, the sound goes on."""
+        frames: FFmpeg's own count, None while it says nothing. The surest sign of a picture: the
+        data count jumps back to 0 when the server gives up on a stream, which looks like progress."""
         if not camera_present:
             self._reset()
             return False

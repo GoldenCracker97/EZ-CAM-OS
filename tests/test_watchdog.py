@@ -899,13 +899,19 @@ def test_services_say_that_they_work(tmp_path):
     assert ping({"NOTIFY_SOCKET": str(tmp_path / "gone")}) is False
 
 
-# ---------- a camera that hangs while the sound goes on ----------
+# ---------- a camera that hangs in the middle of a stream ----------
 
-def test_a_camera_that_hangs_while_the_sound_goes_on_is_noticed():
-    # Its data kept coming (the sound's), so the box never restarted it: dark until someone looked.
+def test_a_picture_that_stands_still_is_a_stall_even_if_data_arrives():
     d = StallDetector()
     assert not any(d.update(t, True, t * 1000, frames=t * 30) for t in range(0, 40, 2))
     assert [t for t in range(40, 60, 2) if d.update(t, True, t * 1000, frames=38 * 30)] == [50]
+
+
+def test_the_server_giving_up_on_a_hanging_stream_is_no_progress():
+    # Its count jumps back to 0 after ten seconds without data: the restart came ten seconds later for it.
+    d = StallDetector()
+    assert not any(d.update(t, True, t * 1000, frames=t * 30) for t in range(0, 40, 2))
+    assert [t for t in range(40, 60, 2) if d.update(t, True, 38000 if t < 48 else 0, frames=38 * 30)] == [50]
 
 
 def test_both_signs_must_move_on_and_a_silent_ffmpeg_is_judged_by_its_data():
