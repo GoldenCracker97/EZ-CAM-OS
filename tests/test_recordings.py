@@ -449,3 +449,14 @@ def test_the_clean_up_keeps_to_its_rules(tmp_path, seed):
     loose = [n for n in names if n not in safe and before[n].st_nlink == 1]
     assert for_space == [n for n in loose if not too_old(n)][:len(for_space)], "not the oldest first"
     assert free_at_last or not (set(loose) & after), "too little space, and it stopped deleting"
+
+
+def test_cleanup_tells_apart_what_was_old_and_what_was_in_the_way(tmp_path):
+    now = 1_800_000_000
+    for i, age_h in enumerate((30, 20, 5, 4, 0.5)):
+        p = tmp_path / (time.strftime("%Y-%m-%d_%H-%M-%S", time.gmtime(now - age_h * 3600)) + f"-{i:06d}.mp4")
+        p.write_bytes(b"x" * 1000)
+        os.utime(p, (now - age_h * 3600,) * 2)
+    old: list[str] = []
+    n = cleanup(tmp_path, disk=lambda _f: (100, 99, 1), keep_hours=8, now=now, deleted_old=old)
+    assert n == 4 and len(old) == 2                                 # the newest one always stays

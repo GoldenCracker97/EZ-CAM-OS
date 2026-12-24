@@ -677,21 +677,38 @@ def _api_set_record(record: bool, api: str = MEDIAMTX_API) -> bool:
 class SrtWatch:
     """The SRT viewers' link quality since the last look: packets resent, lost and too late."""
 
+    GONE_S = 15         # a viewer who stopped answering is disconnected well before that
+
     def __init__(self):
         self.before: dict[str, dict] | None = None      # None: the first look only takes a baseline
+        self.loss: tuple[float, set[str], dict] | None = None       # when, whose, the totals
 
-    def update(self, conns: list[dict]) -> dict | None:
+    def update(self, conns: list[dict], now: float | None = None) -> dict | None:
         readers = [c for c in conns if c.get("state") == "read"]
         totals = {"viewers": len(readers), "resent": 0, "lost": 0, "dropped": 0, "rtt_ms": 0}
-        now = {}
+        seen, losers = {}, set()
         for c in readers:
             old = c if self.before is None else self.before.get(c["id"], {})
+            dropped = totals["dropped"]
             for key, field in (("resent", "packetsRetrans"), ("lost", "packetsSendLoss"), ("dropped", "packetsSendDrop")):
                 totals[key] += max(0, int(c.get(field) or 0) - int(old.get(field) or 0))
             totals["rtt_ms"] = max(totals["rtt_ms"], round(float(c.get("msRTT") or 0)))
-            now[c["id"]] = c
-        self.before = now
+            seen[c["id"]] = c
+            if totals["dropped"] > dropped:
+                losers.add(c["id"])
+        self.before = seen
+        if losers:
+            self.loss = (time.monotonic() if now is None else now, losers, totals)
         return totals if readers else None
+
+    def real_loss(self, now: float, conns) -> dict | None:
+        """The last loss, once, if a viewer who had it is still there a while later. The last packets
+        to a computer that is shut down or put to sleep are never answered either: that is no bad WiFi.
+        `conns` asks the stream server."""
+        if self.loss is None or now - self.loss[0] < self.GONE_S:
+            return None
+        (_, losers, totals), self.loss = self.loss, None
+        return totals if losers & {c["id"] for c in conns() if c.get("state") == "read"} else None
 
 
 def srt_drop_line(srt: dict | None, latency_ms: int) -> str | None:
@@ -699,6 +716,15 @@ def srt_drop_line(srt: dict | None, latency_ms: int) -> str | None:
         return None
     return (f"An SRT viewer lost {srt['dropped']} packets that could not be resent in time ({latency_ms} ms allowed, "
             f"{srt['rtt_ms']} ms round trip). Raise the SRT delay under Settings, Stream, or improve the WiFi")
+
+
+def cleanup_lines(deleted: int, old: int, live: int) -> list[tuple[str, str]]:
+    """What the clean-up says: deleting what is past its keep time is routine, making room is not."""
+    files = lambda n: f"{n} file{'' if n == 1 else 's'}"            # noqa: E731
+    said = [(old, f"Recordings: deleted {old} old file{'' if old == 1 else 's'}, as set under Settings, Recording", "info"),
+            (deleted - old - live, f"Recordings: deleted {files(deleted - old - live)} to keep space free", "warning"),
+            (live, f"Recordings: deleted {files(live)} made while you were live, to keep space free", "warning")]
+    return [(line, level) for n, line, level in said if n > 0]
 
 
 def fetch_srt_conns(api: str = MEDIAMTX_API, timeout: float = 2) -> list[dict]:
@@ -1034,15 +1060,14 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     if data_ok and now - cleaned >= 60:
         cleaned = now
         live_on = cfg.live_detection != "off"
+        deleted_old: list[str] = []
         deleted_live: list[str] = []
         n = safe.run("recording cleanup", lambda: cleanup(
             RECORDINGS_DIR, cfg.recording_max_gb, keep_hours=cfg.recording_keep_hours,
             live_periods=load_periods(LIVE_PERIODS) if live_on else (),
-            live_keep_days=cfg.live_keep_days if live_on else 0, deleted_live=deleted_live), default=0)
-        if n:
-            event(f"Recordings: deleted {n} old files (age limit or to keep space free)", "warning")
-        if deleted_live:
-            event(f"Recordings: deleted {len(deleted_live)} live recordings to keep space free", "warning")
+            live_keep_days=cfg.live_keep_days if live_on else 0, deleted_live=deleted_live, deleted_old=deleted_old), default=0)
+        for line, level in cleanup_lines(n, len(deleted_old), len(deleted_live)):
+            event(line, level)
     snapshot["srt"] = srt_last                   # updated once a minute below
     silent_s = levels.silent_for(now)
     quiet = (state.get("audio") or {}).get("kind") in ("usb-mic", "webcam-mic", "camera-audio") and not cfg.mic_muted
@@ -1080,9 +1105,9 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         srt_last = safe.run("srt", lambda: srt_watch.update(fetch_srt_conns()))   # once a minute
         snapshot["srt"] = srt_last
         log.info(health_line(snapshot))
-        late = safe.run("srt", srt_drop_line, srt_last, cfg.srt_latency_ms)
-        if late:
-            event(late, "warning")
+    too_late = safe.run("srt", srt_drop_line, safe.run("srt", srt_watch.real_loss, time.monotonic(), fetch_srt_conns), cfg.srt_latency_ms)
+    if too_late:
+        event(too_late, "warning")
     return health_logged, cleaned, srt_last, mic_was_silent, restarts_checked
 
 

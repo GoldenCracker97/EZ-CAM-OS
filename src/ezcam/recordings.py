@@ -139,12 +139,14 @@ def group_streams(items: list[dict], gap_s: float = 30) -> list[dict]:
 
 
 def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usage, keep_hours: int = 0,
-            now: float | None = None, live_periods=(), live_keep_days: int = 0, deleted_live: list | None = None) -> int:
+            now: float | None = None, live_periods=(), live_keep_days: int = 0, deleted_live: list | None = None,
+            deleted_old: list | None = None) -> int:
     """Delete recordings older than keep_hours (those made while you were live: older than
     live_keep_days), then the oldest until they fit `max_gb` (0: no cap) and a tenth of the
     partition is free; space wins over live. Never the newest file, nor one written to just now:
     after the clock was set right, the one being recorded can have an old name.
-    Returns how many; names of live recordings deleted for space go into `deleted_live`."""
+    Returns how many; names of live recordings deleted for space go into `deleted_live`, names of
+    those past their keep time into `deleted_old`."""
     now = time.time() if now is None else now
 
     def being_written(p: Path) -> bool:
@@ -167,6 +169,8 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
                     p.unlink(missing_ok=True)
                     files.remove(p)
                     removed += 1
+                    if deleted_old is not None:
+                        deleted_old.append(p.name)
             except OSError:
                 pass
     for p in files:

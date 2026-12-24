@@ -52,6 +52,15 @@ def test_a_slow_camera_or_dropped_frames_stand_out_but_not_a_short_warm_up():
     assert read_log.story(HEAD + LOGS + health(1, 59.4, dropped=9))[1]
 
 
+def test_srt_packets_lost_to_a_viewer_who_left_are_fine():
+    # A computer that is shut down or put to sleep doesn't answer the last packets.
+    lost = health(5, 59.4).replace("\n", "; SRT: 1 viewer, 0 packets resent, 53 too late, 5 ms round trip\n")
+    left = "2026-12-24 01:05:09    Streaming software disconnected\n"
+    assert not read_log.story(HEAD + left + LOGS + lost)[1]
+    assert read_log.story(HEAD + LOGS + lost)[1]
+    assert read_log.story(HEAD + left.replace("01:05:09", "01:09:00") + LOGS + lost)[1]
+
+
 def test_a_readable_password_is_counted_and_never_printed():
     text = HEAD + LOGS + ("2026-12-24T01:00:00+00:00 ezcam mediamtx[1]: Error opening input file rtsps://ezcam:Secret-pw-77@127.0.0.1:8322/camera.\n"
                           "2026-12-24T01:00:01+00:00 ezcam mediamtx[1]: see rtsps://ezcam:***@127.0.0.1 and passphrase=PASSWORD\n")

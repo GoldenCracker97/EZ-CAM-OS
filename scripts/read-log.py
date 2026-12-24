@@ -12,6 +12,7 @@ import collections
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -106,7 +107,10 @@ def story(text: str, since: str = "") -> tuple[list[str], bool]:
         out.append(f"  memory: {early:.0f} MB early on, {late:.0f} MB at the end" + ("   <-- growing" if late > 1.5 * early else ""))
         look |= late > 1.5 * early
 
-    late = sum(int(m.group(1)) for _a, _w, msg in logs if (m := re.search(r"SRT:.* (\d+) too late", msg)))
+    # The last packets to a viewer who leaves (computer shut down or asleep) are never answered: that is no bad WiFi.
+    left = [datetime.fromisoformat(t) for t, _m, w in events if w.startswith("Streaming software disconnected")]
+    leaving = lambda at: any(0 <= (t - datetime.fromisoformat(at)).total_seconds() <= 20 for t in left)
+    late = sum(int(m.group(1)) for at, _w, msg in logs if (m := re.search(r"SRT:.* (\d+) too late", msg)) and not leaving(at))
     count = lambda start: sum(w.startswith(start) for _t, _m, w in events)
     refused = sum("failed to authenticate" in msg and "closed" not in msg for _a, who, msg in logs if who == "mediamtx")
     out.append(f"\nStreamlabs or OBS: connected {count('Streaming software connected')}x, disconnected "

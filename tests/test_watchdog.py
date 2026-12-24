@@ -1,3 +1,5 @@
+import pytest
+
 from ezcam.watchdog import StallDetector
 
 
@@ -1174,3 +1176,45 @@ def test_a_new_stream_is_never_measured_against_the_one_before():
     report(100, 60, 2.0, "b")                                              # a short one, long after
     said = [line for n in range(6) for line in report(300 + 5 * n, 90 + 150 * n, 3.0 + 5 * n, "c")]
     assert not [line for line in said if "tutter" in line] and r.behind == 0
+
+
+# ---------- a viewer who leaves is no bad WiFi; the normal clean-up is no warning (v0.3.0) ----------
+
+def test_packets_lost_to_a_viewer_who_leaves_are_not_blamed_on_the_wifi():
+    # Seen on a real box: the computer with OBS was shut down; 53 packets "too late", gone 8 seconds later.
+    w = SrtWatch()
+    w.update([conn("a", 0, 0, 0)], now=0)
+    assert w.update([conn("a", 0, 0, 53)], now=60)["dropped"] == 53
+    asked = []
+
+    def nobody():
+        asked.append(1)
+        return []
+    assert w.real_loss(65, nobody) is None and not asked            # too early to tell
+    assert w.real_loss(76, nobody) is None and asked == [1]
+    assert w.real_loss(81, nobody) is None and asked == [1]         # settled: not asked again
+
+
+def test_packets_lost_to_a_viewer_who_stays_are_reported_once():
+    w = SrtWatch()
+    w.update([conn("a", 0, 0, 0), conn("b", 0, 0, 0)], now=0)
+    w.update([conn("a", 9, 9, 7), conn("b", 0, 0, 0)], now=60)
+    there = lambda: [conn("a", 9, 9, 7)]                            # noqa: E731
+    assert w.real_loss(76, there)["dropped"] == 7
+    assert w.real_loss(81, there) is None
+    w.update([conn("a", 9, 9, 9), conn("b", 0, 0, 0)], now=120)     # another loss; this time only the other one stays
+    assert w.real_loss(136, lambda: [conn("b", 0, 0, 0)]) is None
+
+
+@pytest.mark.parametrize("old, space, live, lines", [
+    (1, 0, 0, [("Recordings: deleted 1 old file, as set under Settings, Recording", "info")]),
+    (3, 0, 0, [("Recordings: deleted 3 old files, as set under Settings, Recording", "info")]),
+    (0, 1, 0, [("Recordings: deleted 1 file to keep space free", "warning")]),
+    (2, 3, 1, [("Recordings: deleted 2 old files, as set under Settings, Recording", "info"),
+               ("Recordings: deleted 2 files to keep space free", "warning"),
+               ("Recordings: deleted 1 file made while you were live, to keep space free", "warning")]),
+    (0, 0, 0, []),
+])
+def test_what_the_clean_up_says(old, space, live, lines):
+    from ezcam.watchdog import cleanup_lines
+    assert cleanup_lines(old + space, old, live) == lines
