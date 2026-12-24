@@ -505,3 +505,14 @@ def test_no_release_is_built_while_the_status_page_is_broken():
     listed = (ROOT / "tests/ui/run-all.sh").read_text()
     for check in (ROOT / "tests/ui").glob("*.js"):
         assert check.stem == "screenshots" or f"check {check.stem}" in listed, check.name      # that one takes the README's pictures
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_the_data_partition_is_mended_without_anyone_at_a_keyboard():
+    line = next(l for l in (SYS / "mkosi.conf").read_text().splitlines() if l.startswith("KernelCommandLine="))
+    assert "fsck.repair=yes" in line.split()
+
+
+def test_a_replug_check_replaced_by_the_next_one_is_not_a_failure():
+    assert "SuccessExitStatus=SIGTERM" in (UNITS / "ezcam-replug.service").read_text()

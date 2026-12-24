@@ -25,6 +25,7 @@ MOUNT_DIR = Path("/run/ezcam-installer/mnt")
 BACKUP_STEP, RESTORE_STEP = "<backup-settings>", "<restore-settings>"
 HOTSPOT_PASSWORD_SHOWN = ""
 HOTSPOT_STEP = "<hotspot-password>"            # read the setup-hotspot password, to show it at the end
+CHECK_DATA_STEP = "<check-data>"               # repair the data partition, or make it new
 WIPE_COUNTDOWN_S = 15
 IMAGE_DIRS = [Path("/run/live/medium/ezcam"), Path("/usr/share/ezcam/system")]
 SFDISK_SENTINEL = "<sfdisk-script>"
@@ -129,9 +130,11 @@ def install_steps(disk: Disk, esp_img: str, root_img: str, version: str) -> list
 
     write = [dd(esp_img, p(1)), dd(root_img, p(2))]
     if disk.layout == "ab":
-        # Same layout: rewrite the boot partition and the first slot, keep the data partition.
+        # Same layout: rewrite the boot partition and the first slot, keep the data partition (repaired,
+        # if it needs it: this is also how a box whose data partition won't open is mended).
         return write + [["sfdisk", "--part-label", disk.path, "2", ROOT_LABEL_PREFIX + version],
                         ["sfdisk", "--part-label", disk.path, "3", ROOT_LABEL_PREFIX + "empty"],
+                        [CHECK_DATA_STEP, p(4)],
                         [HOTSPOT_STEP, p(4)],
                         ["sync"]]
     steps: list[list[str]] = []
@@ -145,6 +148,17 @@ def install_steps(disk: Disk, esp_img: str, root_img: str, version: str) -> list
     steps.append([HOTSPOT_STEP, p(4)])
     steps.append(["sync"])
     return steps
+
+
+def check_data(device: str, mounter, run=subprocess.run, mount_dir: Path = MOUNT_DIR) -> bool:
+    """Repair the data partition; make it new only when it still can't be opened. True if made new."""
+    run(["e2fsck", "-f", "-y", device])
+    if mounter.mount(device, mount_dir, True):
+        mounter.unmount(mount_dir)
+        return False
+    if run(["mkfs.ext4", "-F", "-L", "ezcam-data", device]).returncode != 0:
+        raise InstallError("The data partition is damaged and could not be made new. The drive may be failing.")
+    return True
 
 
 def ensure_box_hotspot_password(device: str, mounter, mount_dir: Path = MOUNT_DIR) -> str:
@@ -228,6 +242,11 @@ def _run_step(step: list[str], version: str) -> None:
         return
     if step[0] == RESTORE_STEP:
         restore_settings(step[1], BACKUP_DIR, SystemMounter())
+        return
+    if step[0] == CHECK_DATA_STEP:
+        if check_data(step[1], SystemMounter()):
+            print("    The data partition was damaged beyond repair, so it was made new: the saved settings and\n"
+                  "    recordings are gone. Set the box up again with a settings stick or the setup hotspot.", flush=True)
         return
     if step[0] == HOTSPOT_STEP:
         global HOTSPOT_PASSWORD_SHOWN

@@ -2041,3 +2041,11 @@ def test_go_back_needs_a_version_that_is_offered(client, fake):
     fake.update = {"previous": None, "older": [], "booted": "v0.2.7", "accepted": "v0.2.7", "phase": "idle"}
     r = client.post("/api/update/go-back", json={"confirm": True}, headers={"Host": "192.168.1.50"})
     assert r.status_code == 409 and "not offered" in r.get_json()["error"]
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_an_update_that_was_killed_does_not_stay_on_the_page(client, fake):
+    fake.update.update(phase="downloading", percent=40, pid=2 ** 22 + 12345, can_install=True, available=True)
+    u = client.get("/api/update").get_json()
+    assert u["phase"] == "error" and "try again" in u["message"]

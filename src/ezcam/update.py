@@ -7,6 +7,7 @@ after the box is healthy; otherwise the boot loader goes back to the old one.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -48,6 +49,7 @@ NEEDS_STICK = "This box needs one install from a USB stick before it can update 
 NOT_READY = "The update files for this release are not ready yet. Check again in a few minutes."
 ON_TRIAL = "The version that is running was just installed and is still being checked. Try again in a few minutes."
 BUSY_PHASES = ("downloading", "verifying", "writing", "restarting")
+NET_ERRORS = (OSError, ValueError, http.client.HTTPException)      # what a failed or odd download raises
 
 _VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,25}$")
 _RELEASE_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
@@ -259,6 +261,13 @@ def read_state() -> dict:
     return read_json(UPDATE_STATE, {})
 
 
+def busy(state: dict, alive=lambda pid: Path(f"/proc/{pid}").exists()) -> bool:
+    """An install is running. Not when its program is gone (killed): its last step would stay on the
+    page, and no new try would be possible, until the box restarts."""
+    phase, pid = state.get("phase"), state.get("pid")
+    return phase == "restarting" or (phase in BUSY_PHASES and (pid is None or alive(pid)))
+
+
 def write_state(**changes) -> dict:
     state = read_state()
     state.update(changes)
@@ -334,7 +343,7 @@ class Env:
         except urllib.error.HTTPError as e:
             if e.code not in (401, 429):
                 return False
-        except OSError:
+        except (OSError, http.client.HTTPException):
             return False
         return fetch_path_info() is not None
 
@@ -351,7 +360,7 @@ def _look(env, cfg: Config, build: dict) -> dict:
     base = {"installed": installed, "booted": booted, "checked_at": time.time()}
     try:
         release = parse_release(env.fetch_json(api_base(cfg, build) + "/releases/latest"))
-    except (OSError, ValueError) as e:
+    except NET_ERRORS as e:
         log.warning("Update check failed: %s", e)
         release = None
     if release is None:
@@ -384,12 +393,14 @@ def _public(found: dict) -> dict:
 
 
 def check(env, cfg: Config, build: dict) -> int:
-    if read_state().get("phase") in BUSY_PHASES:
+    if busy(read_state()):
         return 0                             # an install is running: leave its progress alone
     found = _look(env, cfg, build)
     booted = found["booted"]
-    write_state(**_public(found), phase="idle", percent=None, previous=previous_on_box(env, booted),
-                older=older_releases(env, cfg, build, booted))
+    news = {**_public(found), "phase": "idle", "percent": None, "previous": previous_on_box(env, booted),
+            "older": older_releases(env, cfg, build, booted)}
+    if not busy(read_state()):               # one may have begun meanwhile
+        write_state(**news)
     return 0 if found["latest"] else 1
 
 
@@ -424,6 +435,9 @@ def _open_esp(env, device: str, write: bool):
 
 
 def install(env, cfg: Config, build: dict) -> int:
+    now = read_state()
+    if now.get("phase") != "restarting" and busy(now):
+        return 1                             # going back to another version is running
     found = _look(env, cfg, build)
     write_state(**_public(found))
     if not found["can_install"]:
@@ -446,7 +460,7 @@ def _download_and_write(env, release: Release, slots: Slots, booted: str, what: 
 
     try:
         shutil.rmtree(UPDATE_DIR, ignore_errors=True)
-        write_state(phase="downloading", percent=0, message=f"Downloading {version}")
+        write_state(phase="downloading", percent=0, message=f"Downloading {version}", pid=os.getpid())
         event(f"{what}: downloading")
         sums_file = UPDATE_DIR / names["sums"]
         env.download(release.assets[names["sums"]], sums_file)
@@ -461,7 +475,7 @@ def _download_and_write(env, release: Release, slots: Slots, booted: str, what: 
                 write_state(percent=pct)
 
         env.download(release.assets[names["root"]], root_file, progress)
-    except (OSError, ValueError, KeyError) as e:
+    except (*NET_ERRORS, KeyError) as e:
         _fail(f"The download failed ({e}). Nothing was changed.")
         return False
 
@@ -535,7 +549,7 @@ def older_releases(env, cfg: Config, build: dict, booted: str | None, limit: int
         return []
     try:
         data = env.fetch_json(api_base(cfg, build) + "/releases?per_page=30")
-    except (OSError, ValueError) as e:
+    except NET_ERRORS as e:
         log.warning("Could not list older releases: %s", e)
         return []
     found = []
@@ -578,8 +592,8 @@ def go_back(env, cfg: Config, build: dict, version: str) -> int:
     """Start an older version on trial; it takes over only when it proves healthy, else the box
     comes back to the running version by itself (see _start_older_next)."""
     booted = booted_version(env.cmdline())
-    if read_state().get("phase") in BUSY_PHASES:
-        return _fail("An update is already being installed.")
+    if busy(read_state()):
+        return 1                             # an update is being installed: leave it alone
     if not valid_version(version) or not booted or version == booted:
         return _fail(f"{version} can't be gone back to from here.")
     if _on_trial_now(booted):
@@ -594,7 +608,7 @@ def go_back(env, cfg: Config, build: dict, version: str) -> int:
             return _fail(f"{version} is not older than the running version.")
         try:
             release = parse_release(env.fetch_json(api_base(cfg, build) + f"/releases/tags/{version}"))
-        except (OSError, ValueError):
+        except NET_ERRORS:
             release = None
         if release is None or release.version != version:
             return _fail(f"Release {version} could not be found.")
@@ -678,11 +692,13 @@ def main(argv: list[str] | None = None) -> int:
     if command == "bless":
         return bless(env)
     cfg = load_saved(SAVED_CONFIG).config
-    if command == "install":
-        return install(env, cfg, build)
-    if command == "go-back" and len(argv) == 2:
-        return go_back(env, cfg, build, argv[1])
-    return check(env, cfg, build)
+    if command not in ("install", "go-back"):
+        return check(env, cfg, build)
+    try:
+        return install(env, cfg, build) if command == "install" else go_back(env, cfg, build, *argv[1:2])
+    except Exception as e:                       # noqa: BLE001 - never leave the page on a step that isn't running
+        log.exception("The update stopped")
+        return _fail(f"Something went wrong ({e}). The running system is untouched.")
 
 
 if __name__ == "__main__":

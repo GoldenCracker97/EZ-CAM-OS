@@ -20,7 +20,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, send_file
 
-from markupsafe import Markup, escape
+from markupsafe import Markup
 
 from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect, disruption_kinds
 from ..backup import MAX_BYTES as MAX_BACKUP, BackupError, make_backup, merge_backup, read_backup
@@ -37,7 +37,7 @@ from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
 from ..status import bitrate_mbps, health_summary, summarize
-from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL
+from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL, busy as update_busy
 
 # Everything in ezcam.conf except remote login (ssh_*) and the test-only update server: on a page
 # without a password those would let anyone on the network give themselves a login to the box.
@@ -553,6 +553,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                  "reason": "", "message": "", "phase": "idle", "percent": None, "failed": None,
                  "booted": None, "accepted": None, "checked_at": None, "previous": None, "older": []}
         state.update(system.update_state())
+        if state["phase"] in UPDATE_BUSY_PHASES and not update_busy(state):
+            state.update(phase="error", percent=None, message="The update stopped by itself. Nothing was changed; try again.")
         return state
 
     @app.get("/api/update")

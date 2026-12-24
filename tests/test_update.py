@@ -678,3 +678,71 @@ def test_health_check_accepts_the_boxs_own_https_page(tmp_path, monkeypatch):
         monkeypatch.setattr(update, "PAGE_URL", f"https://127.0.0.1:{srv.server_port}/api/status")
         assert update.Env.healthy(object.__new__(update.Env)) is ok, status
         srv.shutdown()
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_a_broken_answer_while_downloading_ends_the_update_in_words(env):
+    # http.client's own errors aren't OSErrors: the page stayed on "Downloading" until a restart.
+    import http.client
+
+    def broken(url, dest, progress=None):
+        raise http.client.IncompleteRead(b"half")
+    env.download = broken
+    assert update.install(env, Config(), BUILD) == 1
+    assert state()["phase"] == "error" and "Nothing was changed" in state()["message"]
+
+    def no_json(url):
+        raise http.client.BadStatusLine("?")
+    env.fetch_json = no_json
+    assert update.check(env, Config(), BUILD) == 1 and "reach" in state()["message"]
+
+
+def test_any_other_failure_ends_the_update_in_words_too(env, monkeypatch):
+    def broken_drive(path):
+        raise RuntimeError("the drive said no")
+    monkeypatch.setattr(update, "sha256_file", broken_drive)
+    monkeypatch.setattr(update, "Env", lambda: env)
+    monkeypatch.setattr(update, "read_build_info", lambda: BUILD)
+    monkeypatch.setattr(update, "SAVED_CONFIG", env.esp_dir / "none.conf")
+    assert update.main(["install"]) == 1
+    assert state()["phase"] == "error" and "the drive said no" in state()["message"]
+
+
+def test_an_install_whose_program_is_gone_is_not_running(env):
+    # Killed in the middle: its last phase stood on the page, and no new try was possible.
+    import os
+    update.write_state(phase="downloading", percent=40, pid=os.getpid())
+    assert update.busy(update.read_state()) is True
+    update.write_state(pid=2 ** 22 + 12345)
+    assert update.busy(update.read_state()) is False
+    assert update.check(env, Config(), BUILD) == 0 and state()["phase"] == "idle"
+    update.write_state(phase="restarting", pid=2 ** 22 + 12345)      # it ends by itself while the box restarts
+    assert update.busy(update.read_state()) is True
+
+
+def test_a_check_that_ends_after_an_install_began_leaves_it_alone(env):
+    import os
+    look = env.fetch_json
+
+    def slow(url):
+        update.write_state(phase="downloading", percent=3, pid=os.getpid())
+        return look(url)
+    env.fetch_json = slow
+    update.check(env, Config(), BUILD)
+    assert (state()["phase"], state()["percent"]) == ("downloading", 3)
+
+
+def test_install_notes_its_program(env):
+    import os
+    update.install(env, Config(), BUILD)
+    assert state()["pid"] == os.getpid()
+
+
+def test_health_check_takes_a_broken_answer_as_not_healthy_yet(monkeypatch):
+    import http.client
+
+    def broken(*a, **k):
+        raise http.client.BadStatusLine("?")
+    monkeypatch.setattr(update.urllib.request, "urlopen", broken)
+    assert update.Env().healthy() is False
