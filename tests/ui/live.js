@@ -20,8 +20,9 @@ function check(name, ok, detail = '') { console.log(`${ok ? 'ok' : 'FAIL'} ${nam
       && await p.$eval('#header_version', (e) => e.nextElementSibling.id) === 'rec_badge');
     check('the Live tab says for how long', /^Recording for 1 h 12 m$/.test((await p.textContent('#rec_text')).trim()), await p.textContent('#rec_text'));
     const real = await p.evaluate(async () => (await (await fetch('/api/status')).json()).recording_now);
-    const show = async (r) => { await p.evaluate((x) => showRecording(x), r);
-      return p.evaluate(() => [document.querySelector('#rec_badge').hidden, document.querySelector('#rec_light').className, document.querySelector('#rec_text').textContent].join('|')); };
+    // Set and read in one go: the page's own refresh, every 2 seconds, must not come in between.
+    const show = (r) => p.evaluate((x) => { showRecording(x);
+      return [document.querySelector('#rec_badge').hidden, document.querySelector('#rec_light').className, document.querySelector('#rec_text').textContent].join('|'); }, r);
     const q = await b.newPage({viewport: {width: 1280, height: 700}});
     await q.goto(URL + '#live'); await q.waitForTimeout(1200);
     check('opening the page at #live shows its top', await q.evaluate(() => scrollY) === 0, String(await q.evaluate(() => scrollY)));
