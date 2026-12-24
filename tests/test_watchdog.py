@@ -835,7 +835,7 @@ def _pass(monkeypatch, tmp_path, **more):
     monkeypatch.setattr(wd, "HEALTH_STATE", tmp_path / "health.json")
     monkeypatch.setattr(wd, "NO_VIDEO", tmp_path / "no-video")
     monkeypatch.setattr(wd, "VIEWER_SEEN", tmp_path / "seen")
-    (tmp_path / "pipeline.json").write_text(json.dumps({"status": "starting", "updated_at": 1.0, "camera": {"fps": 60.0}}))
+    (tmp_path / "pipeline.json").write_text(json.dumps({"status": "starting", "updated_at": 1.0, "camera": {"fps": 60.0}, **more.pop("state", {})}))
     wd._loop_once(wd.Safely(), more.pop("detector", wd.StallDetector()), wd.HealthReporter(), more.pop("listener", None), wd.ViewerWatch(),
                   wd.DeviceWatch(), wd.FpsGuard(), wd.CodecGuard(), wd.ViewerDropWatch(), wd.SrtWatch(),
                   wd.RecordingControl(lambda: None, lambda on: True), wd.TwitchRunner(run=lambda *a, **k: None),
@@ -994,3 +994,45 @@ def test_a_stream_that_twitch_keeps_refusing_is_not_called_live(monkeypatch):
     assert len(said) == 3
     t.update(now + 2, cfg, False, True, {"manual": False})
     assert t.state() == {"live": False, "reason": None, "refused": False}
+
+
+# ---------- Mute, gain and the Be Right Back card always reach the stream ----------
+
+def test_a_mute_pressed_while_the_stream_starts_is_not_lost():
+    # FFmpeg wasn't listening yet: the page said "muted" and the sound went on until the next change.
+    from ezcam.watchdog import ControlsWatch
+    sent, listening = [], [False]
+    c = ControlsWatch(send=lambda port, command: sent.append((port, command)) or listening[0])
+    muted = {5555: "volume@mic volume 0.000"}
+    c.update("start 1", False, muted)
+    assert sent == []                                                   # nothing runs yet
+    c.update("start 1", True, muted)
+    c.update("start 1", True, muted)
+    assert len(sent) == 2                                               # not taken: tried again
+    listening[0] = True
+    for _ in range(5):
+        c.update("start 1", True, muted)
+    assert len(sent) == 3                                               # taken: once is enough
+    c.update("start 1", True, {5555: "volume@mic volume 1.000", 5556: "streamselect map 1"})
+    assert sent[3:] == [(5555, "volume@mic volume 1.000"), (5556, "streamselect map 1")]
+    c.update("start 2", True, muted)
+    assert sent[-1] == (5555, "volume@mic volume 0.000") and len(sent) == 6       # and again for a new stream
+
+
+def test_the_loop_checks_what_was_pressed(monkeypatch, tmp_path):
+    import json
+
+    import ezcam.watchdog as wd
+    from ezcam.config import Config, to_text
+    (tmp_path / "ezcam.conf").write_text(to_text(Config(mic_muted=True, brb_enabled=True)))
+    monkeypatch.setattr(wd, "BRB_STATE", tmp_path / "brb.json")
+    (tmp_path / "brb.json").write_text(json.dumps({"on": True}))
+    sent = []
+    c = wd.ControlsWatch(send=lambda port, command: sent.append(command) or True)
+    _pass(monkeypatch, tmp_path, controls=c)
+    assert "volume@mic volume 0.000" in sent and "streamselect map 1" not in sent       # this stream has no card in it
+    _pass(monkeypatch, tmp_path, controls=c, state={"extras": {"brb": True}})
+    assert sent[-1] == "streamselect map 1"
+    n = len(sent)
+    _pass(monkeypatch, tmp_path, controls=c, state={"extras": {"brb": True}}, fetch_path_info={"bytesReceived": 0, "ready": False})
+    assert len(sent) == n

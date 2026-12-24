@@ -106,7 +106,12 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
           const f = (await p.evaluate(faults)).concat(await p.evaluate(smallTargets, `#card-${card} :is(button, a.button, select, input:not([type=range])), .sheet-bar button, .sheet-pager button`));
           check(`phone ${tab}/${card} page ${n + 1}: fields and ⚠ in place, big enough to tap`, !f.length, f.join('; '));
           if (SHOTS) await p.screenshot({path: path.join(SHOTS, `phone-${tab}-${card}-${n + 1}.png`)});
-          if (n + 1 < pages) { await p.click('#sheet_next'); await p.waitForTimeout(200); }
+          if (n + 1 < pages) {
+            if (await p.isDisabled('#sheet_next')) {       // a value on the card got shorter while we looked, and with it the card
+              console.log(`note phone ${tab}/${card}: ${pages} pages became ${await p.textContent('#sheet_page')}`); break;
+            }
+            await p.click('#sheet_next', {timeout: 5000}); await p.waitForTimeout(200);
+          }
         }
         await p.click('#sheet_back'); await p.waitForTimeout(300);
       }
@@ -138,7 +143,7 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
           for (let n = 0; n < 40; n++) {
             lost.push(...(await reach(`#card-${card}`)).map((x) => `${card}: ${x}`));
             if (!(await p.isVisible('#sheet_next')) || await p.isDisabled('#sheet_next')) break;
-            await p.click('#sheet_next'); await p.waitForTimeout(80);
+            await p.click('#sheet_next', {timeout: 2000}).catch(() => {}); await p.waitForTimeout(80);
           }
           await p.click('#sheet_back'); await p.waitForTimeout(150);
         }

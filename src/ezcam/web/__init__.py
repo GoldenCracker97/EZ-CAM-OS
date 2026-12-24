@@ -24,6 +24,7 @@ from flask import Flask, Response, jsonify, make_response, redirect, render_temp
 from markupsafe import Markup
 
 from ..apply import DISRUPTIVE_BUTTONS, EFFECTS, actions_for, disruption, disruption_effect, disruption_kinds
+from ..control import card_command
 from ..backup import MAX_BYTES as MAX_BACKUP, BackupError, make_backup, merge_backup, read_backup
 from ..config import OLD_HOTSPOT_DEFAULT, THEMES, Config, changed_keys, load_saved, make_password, parse, to_text
 from ..camctl import LABELS as CAMERA_LABELS, preset_values
@@ -885,7 +886,7 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         if not config().brb_enabled:
             return jsonify({"ok": False, "error": "Turn on the Be right back button under Settings, Extras first."}), 409
         system.set_brb_state({"on": on})             # kept for the next stream start
-        live = system.send_video_command(f"streamselect map {1 if on else 0}")
+        live = system.send_video_command(card_command(on))
         event("Be Right Back card shown" if on else "Be Right Back card hidden")
         return jsonify({"ok": True, "live": live})
 

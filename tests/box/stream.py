@@ -94,15 +94,23 @@ def levels(seconds=2):
 
 def controls(tmp):
     """Mute, gain and the Be Right Back card change the running stream."""
-    from ezcam.audio import audio_filter
-    from ezcam.control import send, set_mic
+    from ezcam.audio import CONTROL_PORT, audio_filter
+    from ezcam.control import mic_command, send, set_mic
     from ezcam.graph import DEFAULT_BRB, VIDEO_CONTROL_PORT, Extras
     command = our_command("rtsp://127.0.0.1:8554/camera", audio_filter=audio_filter(Config()), extras=Extras(brb_path=str(DEFAULT_BRB)))
     command = ["color=white:size=640x360:rate=30" if c.startswith("testsrc") else "sine=frequency=500:sample_rate=48000,aformat=channel_layouts=stereo"
                if c.startswith("anullsrc") else c for c in command]
     stream = subprocess.Popen(command, stderr=open(tmp / "controls.log", "w"))
     try:
-        time.sleep(4)
+        set_mic(Config(mic_muted=True))                          # pressed while it starts: often nobody listens yet
+        watch, end = watchdog.ControlsWatch(), time.time() + 15
+        while not watch.taken and time.time() < end:
+            watch.update(1, True, {CONTROL_PORT: mic_command(Config(mic_muted=True))})
+            time.sleep(0.5)
+        early = levels()
+        check("a Mute pressed while the stream starts arrives", early[1] is not None and early[1] < -80, early)
+        set_mic(Config())
+        time.sleep(1)
         start = levels()
         check("the stream with its controls runs", None not in start and start[0] > 200, start if None not in start else (tmp / "controls.log").read_text()[-500:])
         sent = set_mic(Config(mic_muted=True))

@@ -18,7 +18,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .audio import LEVELS_PORT, AudioLevels
+from .audio import CONTROL_PORT, LEVELS_PORT, AudioLevels
 from .devices import list_cameras, list_mics
 from .events import event
 from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
@@ -26,10 +26,11 @@ from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, m
 from .config import load_saved
 from .twitch import TwitchControl
 from .recordings import RECORDINGS_DIR, cleanup, want_recording
-from .graph import PIP_FRAMES_PORT
+from .graph import PIP_FRAMES_PORT, VIDEO_CONTROL_PORT
+from .control import card_command, mic_command, send
 from .apply import mark_restart_asked
 from .alive import ping
-from .paths import (AUDIO_STATE, FPS_LIMIT, HEALTH_STATE, HEVC_SLOW, MEDIAMTX_API, NO_VIDEO, PIPELINE_STATE, SAVED_CONFIG,
+from .paths import (AUDIO_STATE, BRB_STATE, FPS_LIMIT, HEALTH_STATE, HEVC_SLOW, MEDIAMTX_API, NO_VIDEO, PIPELINE_STATE, SAVED_CONFIG,
                     TWITCH_CONTROL, VIEWER_SEEN)
 from .state import read_json, write_json_atomic
 from .status import fetch_path_info, outside_readers
@@ -283,6 +284,26 @@ class CodecGuard:
             return False
         self.since = None
         return True
+
+
+class ControlsWatch:
+    """What was pressed is what the stream does: Mute, gain and the Be Right Back card. The page sends
+    them to the running stream; pressed in the seconds while it starts, the command is lost, and the
+    page said "muted" while the sound went on. So each is sent once more to every new stream, and
+    again until it is taken."""
+
+    def __init__(self, send=send):
+        self.send = send
+        self.stream = None
+        self.taken: dict[int, str] = {}
+
+    def update(self, stream, streaming: bool, wanted: dict[int, str]) -> None:
+        """stream: changes with each start. wanted: control port -> command."""
+        if stream != self.stream:
+            self.stream, self.taken = stream, {}
+        for port, command in wanted.items() if streaming else ():
+            if self.taken.get(port) != command and self.send(port, command):
+                self.taken[port] = command
 
 
 class RestartWatch:
@@ -791,7 +812,7 @@ def main() -> int:
     event(*hang_protection_line())
     health_logged = time.monotonic()
     safe = Safely()
-    server, no_video, clock = ServerWatch(), NoVideo(), ClockWatch()
+    server, no_video, clock, controls = ServerWatch(), NoVideo(), ClockWatch(), ControlsWatch()
     NO_VIDEO.unlink(missing_ok=True)
     while True:
         ping()                                       # WatchdogSec in the unit: a watchdog that hangs is restarted
@@ -799,7 +820,7 @@ def main() -> int:
             health_logged, cleaned, srt_last, mic_was_silent, restarts_checked = _loop_once(
                 safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch, recorder, twitch,
                 levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-                pip_frames=pip_frames, live_watch=live_watch, server=server, no_video=no_video, clock=clock)
+                pip_frames=pip_frames, live_watch=live_watch, server=server, no_video=no_video, clock=clock, controls=controls)
         except Exception as e:                       # noqa: BLE001 - last resort: never let the watchdog die
             safe.run("loop", _raise, e)
             time.sleep(INTERVAL_S)
@@ -819,7 +840,7 @@ def watch_server(server: ServerWatch | None, answered: bool) -> None:
 def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch,
                recorder, twitch,
                levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-               pip_frames=None, live_watch=None, server=None, no_video=None, clock=None):
+               pip_frames=None, live_watch=None, server=None, no_video=None, clock=None, controls=None):
     """One pass of the watchdog. Each job runs through `safe`, so one failing job (a bad answer
     from the stream server, a device that vanished mid-read) never stops the stall check."""
     state = read_json(PIPELINE_STATE, {})
@@ -886,6 +907,11 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
     if dropped:
         event(dropped, "warning")
     cfg = load_saved(SAVED_CONFIG).config                 # read once per pass
+    if controls is not None:
+        wanted = {CONTROL_PORT: mic_command(cfg)}
+        if (state.get("extras") or {}).get("brb"):           # only then the card is part of the stream
+            wanted[VIDEO_CONTROL_PORT] = card_command(bool(read_json(BRB_STATE, {}).get("on")))
+        safe.run("controls", controls.update, state.get("updated_at"), bool(camera and info and info.get("ready")), wanted)
     data_ok = os.path.ismount(SAVED_CONFIG.parent)
     live = None
     if live_watch is not None:
