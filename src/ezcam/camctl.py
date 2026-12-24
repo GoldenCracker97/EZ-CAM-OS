@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 from .state import write_bytes_atomic
@@ -49,6 +50,7 @@ LABELS = dict(CONTROLS)
 # Switching an automatic mode decides whether its manual value is used, so autos go first.
 AUTOS = ("white_balance_automatic", "auto_exposure", "focus_automatic_continuous")
 STORE = Path("/data/camera-controls.json")
+_saving = threading.Lock()
 _LINE = re.compile(r"^\s*(\w+) 0x[0-9a-f]+ \((\w+)\)\s*:(.*)$")
 _MENU = re.compile(r"^\s+(\d+): (.+)$")
 
@@ -109,19 +111,20 @@ def update_saved(camera_key: str, changes: dict, path: Path = STORE) -> None:
     """Change what is kept for one camera: each value is stored, None removes one, and no changes
     at all forgets the camera. `framerate` and `audio_delay_ms` are kept beside its picture
     settings (never sent to the camera as controls)."""
-    data = _load(path)
-    if not changes:
-        data.pop(camera_key, None)
-    else:
-        entry = data.get(camera_key)
-        entry = dict(entry) if isinstance(entry, dict) else {}
-        for name, value in changes.items():
-            if value is None:
-                entry.pop(name, None)
-            else:
-                entry[name] = max(0, min(2000, int(value))) if name == "audio_delay_ms" else int(value)
-        data[camera_key] = entry
-    _store(data, path)
+    with _saving:                                    # the helper serves several requests at once
+        data = _load(path)
+        if not changes:
+            data.pop(camera_key, None)
+        else:
+            entry = data.get(camera_key)
+            entry = dict(entry) if isinstance(entry, dict) else {}
+            for name, value in changes.items():
+                if value is None:
+                    entry.pop(name, None)
+                else:
+                    entry[name] = max(0, min(2000, int(value))) if name == "audio_delay_ms" else int(value)
+            data[camera_key] = entry
+        _store(data, path)
 
 
 def save_control(camera_key: str, name: str, value: int, path: Path = STORE) -> None:

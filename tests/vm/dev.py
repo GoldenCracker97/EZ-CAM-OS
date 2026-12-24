@@ -5,6 +5,8 @@
     tests/vm/dev.py --keep       the same, and leave the VM running for more (see --run)
     tests/vm/dev.py --run CMD    copy the source into the running VM again and run CMD there as root
     tests/vm/dev.py --stop       stop it
+    tests/vm/dev.py --break [WAYS]   break the running VM on purpose (tests/vm/break_it.py) and see it mend itself
+    tests/vm/dev.py --power-cut N    pull its plug N times while it writes, and check what is left
 
 It starts from the newest image built here (build/payload, made by scripts/build.sh), so changes to
 the package list or the kernel need a new build. The box's system can be changed while it runs: the
@@ -15,6 +17,7 @@ import io
 import json
 import logging
 import os
+import random
 import re
 import shlex
 import signal
@@ -83,6 +86,10 @@ def start() -> None:
     run("mkfs.vfat", "-C", WORK / "cfg.img", "32768", stdout=subprocess.DEVNULL)
     run("mcopy", "-i", WORK / "cfg.img", CONF, "::EZCAM.CONF")
     (WORK / "vars.fd").write_bytes(Path("/usr/share/OVMF/OVMF_VARS_4M.fd").read_bytes())
+    power_on()
+
+
+def power_on() -> None:
     accel = ["-accel", "kvm", "-cpu", "host"] if KVM else ["-accel", "tcg,thread=multi", "-cpu", "max"]
     vm = subprocess.Popen(
         ["qemu-system-x86_64", "-name", "ezcam-dev", "-machine", "q35", "-m", "2048", "-smp", "4", *accel,
@@ -96,11 +103,11 @@ def start() -> None:
     (WORK / "pid").write_text(str(vm.pid))
 
 
-def stop() -> None:
+def stop(how=signal.SIGTERM) -> None:
     try:
         pid = int((WORK / "pid").read_text())
         if b"ezcam-dev" in Path(f"/proc/{pid}/cmdline").read_bytes():      # really ours
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, how)
     except (OSError, ValueError):
         pass
     (WORK / "pid").unlink(missing_ok=True)
@@ -145,11 +152,32 @@ def copy_source(ssh, source: Path = ROOT) -> None:
         tar.add(source / "src/ezcam", "usr/lib/python3/dist-packages/ezcam", filter=clean)
         for part in ("usr/lib/systemd/system", "usr/lib/udev/rules.d"):
             tar.add(source / "os/system/mkosi.extra" / part, part, filter=clean)
-        tar.add(ROOT / "tests/vm/usb_plug.py", "run/usb_plug.py")
+        for script in ("usb_plug.py", "break_it.py", "power_cut.py"):
+            tar.add(ROOT / "tests/vm" / script, f"run/{script}")
     if root(ssh, "tar -xzf - -C / --no-same-owner && systemctl daemon-reload && udevadm control --reload && "
                  f"systemctl restart {' '.join(SERVICES)}", buf.getvalue()):
         sys.exit("The source could not be copied into the VM")
     print(f"==> The box now runs the source from {source}", flush=True)
+
+
+def power_cuts(times: int) -> int:
+    """Pull the plug while the box writes settings, logs and a recording; see what is left at the next start."""
+    wrong = 0
+    for n in range(times):
+        ssh = connect(240 * SLOW)
+        copy_source(ssh)
+        root(ssh, "nohup python3 /run/power_cut.py write >/dev/null 2>&1 & sleep 2")
+        ssh.close()
+        time.sleep(random.uniform(5, 15) * SLOW ** 0.5)
+        print(f"==> Power cut {n + 1} of {times}", flush=True)
+        stop(signal.SIGKILL)
+        time.sleep(1)
+        power_on()
+        ssh = connect(240 * SLOW)
+        root(ssh, "cat > /run/power_cut.py", (ROOT / "tests/vm/power_cut.py").read_bytes())
+        wrong += root(ssh, "python3 /run/power_cut.py look")
+        ssh.close()
+    return wrong
 
 
 def main() -> int:
@@ -157,11 +185,19 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--run")
     ap.add_argument("--stop", action="store_true")
+    ap.add_argument("--break", dest="ways", nargs="*")
+    ap.add_argument("--power-cut", type=int, metavar="N")
     ap.add_argument("--source", type=Path, default=ROOT, help="another checkout, to see whether an old version had a bug")
     a = ap.parse_args()
     if a.stop:
         stop()
         return 0
+    if a.power_cut:
+        if not (WORK / "pid").exists():
+            start()
+        return power_cuts(a.power_cut)
+    if a.ways is not None:
+        a.run = f"SLOW={1 if KVM else 4} python3 /run/break_it.py {' '.join(a.ways)}"
     if not a.run:
         stop()
         start()

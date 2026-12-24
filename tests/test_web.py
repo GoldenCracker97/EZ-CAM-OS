@@ -2226,3 +2226,21 @@ def test_big_downloads_go_in_big_pieces_at_low_priority(client, fake, monkeypatc
     got = []
     big_pieces(lambda env, start: got.append(env["wsgi.file_wrapper"](open(d / "2026-12-20_10-00-00-000000.mp4", "rb"), 8192)))({}, None)
     assert len(next(iter(got[0]))) == 262144
+
+
+def test_saves_from_two_devices_at_the_same_moment_are_both_kept(client, fake):
+    import threading
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home")))
+    real = fake.save_settings
+
+    def slow(text):
+        time.sleep(0.05)                                    # the helper takes a moment
+        return real(text)
+    fake.save_settings = slow
+    app = client.application
+    changes = [{"audio_delay_ms": 110}, {"recording_keep_hours": 12}, {"mic_gain_db": 4}, {"theme": "christmas"}]
+    threads = [threading.Thread(target=lambda c=c: app.test_client().post("/api/settings", json=c)) for c in changes]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    cfg = load_saved(fake.saved).config
+    assert (cfg.audio_delay_ms, cfg.recording_keep_hours, cfg.mic_gain_db, cfg.theme) == (110, 12, 4, "christmas")

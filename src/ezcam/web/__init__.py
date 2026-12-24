@@ -410,13 +410,16 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                 return EFFECTS[kind]
         return None
 
+    saving = threading.Lock()
+
     def save(values: dict, apply: bool = True) -> dict:
-        current = config()
-        merged = dataclasses.replace(current, **{k: v if isinstance(v, bool) else str(v) for k, v in values.items()})
-        wrong = problems(current, merged)
-        if wrong:
-            return {"ok": False, "error": "Not saved. " + " ".join(wrong)}
-        result = system.save_settings(to_text(merged))
+        with saving:                                 # from reading to writing: two devices may save at once
+            current = config()
+            merged = dataclasses.replace(current, **{k: v if isinstance(v, bool) else str(v) for k, v in values.items()})
+            wrong = problems(current, merged)
+            if wrong:
+                return {"ok": False, "error": "Not saved. " + " ".join(wrong)}
+            result = system.save_settings(to_text(merged))
         if result is None:
             return {"ok": False, "error": "Not saved. " + HELPER_FAILED}
         if result.changed:                          # names only: values can be passwords
@@ -501,7 +504,8 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         refused = live_confirm_needed(effect, {"confirm_live": request.form.get("confirm_live") == "1"})
         if refused:
             return refused
-        result = system.save_settings(to_text(merged))
+        with saving:
+            result = system.save_settings(to_text(merge_backup(b.settings_text, config())))
         if result is None:
             return jsonify({"ok": False, "error": "Not restored. " + HELPER_FAILED}), 503
         warnings = list(result.warnings)
