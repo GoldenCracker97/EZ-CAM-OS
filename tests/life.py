@@ -346,7 +346,7 @@ devices.plug_number = lambda usb_path, *_a, **_k: W.numbers.get(usb_path)
 import ezcam.camctl as camctl  # noqa: E402
 
 camctl.STORE = TMP / "data/camera-controls.json"
-from ezcam import apply, discovery, killswitch, live, network, replug, runner, status, workspace  # noqa: E402
+from ezcam import apply, discovery, killswitch, network, replug, runner, status, workspace  # noqa: E402
 from ezcam import watchdog as wd  # noqa: E402
 from ezcam.audio import CONTROL_PORT  # noqa: E402
 from ezcam.config import Config, load_saved, save_atomic, to_text  # noqa: E402
