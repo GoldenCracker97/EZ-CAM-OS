@@ -23,6 +23,8 @@ def no_real_run_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "RESTART_ASKED", tmp_path / "restart-asked.json")
     monkeypatch.setattr(runner, "DEVICES_IN_USE", tmp_path / "devices-in-use.json")
     monkeypatch.setattr(runner, "NO_VIDEO", tmp_path / "no-video")
+    monkeypatch.setattr(runner, "MEDIAMTX_CONFIG", tmp_path / "mediamtx.yml")
+    monkeypatch.setattr(runner, "server_answers", lambda: True)
     from ezcam import apply
     monkeypatch.setattr(apply, "RESTART_ASKED", tmp_path / "restart-asked.json")
 

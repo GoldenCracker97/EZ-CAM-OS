@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from ezcam.config import Config, parse, to_text
 from ezcam.encoder import EncoderChoice
 from ezcam.twitch import TwitchControl, build_twitch_command, mask, source_url
@@ -85,7 +87,8 @@ def test_backup_only_after_a_real_session_and_only_for_a_while():
     # A real session (over 5 minutes), then it drops: the box takes over...
     c.decide(200, cfg, viewer=True, streaming=True)
     c.decide(600, cfg, viewer=True, streaming=True)
-    assert c.decide(605, cfg, viewer=False, streaming=True) is True
+    assert c.decide(605, cfg, viewer=False, streaming=True) is False           # (it may only be reconnecting)
+    assert c.decide(626, cfg, viewer=False, streaming=True) is True
     assert c.decide(605 + 9 * 60, cfg, viewer=False, streaming=True) is True
     # ...for 10 minutes at most,
     assert c.decide(605 + 10 * 60 + 1, cfg, viewer=False, streaming=True) is False
@@ -97,7 +100,8 @@ def test_backup_hands_back_when_the_streaming_software_returns():
     cfg = Config(twitch_mode="backup", twitch_stream_key=KEY)
     c.decide(0, cfg, viewer=True, streaming=True)
     c.decide(400, cfg, viewer=True, streaming=True)
-    assert c.decide(410, cfg, viewer=False, streaming=True) is True
+    c.decide(402, cfg, viewer=False, streaming=True)
+    assert c.decide(430, cfg, viewer=False, streaming=True) is True
     assert c.decide(470, cfg, viewer=True, streaming=True) is False
 
 
@@ -106,15 +110,15 @@ def test_stop_button_cancels_a_backup():
     cfg = Config(twitch_mode="backup", twitch_stream_key=KEY)
     c.decide(0, cfg, viewer=True, streaming=True)
     c.decide(400, cfg, viewer=True, streaming=True)
-    assert c.decide(410, cfg, viewer=False, streaming=True) is True
+    c.decide(402, cfg, viewer=False, streaming=True)
+    assert c.decide(430, cfg, viewer=False, streaming=True) is True
     c.stop_backup()
-    assert c.decide(420, cfg, viewer=False, streaming=True) is False
+    assert c.decide(440, cfg, viewer=False, streaming=True) is False
 
 
 # ---------- the backup only takes over if you were live (v0.2.5) ----------
 
 def _backup_cfg(**over):
-    from dataclasses import replace
     return replace(Config(twitch_mode="backup", twitch_stream_key="k", live_detection="streamlabs",
                           streamlabs_token="t"), **over)
 
@@ -124,11 +128,13 @@ def test_backup_needs_live_when_streamlabs_left():
     cfg = _backup_cfg()
     c.decide(0, cfg, True, True, live=True)
     c.decide(400, cfg, True, True, live=False)              # the stream ended, Streamlabs still open
-    assert c.decide(410, cfg, False, True, live=False) is False   # then closed it: no backup
+    c.decide(402, cfg, False, True, live=False)                   # then closed it: no backup
+    assert c.decide(430, cfg, False, True, live=False) is False
     c2 = TwitchControl()
     c2.decide(0, cfg, True, True, live=True)
     c2.decide(400, cfg, True, True, live=True)
-    assert c2.decide(410, cfg, False, True, live=True) is True    # dropped out mid-stream: backup
+    c2.decide(402, cfg, False, True, live=True)                   # dropped out mid-stream: backup
+    assert c2.decide(430, cfg, False, True, live=True) is True
 
 
 def test_backup_unchanged_with_detection_off():
@@ -136,15 +142,63 @@ def test_backup_unchanged_with_detection_off():
     cfg = _backup_cfg(live_detection="off")
     c.decide(0, cfg, True, True, live=None)
     c.decide(400, cfg, True, True, live=None)
-    assert c.decide(410, cfg, False, True, live=None) is True
+    c.decide(402, cfg, False, True, live=None)
+    assert c.decide(430, cfg, False, True, live=None) is True
     c2 = TwitchControl()
     guard_off = _backup_cfg(live_backup_guard=False)
     c2.decide(0, guard_off, True, True, live=False)
     c2.decide(400, guard_off, True, True, live=False)
-    assert c2.decide(410, guard_off, False, True, live=False) is True     # the switch is off: today's rule
+    c2.decide(402, guard_off, False, True, live=False)
+    assert c2.decide(430, guard_off, False, True, live=False) is True     # the switch is off: today's rule
 
 
 def test_a_stalled_connection_to_twitch_is_given_up_after_seconds():
     cmd = build_twitch_command(Config(twitch_stream_key="live_1_x"), EncoderChoice("vaapi", "iHD", True), 60.0)
     assert int(cmd[cmd.index("-rw_timeout") + 1]) == 5_000_000
     assert cmd.index("-rw_timeout") > cmd.index("-i")                  # the way out, not the box's own stream
+
+
+# ---------- the backup waits: OBS may only be reconnecting (v0.3.0) ----------
+
+def _play(c, cfg, *steps, every=2):
+    """steps: (seconds, viewer, streaming); returns the seconds at which the box was live."""
+    now, live = 0, []
+    for seconds, viewer, streaming in steps:
+        for _ in range(0, seconds, every):
+            if c.decide(now, cfg, viewer, streaming):
+                live.append(now)
+            now += every
+    return live
+
+
+BACKUP = Config(twitch_mode="backup", twitch_stream_key="k", twitch_backup_minutes=10)
+
+
+def test_a_restart_of_the_boxs_own_stream_is_no_drop_out():
+    # Found with tests/life.py: a changed setting put the box live with the same key while OBS was live.
+    # OBS tries again after 10 seconds, and needs a moment to connect.
+    assert _play(control(), BACKUP, (400, True, True), (6, False, False), (14, False, True), (60, True, True)) == []
+
+
+def test_a_short_wifi_dip_is_no_drop_out_and_the_session_goes_on():
+    c = control()
+    live = _play(c, BACKUP, (400, True, True), (16, False, True), (60, True, True), (60, False, True))
+    assert live and live[0] == 400 + 16 + 60 + 20                # crashed for good a minute later: the backup still comes
+
+
+def test_a_long_absence_starts_a_new_session():
+    assert _play(control(), replace(BACKUP, twitch_backup_minutes=1), (400, True, True), (120, False, True), (100, True, True),
+                 (100, False, True))[-1] < 520
+
+
+def test_a_backup_goes_on_at_once_after_a_restart_of_the_stream():
+    live = _play(control(), BACKUP, (400, True, True), (40, False, True), (4, False, False), (10, False, True))
+    assert 442 not in live and 444 in live
+
+
+def test_no_backup_after_the_stop_button():
+    c = control()
+    _play(c, BACKUP, (400, True, True))
+    c.stop_backup()                                              # the stream was switched off on the page
+    now = [400 + 2 * n for n in range(200)]
+    assert not any(c.decide(t, BACKUP, False, t > 500) for t in now)       # switched on again later: still not live

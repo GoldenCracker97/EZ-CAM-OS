@@ -54,10 +54,17 @@ class TwitchControl:
     (a real session) and then disappeared, because closing Streamlabs at the end of a stream
     looks the same as a crash. It hands back as soon as Streamlabs returns, and stops after
     twitch_backup_minutes either way.
+
+    It waits first: after a restart of the box's own stream or a short WiFi dip, Streamlabs is back
+    within seconds, and live all the while. Two senders with the same key would get in each other's
+    way. (OBS tries again after 10 seconds; Twitch bridges a gap of up to 90.)
     """
 
-    def __init__(self, armed_after_s: float = 300):
-        self.armed_after_s = armed_after_s
+    def __init__(self, armed_after_s: float = 300, wait_s: float = 20, same_session_s: float = 60):
+        self.armed_after_s, self.wait_s, self.same_session_s = armed_after_s, wait_s, same_session_s
+        self.session_start = None         # a short interruption doesn't end the session
+        self.missed_since = None          # since when there is a picture that nobody fetches
+        self.took_over = False
         self.manual = False
         self.connected_since = None
         self.last_viewer = None
@@ -75,7 +82,9 @@ class TwitchControl:
         guard = cfg.live_backup_guard and cfg.live_detection != "off" and live is not None
         if viewer:
             if self.connected_since is None:
-                self.connected_since, self.backup_until, self.cancelled = now, None, False
+                if self.last_viewer is None or now - self.last_viewer > self.same_session_s:
+                    self.session_start = now
+                self.connected_since, self.backup_until, self.cancelled = self.session_start, None, False
             self.last_viewer = now
             self.live_with_viewer = live
         elif self.connected_since is not None:
@@ -85,13 +94,21 @@ class TwitchControl:
                     not (guard and not (live or self.live_with_viewer)):
                 self.backup_until = now + cfg.twitch_backup_minutes * 60
             self.connected_since = None
+        if viewer or not streaming:
+            self.missed_since = None
+        elif self.missed_since is None:
+            self.missed_since = now
+        if viewer or not self.backing_up(now):
+            self.took_over = False
         if cfg.twitch_mode == "off" or not cfg.twitch_stream_key or not streaming:
             return False
         if cfg.twitch_mode == "always":
             return True
         if cfg.twitch_mode == "manual":
             return self.manual
-        return not viewer and self.backing_up(now)
+        if not viewer and self.backing_up(now) and now - self.missed_since >= self.wait_s:
+            self.took_over = True
+        return self.took_over
 
 
 def main() -> int:

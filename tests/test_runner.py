@@ -1,3 +1,6 @@
+import json
+import os
+
 import pytest
 
 from ezcam import runner
@@ -656,3 +659,66 @@ def test_plan_says_when_the_extras_are_switched_off():
     assert _pip_plan(extras=False).state["extras_off"] is True
     assert _pip_plan().state["extras_off"] is False
     assert plan_pipeline(Config(), [CAMLINK], [], qm_camlink, VAAPI).state["extras_off"] is False
+
+
+# ---------- a pulled plug or a restarted stream server is no failure of the graphics chip (found by tests/life.py) ----------
+
+def test_a_long_good_run_clears_the_count_however_it_ended(tmp_path):
+    path = tmp_path / "extras.json"
+    for deliberate in (True, False):
+        path.write_text(json.dumps({"quick_fails": 2, "last_start": 100.0}))
+        assert runner.guard_extras(True, now=5000.0, path=path, deliberate=deliberate)
+        assert read_json(path, {})["quick_fails"] == 0
+    path.write_text(json.dumps({"quick_fails": 2, "last_start": 100.0}))
+    assert runner.guard_extras(True, now=110.0, path=path, deliberate=True)                # stopped on purpose soon after:
+    assert read_json(path, {})["quick_fails"] == 2                                          # says nothing either way
+
+
+def test_the_end_of_a_stream_whose_device_was_pulled_out_is_excused(monkeypatch, tmp_path):
+    YETI = Mic("Yeti", "Yeti", "plughw:CARD=Yeti,DEV=0", "1-5", "b58e", "9e84")
+    numbers = {CAMLINK.usb_path: "3", WEBCAM.usb_path: "4", YETI.usb_path: "5"}
+    plugged = numbers.get
+    monkeypatch.setattr(runner, "plug_number", lambda path: numbers.get(path))
+    monkeypatch.setattr(runner, "MEDIAMTX_CONFIG", tmp_path / "mediamtx.yml")
+    p = plan_pipeline(Config(pip_camera=WEBCAM.name), [CAMLINK, WEBCAM], [YETI], qm_both_sizes, VAAPI, want_extras=True)
+    last, all_there = p.state, ([CAMLINK, WEBCAM], [YETI])
+    assert last["pip"] and last["audio"]["id"] and not runner.outside_cause(last, *all_there, plugged=plugged)
+    assert runner.outside_cause(last, [WEBCAM], [YETI], plugged=plugged)                    # the camera is gone
+    assert runner.outside_cause(last, [CAMLINK], [YETI], plugged=plugged)                   # the one in the corner
+    assert not runner.outside_cause({**last, "pip": None}, [CAMLINK], [YETI], plugged=plugged)       # which was not in the stream
+    assert runner.outside_cause(last, [CAMLINK, WEBCAM], [], plugged=plugged)               # the microphone
+    numbers[CAMLINK.usb_path] = "9"
+    assert runner.outside_cause(last, *all_there, plugged=plugged)                          # pulled out and plugged in again
+    numbers[CAMLINK.usb_path] = "3"
+    assert not runner.outside_cause({}, *all_there, plugged=plugged)
+    (tmp_path / "mediamtx.yml").write_text("x")                                             # written at each start of the server
+    os.utime(tmp_path / "mediamtx.yml", (last["updated_at"] - 60,) * 2)
+    assert not runner.outside_cause(last, *all_there, plugged=plugged)
+    os.utime(tmp_path / "mediamtx.yml", (last["updated_at"] + 5,) * 2)
+    assert runner.outside_cause(last, *all_there, plugged=plugged)
+
+
+def test_the_stream_waits_for_the_stream_server():
+    slept, answers = [], iter([False, False, True])
+    assert runner.wait_for_server(answers=lambda: next(answers), sleep=slept.append) is True and len(slept) == 2
+    assert runner.wait_for_server(answers=lambda: False, sleep=slept.append, now=lambda: float(len(slept))) is False      # not for ever
+
+
+def test_an_excused_end_is_not_counted(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "_encoder", lambda: VAAPI)
+    monkeypatch.setattr(runner, "guard_hw_decode", lambda enc, deliberate: seen.update(hw=deliberate) or enc)
+    monkeypatch.setattr(runner, "guard_extras", lambda wanted, deliberate: seen.update(extras=deliberate) or True)
+
+    def stop(_s):
+        raise StopLoop
+    monkeypatch.setattr(runner.time, "sleep", stop)
+    for gone in (True, False):
+        (tmp_path / "pipeline.json").write_text(json.dumps({"camera": {"id": "x", "plug": "1"} if gone else None, "updated_at": 1.0}))
+        with pytest.raises(StopLoop):
+            runner.main()
+        assert seen == {"hw": gone, "extras": gone}

@@ -21,12 +21,12 @@ from .camctl import apply_saved, camera_key, hold_frame_rate, saved_audio_delay,
 from .graph import DEFAULT_BRB, Extras, png_size
 from .encoder import EncoderChoice, from_dict, mjpeg_decode_report, probe, to_dict
 from .events import event
-from .mediamtx import publish_url
+from .mediamtx import answers as server_answers, publish_url
 from .killswitch import is_off as stream_is_off
 from .workspace import busy as workspace_busy
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, DEVICES_IN_USE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, NO_VIDEO,
-                    OVERLAYS_DIR, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
+from .paths import (BRB_STATE, DEVICES_IN_USE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE,
+                    MEDIAMTX_CONFIG, NO_VIDEO, OVERLAYS_DIR, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
 
@@ -261,9 +261,39 @@ def _quick_fails(state: dict, now: float, deliberate: bool) -> int:
     was restarted on purpose; then the count stays as it was. Times are seconds since power-on, not
     the clock's: that may be set right while the stream already runs."""
     last, fails = state.get("last_start"), state.get("quick_fails", 0)
+    if last is not None and now - last >= QUICK_FAIL_S:
+        return 0                                 # it ran well, however it ended
     if deliberate:
         return fails
-    return fails + 1 if last is not None and now - last < QUICK_FAIL_S else 0
+    return fails + 1 if last is not None else 0
+
+
+def outside_cause(last: dict, cameras: list[Camera], mics: list[Mic], plugged=plug_number) -> bool:
+    """Did the last stream end because a device it used was pulled out (it may be back by now, under
+    a new number), or with the stream server? That says nothing about the graphics chip: a loose
+    plug switched hardware decoding off until the box restarted."""
+    there = {c.id: plugged(c.usb_path) for c in cameras} | {mic_id(m): plugged(m.usb_path) for m in mics}
+    camera, audio = last.get("camera") or {}, last.get("audio") or {}
+    used = [(camera.get("id"), camera.get("plug")), (audio.get("id"), audio.get("plug"))]
+    if last.get("pip") and last.get("pip_seen"):
+        used.append(tuple(last["pip_seen"]))
+    if camera and any(device and there.get(device) != plug for device, plug in used):
+        return True
+    try:                                         # written at each start of the stream server
+        return MEDIAMTX_CONFIG.stat().st_mtime > last["updated_at"]
+    except (OSError, KeyError, TypeError):
+        return False
+
+
+def wait_for_server(limit_s: float = 10, answers=None, sleep=time.sleep, now=time.monotonic) -> bool:
+    """Until the stream server is up, a stream would only fail, and wait longer and longer for its
+    next try. After limit_s it is tried anyway."""
+    answers, end = answers or server_answers, now() + limit_s
+    while not answers():
+        if now() >= end:
+            return False
+        sleep(0.5)
+    return True
 
 
 def guard_extras(wanted: bool, now: float | None = None, path=None, deliberate: bool = False) -> bool:
@@ -362,7 +392,8 @@ def waiting_line(state: dict) -> str:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     last_status = None
-    deliberate = restart_was_asked()             # this start follows a restart on purpose, not a failure
+    # This start follows a restart on purpose, a pulled plug or a restarted stream server: no failure of the stream.
+    deliberate = restart_was_asked() or outside_cause(read_json(PIPELINE_STATE, {}), list_cameras(), list_mics())
     while True:
         if stream_is_off():
             # The kill switch: nothing touches the camera or the microphone until it is pressed
@@ -382,6 +413,7 @@ def main() -> int:
                 last_status = "workspace"
             time.sleep(WAIT_S)
             continue
+        wait_for_server()
         cfg = load_saved(SAVED_CONFIG).config
         enc = guard_hw_decode(_encoder(), deliberate=deliberate)
         plan = plan_pipeline(cfg, list_cameras(), list_mics(), query_modes, enc, read_json(FPS_LIMIT, None),

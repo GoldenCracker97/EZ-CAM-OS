@@ -112,7 +112,7 @@ They're drawn on the graphics chip. If they keep stopping the stream, the box tu
 The box can stream to your Twitch channel itself, without Streamlabs or OBS (no overlays or scenes). Add your **stream key** under **Settings → Twitch** (Twitch: Creator Dashboard → Settings → Stream). It's never shown on the page and is hidden in the logs. Then choose a mode:
 
 - **Manual:** **Go live** and **Stop** buttons on the Live tab.
-- **Backup:** if Streamlabs or OBS drops out after streaming for at least 5 minutes, the box takes over until it comes back, for at most 10 minutes by default.
+- **Backup:** if Streamlabs or OBS drops out after streaming for at least 5 minutes and isn't back within 20 seconds, the box takes over until it comes back, for at most 10 minutes by default.
   - Closing Streamlabs at the end of a stream looks the same as a crash, so the box may go live for that time; press **Stop** on the Live tab to end it.
   - Don't use Backup if you sometimes close Streamlabs before ending the stream on Twitch.
 - **Always:** the box is your streamer.

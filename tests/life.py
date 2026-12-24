@@ -93,11 +93,13 @@ class World:
         self.state, self.next, self.starter = "down", 61.0, None       # the stream service
         self.command, self.uses, self.at, self.ends = [], {}, 0.0, None
         self.frames, self.bytes, self.dark_for, self.ready = 0, 0, 0.0, False
-        self.auto_restarts = 0
+        self.auto_restarts = self.crashes = 0
         self.starts: list[float] = []
         self.mic = self.card = None
         self.twitch, self.twitch_changes = False, 0
-        self.viewer_wanted, self.viewer_since = False, None
+        self.viewer_wanted, self.viewer_since, self.reconnect = False, None, 2     # OBS, and how long it takes to come back
+        self.live, self.live_problem = False, None     # what Twitch or Streamlabs say
+        self.viewer_seen_at = self.opened_at = -1e9
         self.replug_at = None
         self.problems: list[str] = []
 
@@ -120,6 +122,8 @@ class World:
             self.server_next, self.server_up, self.server_hung = None, True, False
             cfg = load_saved(P.SAVED_CONFIG).config
             self.record = cfg.recording and cfg.recording_mode == "always"
+            P.MEDIAMTX_CONFIG.write_text("")                       # as its unit does before each start
+            os.utime(P.MEDIAMTX_CONFIG, (time.time(),) * 2)
         if self.replug_at is not None and self.mono >= self.replug_at:
             self.replug_at = None
             replug.main()
@@ -130,9 +134,11 @@ class World:
         elif self.state == "run":
             self.stream()
         if self.viewer_wanted and self.ready and not self.server_hung:
-            self.viewer_since = self.viewer_since if self.viewer_since is not None else self.mono + 2
+            self.viewer_since = self.viewer_since if self.viewer_since is not None else self.mono + self.reconnect
         else:
             self.viewer_since = None
+        if self.viewer:
+            self.viewer_seen_at = self.mono
 
     @property
     def viewer(self) -> bool:
@@ -220,6 +226,8 @@ class World:
             if self.state != "stopped":                # PartOf=
                 self.end(auto=False, delay=1.5)
         elif unit == "ezcam-twitch.service" and verb in ("start", "stop"):
+            if verb == "start" and self.viewer_wanted and self.mono - self.opened_at > 30 and load_saved(P.SAVED_CONFIG).config.twitch_mode == "backup":
+                self.problems.append("the Twitch backup went live although OBS is there and only reconnecting")
             self.twitch_changes += self.twitch != (verb == "start")
             self.twitch = verb == "start"
         return done
@@ -231,7 +239,7 @@ class World:
             raise urllib.error.URLError("refused")
         if self.server_hung or self.deaf:
             self.deaf = max(0, self.deaf - 1)
-            self.advance(timeout)
+            self.sleep(timeout)
             raise TimeoutError("no answer")
         path = url.split("/v3/", 1)[1]
         if path == "paths/get/camera":
@@ -365,6 +373,21 @@ class Listener:
         return W.frames if W.state == "run" and W.mono - W.at >= 1 else None
 
 
+class Source:
+    """What Twitch or Streamlabs say about being live."""
+
+    def __init__(self, *_a):
+        pass
+
+    def start(self):
+        pass
+
+    stop = start
+
+    def state(self, _now):
+        return (None, W.live_problem) if W.live_problem else (W.live, None)
+
+
 class Watchdog:
     """The real loop, one pass at a time."""
 
@@ -376,7 +399,7 @@ class Watchdog:
                       wd.RecordingControl(wd._api_get_camera_config, wd._api_set_record), wd.TwitchRunner(run=W.run, restarts=lambda: 0),
                       wd.AudioLevels(), wd.RestartWatch()]
         self.moving = (W.mono, 0.0, None, False, 0.0)          # health logged, cleaned, srt, mic was silent, restarts looked at
-        self.more = dict(pip_frames=wd.PipFrames(), live_watch=None, server=wd.ServerWatch(), no_video=wd.NoVideo(),
+        self.more = dict(pip_frames=wd.PipFrames(), live_watch=wd.LiveWatch(make_twitch=Source, make_streamlabs=Source), server=wd.ServerWatch(), no_video=wd.NoVideo(),
                          clock=wd.ClockWatch(), controls=wd.ControlsWatch(send=W.send))
         self.fixed[0].run = self._run
 
@@ -401,8 +424,7 @@ class Life:
             W.plug({**CAMERAS, **MICS}[name].usb_path, True)
         self.watchdog = Watchdog()
         self.did: list[str] = []
-        for _ in range(25):                            # no two boxes are set up alike
-            self.e_setting()
+        self.rounds = 0
 
     @property
     def cfg(self) -> Config:
@@ -443,18 +465,38 @@ class Life:
         W.dark ^= {dev}
         return f"{dev} {'gives no picture' if dev in W.dark else 'gives a picture'}"
 
+    NAMES = [c.name for c in CAMERAS.values()]
+    OPTIONS = {
+        "camera": ["auto", "auto", *NAMES], "pip_camera": ["", *NAMES], "mic": ["auto", "auto", "none", "AT2020USB+", NAMES[1]],
+        "video_codec": ["h264", "hevc"], "logo_enabled": [True, False], "brb_enabled": [True, False], "framerate": [None, 30],
+        "stream_encryption": [True, False], "srt_latency_ms": [120, 300, 800], "recording": [True, True, False],
+        "recording_mode": ["always", "streaming"], "recording_file_minutes": [1, 60, 240],
+        "twitch_mode": ["off", "manual", "backup", "always"], "twitch_stream_key": ["live_1", "live_2", "live_3", ""],
+        "live_detection": ["off", "twitch", "streamlabs"], "live_record_only": [True, False], "live_backup_guard": [True, False],
+        "twitch_backup_minutes": [1, 10], "mic_muted": [True, False], "mic_gain_db": [-6, 0, 9], "hostname": ["ezcam", "studio"]}
+    OFTEN = ("camera", "pip_camera", "twitch_mode")
+
     def e_setting(self):
-        names = [c.name for c in CAMERAS.values()]
-        what = self.rnd.choice([
-            *[("camera", ["auto", "auto", *names]), ("pip_camera", ["", *names])] * 3, ("mic", ["auto", "none", "AT2020USB+", names[1]]),
-            ("video_codec", ["h264", "hevc"]), ("logo_enabled", [True, False]), ("brb_enabled", [True, False]),
-            ("framerate", [None, 30]), ("stream_encryption", [True, False]), ("srt_latency_ms", [120, 300, 800]),
-            ("recording", [True, False]), ("recording_mode", ["always", "streaming"]), ("recording_file_minutes", [1, 60, 240]),
-            ("twitch_mode", ["off", "manual", "backup", "always"]), ("twitch_stream_key", ["", "live_1", "live_2"]),
-            ("mic_muted", [True, False]), ("mic_gain_db", [-6, 0, 9]), ("hostname", ["ezcam", "studio"])])
-        value = self.rnd.choice(what[1])
-        self.settings(**{what[0]: value})
-        return f"{what[0]} = {value}"
+        name = self.rnd.choice([*self.OPTIONS, *self.OFTEN, *self.OFTEN])
+        value = self.rnd.choice(self.OPTIONS[name])
+        self.settings(**{name: value})
+        return f"{name} = {value}"
+
+    def another_setup(self):
+        """No two boxes are set up alike."""
+        self.settings(**{name: self.rnd.choice(values) for name, values in self.OPTIONS.items()})
+        self.did.append(f"{W.mono:9.1f}  a new set of settings")
+
+    def back_to_normal(self):
+        """Most of the time a box streams, with OBS there. Left to chance, most rounds would pass with it switched off."""
+        for wrong, mend in ((killswitch.is_off(), self.e_stop_button), (workspace.busy() is not None, self.e_workspace),
+                            (not W.viewer_wanted, self.e_viewer)):
+            if wrong and self.rnd.random() < 0.8:
+                self.did.append(f"{W.mono:9.1f}  {mend()}")
+        if self.rnd.random() < 0.7:
+            W.dark.clear()
+        if not W.cameras() and self.rnd.random() < 0.9:
+            W.plug(self.rnd.choice([*CAMERAS.values()]).usb_path, True)
 
     def e_stop_button(self):
         off = not killswitch.is_off()
@@ -478,8 +520,12 @@ class Life:
         return f"Go live: {not control.get('manual')}"
 
     def e_viewer(self):
-        W.viewer_wanted = not W.viewer_wanted
+        W.viewer_wanted, W.reconnect, W.opened_at = not W.viewer_wanted, self.rnd.choice([1, 3, 11]), W.mono
         return f"OBS {'opened' if W.viewer_wanted else 'closed'}"
+
+    def e_live(self):
+        W.live, W.live_problem = self.rnd.choice([(True, None), (True, None), (False, None), (False, "Can't reach Twitch")])
+        return f"live: {W.live_problem or W.live}"
 
     def e_workspace(self):
         if workspace.busy() is None:
@@ -504,6 +550,7 @@ class Life:
 
     def e_ffmpeg_dies(self):
         if W.state == "run":
+            W.crashes += 1
             W.end(auto=True)
         return "FFmpeg crashed"
 
@@ -522,12 +569,13 @@ class Life:
         (TMP / "run/ezcam").mkdir(parents=True)
         W.offset, W.mono = W.offset + W.mono - 5, 5.0
         W.starts, W.said, W.replug_at, W.viewer_since, W.at = [], [], None, None, 0.0
+        W.viewer_seen_at = W.opened_at = -1e9
         W.server_up, W.server_hung, W.deaf, W.server_next, W.record = False, False, 0, 8.0, False
-        W.state, W.next, W.auto_restarts, W.twitch = "down", 9.0, 0, False
+        W.state, W.next, W.auto_restarts, W.twitch, W.crashes = "down", 9.0, 0, False, 0
         self.watchdog = Watchdog()
         return "the box restarted"
 
-    EVENTS = {"plug": 6, "quick_replug": 5, "dark": 2, "setting": 10, "stop_button": 3, "card": 2, "go_live": 2, "viewer": 3,
+    EVENTS = {"plug": 6, "quick_replug": 5, "dark": 2, "setting": 10, "stop_button": 3, "card": 2, "go_live": 2, "viewer": 4, "live": 2,
               "workspace": 1, "server_crash": 1, "server_hang": 1, "deaf": 2, "ffmpeg_dies": 1, "clock": 1, "watchdog": 1, "reboot": 1}
 
     def happen(self):
@@ -569,8 +617,11 @@ class Life:
             bad.append(f"corner: {in_corner}, not {corner and corner.name}")
         elif corner and not W.device_there(corner.dev):
             bad.append("the corner camera was plugged in again since")
-        if state.get("extras_off") or read_json(P.HWDECODE_STATE, {}).get("off") or not _encoder().mjpeg_hw_decode:
+        off = state.get("extras_off") or read_json(P.HWDECODE_STATE, {}).get("off") or not _encoder().mjpeg_hw_decode
+        if off and W.crashes < 3:
             bad.append("extras or hardware decoding stay switched off")
+        elif off:                                      # rightly: then there is no corner and no card to check
+            return bad
         if P.FPS_LIMIT.exists() or P.HEVC_SLOW.exists():
             bad.append("frame rate or HEVC lowered for no reason")
         why = replug.reason(state, cfg, cams, W.mics(), plugged=lambda path: W.numbers.get(path))
@@ -597,10 +648,13 @@ class Life:
         manual = bool(read_json(P.TWITCH_CONTROL, {}).get("manual"))
         if cfg.twitch_mode != "backup" and W.twitch != (key and (cfg.twitch_mode == "always" or cfg.twitch_mode == "manual" and manual)):
             bad.append(f"Twitch is {'on' if W.twitch else 'off'} with mode {cfg.twitch_mode}, key {key}, Go live {manual}")
-        if cfg.twitch_mode == "backup" and W.viewer and W.twitch:
-            bad.append("the Twitch backup goes on although OBS is there")
-        if W.record != (cfg.recording and (cfg.recording_mode == "always" or W.viewer)):
-            bad.append(f"recording is {W.record}: {cfg.recording}, {cfg.recording_mode}, viewer {W.viewer}")
+        if cfg.twitch_mode == "backup" and W.twitch and (W.viewer or W.mono - W.viewer_seen_at > cfg.twitch_backup_minutes * 60 + 10):
+            bad.append("the Twitch backup goes on although OBS is there, or for too long")
+        known = cfg.live_detection != "off" and not W.live_problem
+        wanted = W.live if known and cfg.live_record_only else W.viewer
+        if W.record != (cfg.recording and (cfg.recording_mode == "always" or wanted)):
+            bad.append(f"recording is {W.record}: {cfg.recording}, {cfg.recording_mode}, viewer {W.viewer}, "
+                       f"live {W.live if known else 'unknown'}, only while live {cfg.live_record_only}")
         if W.mic != mic_command(cfg):
             bad.append(f"the microphone is at {W.mic}, not {mic_command(cfg)}")
         card = card_command(bool(read_json(P.BRB_STATE, {}).get("on")))
@@ -626,6 +680,10 @@ class Life:
 
     def round(self) -> list[str]:
         self.did = self.did[-30:]
+        if self.rounds % 6 == 0:
+            self.another_setup()
+        self.rounds += 1
+        self.back_to_normal()
         for _ in range(self.rnd.randint(1, 5)):
             self.happen()
             self.pass_time(self.rnd.choice([0, 0, 1, 2, 5, 12, 40]))

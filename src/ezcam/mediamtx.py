@@ -7,10 +7,12 @@ start: a protected stream must never fall back to an open one.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
 import subprocess
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -92,6 +94,17 @@ def apply_recording(cfg: Config, api: str = MEDIAMTX_API, opener=urllib.request.
         opener(req, timeout=3).close()
         return True
     except OSError:
+        return False
+
+
+def answers(api: str = MEDIAMTX_API, opener=urllib.request.urlopen, timeout: float = 1) -> bool:
+    """Is the stream server up? The control port is the last one it opens."""
+    try:
+        opener(f"{api}/v3/config/paths/get/camera", timeout=timeout).close()
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except (OSError, http.client.HTTPException):
         return False
 
 
