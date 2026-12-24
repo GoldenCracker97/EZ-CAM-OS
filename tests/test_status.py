@@ -128,7 +128,13 @@ def test_health_summary_rounds_for_the_page():
         "cpu_percent": 55, "temp_c": 44, "mem_used_mb": 2000, "mem_total_mb": 8000,
         "camera_fps": 24.0, "encode_fps": 30.0, "expected_fps": 30, "repeated": 30, "dropped": 0, "seconds": 5,
         "stutter": True, "restarts_last_hour": 0, "srt": None, "mic_silent_s": 0, "twitch": None,
-        "pip_fps": None}
+        "behind_s": 0, "pip_fps": None}
+
+
+def test_a_stream_far_behind_is_a_warning():
+    for behind, said in ((None, False), (2.4, False), (12.3, True)):
+        s = summary(health=health_summary(dict(SNAP, behind_s=behind), now=1004.0))
+        assert any("12 seconds behind" in w for w in s["warnings"]) is said
 
 
 def test_health_summary_ignores_old_or_missing_numbers():

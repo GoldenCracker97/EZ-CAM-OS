@@ -21,7 +21,7 @@ from pathlib import Path
 from .audio import CONTROL_PORT, LEVELS_PORT, AudioLevels
 from .devices import list_cameras, list_mics
 from .events import event
-from .health import (HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
+from .health import (Behind, HealthMonitor, ProgressListener, cpu_percent, max_temp_c, mem_used_mb, read_cpu_times,
                      wifi_level_dbm)
 from .config import load_saved
 from .runner import clear_guards
@@ -195,6 +195,7 @@ class HealthReporter:
 
     def __init__(self, read_text=_read_file, temp=max_temp_c, quiet_s: float = 15):
         self.monitor = HealthMonitor()
+        self.lag, self.behind, self.stream = Behind(), None, None
         self.read_text = read_text
         self.temp = temp
         self.quiet_s = quiet_s
@@ -209,15 +210,20 @@ class HealthReporter:
         except OSError:
             return ""
 
-    def step(self, now: float, got, expected_fps) -> list[str]:
-        """`got` is (arrival time, report) or None; returns the lines to log."""
+    def step(self, now: float, got, expected_fps, stream=None) -> list[str]:
+        """`got` is (arrival time, report) or None; stream changes at each start of the stream.
+        Returns the lines to log."""
+        if stream != self.stream:
+            self.stream, self.lag, self.behind = stream, Behind(), None
+            self.monitor.new_stream()
         if got is None:
             if self.last_at is not None and now - self.last_at > self.quiet_s:
                 self.monitor.reset()                 # no reports: the stream stopped
-                self.last_at = self.cpu_before = None
+                self.last_at = self.cpu_before = self.behind = None
             return []
         at, report = got
         self.last_at = at
+        self.behind = self.lag.feed(at, report)
         self.expected_fps = expected_fps
         cpu_now = read_cpu_times(self._read("/proc/stat"))
         cpu = cpu_percent(self.cpu_before, cpu_now)
@@ -236,6 +242,7 @@ class HealthReporter:
         return {"at": wall_now, "cpu_percent": cpu, "temp_c": self.temp(),
                 "mem_used_mb": mem[0] if mem else None, "mem_total_mb": mem[1] if mem else None,
                 "wifi_dbm": wifi_level_dbm(self._read("/proc/net/wireless")),
+                "behind_s": round(self.behind, 1) if self.behind is not None else None,
                 "stream": dict(stream, expected_fps=self.expected_fps) if stream else None}
 
 
@@ -307,6 +314,67 @@ class CodecGuard:
             return False
         self.since = None
         return True
+
+
+class LagGuard:
+    """Notices a stream that falls further and further behind (see health.Behind), because the box
+    can't keep up with it. One that is catching up, or has no picture at all, is left alone."""
+
+    def __init__(self, limit_s: float = 8, hold_s: float = 10, rest_s: float = 600):
+        self.limit_s, self.hold_s, self.rest_s = limit_s, hold_s, rest_s
+        self.since: float | None = None
+        self.caught_up_at: float | None = None
+
+    def feed(self, now: float, stream: dict | None, behind: float | None, expected_fps) -> bool:
+        fps = (stream or {}).get("encode_fps")
+        bad = (isinstance(behind, (int, float)) and behind >= self.limit_s and isinstance(fps, (int, float))
+               and isinstance(expected_fps, (int, float)) and 0 < fps < 0.98 * expected_fps)
+        if not bad:
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        if now - self.since < self.hold_s:
+            return False
+        self.since = None
+        return True
+
+    def may_restart(self, now: float) -> bool:
+        """Only to catch up: every few minutes at most."""
+        if self.caught_up_at is not None and now - self.caught_up_at < self.rest_s:
+            return False
+        self.caught_up_at = now
+        return True
+
+
+def easier(codec, fps, auto: bool, limited: int | None) -> tuple[str, int | None] | None:
+    """What makes the stream easier for the box: H.264 instead of HEVC, then 30 pictures a second, then
+    15. None when nothing is left, or the frame rate is the user's choice. limited: lowered to this already."""
+    if codec == "hevc":
+        return "codec", None
+    if not auto or not isinstance(fps, (int, float)):
+        return None
+    step = 30 if fps > 30.5 and limited is None else 15
+    return ("limit", step) if fps > step + 0.5 and (limited is None or limited > step) else None
+
+
+def catch_up(lag: LagGuard, now: float, state: dict, cfg, behind: float | None) -> None:
+    """The stream is far behind and too slow: make it easier, or start it again in step."""
+    camera, limited = state.get("camera") or {}, read_json(FPS_LIMIT, {})
+    step = easier(state.get("codec"), camera.get("fps"), state.get("framerate_auto", cfg.framerate is None), limited.get("limit"))
+    if step is None:
+        if not lag.may_restart(now):
+            return
+        doing = "restarting it to catch up"
+    elif step[0] == "codec":
+        write_json_atomic(HEVC_SLOW, {"behind_s": behind})
+        doing = "switching it to H.264 until the next settings change"
+    else:
+        write_json_atomic(FPS_LIMIT, {"limit": step[1], "from": limited.get("from") or camera.get("fps")})
+        doing = f"lowering the frame rate to {step[1]} fps until the next restart or settings change"
+    event(f"The box could not keep up, and the stream was {behind or 0:.0f} s behind; {doing}", "warning")
+    mark_restart_asked()
+    subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
 
 
 class ControlsWatch:
@@ -784,6 +852,8 @@ def health_line(snapshot: dict) -> str:
               f"{s['dropped']} dropped in {s['seconds']} s") if s and s.get("expected_fps") else "no stream"
     if isinstance(snapshot.get("pip_fps"), (int, float)):
         stream += f", second camera {snapshot['pip_fps']:g} fps"
+    if (snapshot.get("behind_s") or 0) >= 1:
+        stream += f", {snapshot['behind_s']:g} s behind"
     box = []
     if snapshot.get("cpu_percent") is not None:
         box.append(f"CPU {snapshot['cpu_percent']}%")
@@ -844,6 +914,7 @@ def main() -> int:
     health_logged = time.monotonic()
     safe = Safely()
     server, no_video, clock, controls, late = ServerWatch(), NoVideo(), ClockWatch(), ControlsWatch(), LateVideo()
+    lag = LagGuard()
     NO_VIDEO.unlink(missing_ok=True)
     while True:
         ping()                                       # WatchdogSec in the unit: a watchdog that hangs is restarted
@@ -851,7 +922,7 @@ def main() -> int:
             health_logged, cleaned, srt_last, mic_was_silent, restarts_checked = _loop_once(
                 safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch, recorder, twitch,
                 levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-                pip_frames=pip_frames, live_watch=live_watch, server=server, no_video=no_video, clock=clock, controls=controls, late=late)
+                pip_frames=pip_frames, live_watch=live_watch, server=server, no_video=no_video, clock=clock, controls=controls, late=late, lag=lag)
         except Exception as e:                       # noqa: BLE001 - last resort: never let the watchdog die
             safe.run("loop", _raise, e)
             time.sleep(INTERVAL_S)
@@ -871,7 +942,7 @@ def watch_server(server: ServerWatch | None, answered: bool) -> None:
 def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, codec_guard, drops, srt_watch,
                recorder, twitch,
                levels, restarts, health_logged, cleaned, srt_last, mic_was_silent, restarts_checked,
-               pip_frames=None, live_watch=None, server=None, no_video=None, clock=None, controls=None, late=None):
+               pip_frames=None, live_watch=None, server=None, no_video=None, clock=None, controls=None, late=None, lag=None):
     """One pass of the watchdog. Each job runs through `safe`, so one failing job (a bad answer
     from the stream server, a device that vanished mid-read) never stops the stall check."""
     state = read_json(PIPELINE_STATE, {})
@@ -924,7 +995,7 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         time.sleep(INTERVAL_S)
     else:
         got = listener.wait(INTERVAL_S)          # this is also the pause between checks
-        for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps")):
+        for line in reporter.step(time.monotonic(), got, (camera or {}).get("fps"), state.get("updated_at")):
             level = timeline_level(line)
             if level is None:
                 log.info(line)
@@ -1000,6 +1071,10 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
               "warning")
         mark_restart_asked()
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+    # Without a graphics chip, the virtual machine of the tests (test_camera) is always too slow.
+    if lag is not None and not paused and not step and not cfg.test_camera and safe.run(
+            "lag guard", lag.feed, now, reporter.monitor.latest, snapshot.get("behind_s"), (camera or {}).get("fps"), default=False):
+        catch_up(lag, now, state, cfg, snapshot.get("behind_s"))
     if time.monotonic() - health_logged >= HEALTH_LOG_S:
         health_logged = time.monotonic()
         srt_last = safe.run("srt", lambda: srt_watch.update(fetch_srt_conns()))   # once a minute

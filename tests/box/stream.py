@@ -129,6 +129,31 @@ def controls(tmp):
         stream.wait()
 
 
+def falling_behind():
+    """A stream in step is never called late. One that the box can't keep up with is, and by the right amount."""
+    from ezcam.health import ProgressListener
+    for slow in (False, True):
+        command = our_command("rtsp://127.0.0.1:8554/camera")
+        if slow:
+            command[command.index("-vf") + 1] += ",nlmeans=s=3:p=7:r=25"            # far too much work for any processor
+        listener, reporter, guard = ProgressListener(), watchdog.HealthReporter(), watchdog.LagGuard()
+        stream, noticed, most, end = subprocess.Popen(command, stderr=subprocess.DEVNULL), None, 0.0, time.monotonic() + (60 if slow else 30)
+        try:
+            while time.monotonic() < end and noticed is None:
+                reporter.step(time.monotonic(), listener.wait(2), 30.0, stream=slow)
+                most = max(most, reporter.behind or 0)
+                if guard.feed(time.monotonic(), reporter.monitor.latest, reporter.behind, 30.0):
+                    noticed = reporter.monitor.latest["encode_fps"]
+        finally:
+            stream.kill()
+            stream.wait()
+            listener.close()
+        if slow:
+            check("a stream that the box can't keep up with is noticed", noticed is not None and most >= 8, f"{most:.0f} s behind at {noticed} of 30 fps")
+        else:
+            check("a stream in step is never called late", noticed is None and most < 1, f"{most:.1f} s at most in half a minute")
+
+
 def workspace(tmp):
     """The Workspace joins and trims real recordings: picture and sound all the way through."""
     from ezcam import workspace as ws
@@ -225,6 +250,7 @@ def main():
         camera.terminate()
         camera.wait(20)
         controls(tmp)
+        falling_behind()
         lip_sync(tmp)
     finally:
         for p in (camera, server):

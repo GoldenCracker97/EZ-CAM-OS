@@ -82,6 +82,7 @@ def health_summary(health: dict, now: float, max_age_s: float = 15) -> dict | No
             "stutter": bool(stream.get("stutter")), "restarts_last_hour": health.get("restarts_last_hour") or 0,
             "srt": health.get("srt") if isinstance(health.get("srt"), dict) else None,
             "mic_silent_s": health.get("mic_silent_s") or 0,
+            "behind_s": whole("behind_s") or 0,
             "twitch": health.get("twitch") if isinstance(health.get("twitch"), dict) else None,
             "pip_fps": round(health["pip_fps"], 1) if isinstance(health.get("pip_fps"), (int, float)) else None}
 
@@ -198,6 +199,10 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     if limit:
         warnings.append(f"Frame rate lowered to {limit['limit']} fps because the box could not keep up at "
                         f"{limit['from']:g} fps. Choose a frame rate under Settings, Camera and picture to change this.")
+    behind = (health or {}).get("behind_s") or 0
+    if behind >= 5:
+        warnings.append(f"The stream is {behind} seconds behind, because the box can't keep up with it. Choose a lower "
+                        "frame rate under Settings, Camera and picture, or switch off the second camera, logo or card.")
     restarts = (health or {}).get("restarts_last_hour") or 0
     if restarts >= 4:
         warnings.append(f"The stream restarted {restarts} times in the last hour. The timeline on the System tab "

@@ -93,6 +93,7 @@ class World:
         self.state, self.next, self.starter = "down", 61.0, None       # the stream service
         self.command, self.uses, self.at, self.ends = [], {}, 0.0, None
         self.frames, self.bytes, self.dark_for, self.ready = 0, 0, 0.0, False
+        self.out_s = 0.0                               # how much video FFmpeg has made
         self.auto_restarts = self.crashes = 0
         self.starts: list[float] = []
         self.mic = self.card = None
@@ -173,7 +174,7 @@ class World:
             self.state, self.next = "down", self.mono + 10
         elif kind == "exec":
             self.state, self.command, self.at, self.ends = "run", value, self.mono, None
-            self.frames, self.bytes, self.dark_for, self.mic, self.card = 0, 0, 0.0, None, None
+            self.frames, self.bytes, self.dark_for, self.mic, self.card, self.out_s = 0, 0, 0.0, None, None, 0.0
             self.starts.append(self.mono)
             at = [value[i + 1] for i, a in enumerate(value) if a == "-i"]
             self.uses = {c.dev: self.numbers[c.usb_path] for c in CAMERAS.values() if c.dev in at}
@@ -204,9 +205,14 @@ class World:
             if self.dark_for > 10:                     # the server gives up on a sender that says nothing
                 self.ready, self.bytes = False, 0
             return
+        in_step = self.mono - self.at - 2
+        if self.dark_for:                              # after a dark camera its time stamps jump ahead
+            self.out_s = in_step
         self.dark_for, self.ready = 0.0, True
         slow = self.heavy and (self.fps() > 30 or "hevc_vaapi" in self.command)
-        self.frames += int(self.fps() * STEP_S * (0.6 if slow else 1))
+        speed = 0.6 if slow else 1.5 if in_step - self.out_s > 1 else 1        # too slow: it falls behind; else it catches up
+        self.out_s += STEP_S * speed
+        self.frames += int(self.fps() * STEP_S * speed)
         self.bytes += 700_000
 
     def end(self, auto: bool, delay: float = 0.0):
@@ -382,7 +388,7 @@ class Listener:
         if W.state != "run" or W.mono - W.at < 1 or W.mono - self.last < 5:
             return None
         self.last = W.mono
-        return W.mono, {"frame": W.frames, "dup": 0, "drop": 0}
+        return W.mono, {"frame": W.frames, "dup": 0, "drop": 0, "out_s": W.out_s}
 
     def frames(self):
         return W.frames if W.state == "run" and W.mono - W.at >= 1 else None
@@ -415,7 +421,7 @@ class Watchdog:
                       wd.AudioLevels(), wd.RestartWatch()]
         self.moving = (W.mono, 0.0, None, False, 0.0)          # health logged, cleaned, srt, mic was silent, restarts looked at
         self.more = dict(pip_frames=wd.PipFrames(), live_watch=wd.LiveWatch(make_twitch=Source, make_streamlabs=Source), server=wd.ServerWatch(), no_video=wd.NoVideo(),
-                         clock=wd.ClockWatch(), controls=wd.ControlsWatch(send=W.send), late=wd.LateVideo())
+                         clock=wd.ClockWatch(), controls=wd.ControlsWatch(send=W.send), late=wd.LateVideo(), lag=wd.LagGuard())
         self.fixed[0].run = self._run
 
     def _run(self, name, fn, *args, default=None, now=None):
@@ -654,6 +660,9 @@ class Life:
                 bad.append("HEVC, although the box can't keep up with it")
             if W.fps() > 30 and cfg.framerate is None:
                 bad.append("60 fps, although the box can't keep up with them")
+        far = read_json(P.HEALTH_STATE, {}).get("behind_s") or 0
+        if far > (250 if W.heavy and W.fps() > 30 else 9):
+            bad.append(f"the stream is {far} s behind")
         if cfg.framerate == 60 and used and used.dev == "/dev/video0" and W.fps() != 60:
             bad.append("60 fps were chosen, and it gives 30")
         why = replug.reason(state, cfg, cams, W.mics(), plugged=lambda path: W.numbers.get(path))
@@ -674,7 +683,7 @@ class Life:
             return bad
         if not streams:
             return bad + ["no picture, though the camera works"]
-        if starts:
+        if len(starts) > W.heavy:                      # overloaded with 60 fps the user chose: now and then, to catch up
             bad.append(f"it restarted {len(starts)} more times with nothing going on")
         key = bool(cfg.twitch_stream_key)
         manual = bool(read_json(P.TWITCH_CONTROL, {}).get("manual"))
@@ -714,7 +723,7 @@ class Life:
         corner_missing = bool(cfg.pip_camera) and want in ("streaming", "no_signal") and not state.get("pip")
         may = {"restarted": True, "corner": corner_missing, "Restart the box to try them again": W.crashes >= 3,
                "silent": W.mono - W.at > 55, "Frame rate lowered": W.was_heavy, "HEVC could not keep up": W.was_heavy,
-               "stuttering": W.heavy, "frames per second": W.heavy}
+               "stuttering": W.heavy, "frames per second": W.heavy, "seconds behind": W.heavy}
         for warning in s["warnings"]:
             if not any(ok for word, ok in may.items() if word in warning):
                 bad.append(f"a warning out of nowhere: {warning}")

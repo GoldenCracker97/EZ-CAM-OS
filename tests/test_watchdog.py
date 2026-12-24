@@ -132,7 +132,7 @@ def test_snapshot_for_the_status_page_has_box_and_stream_numbers():
     rep.step(5.0, (5.0, report(150)), 30)
     snap = rep.snapshot(1002.0)
     assert snap == {"at": 1002.0, "cpu_percent": 55.0, "temp_c": 44.4, "mem_used_mb": 2000, "mem_total_mb": 8000,
-                    "wifi_dbm": -61,
+                    "wifi_dbm": -61, "behind_s": None,
                     "stream": {"camera_fps": 30.0, "encode_fps": 30.0, "repeated": 0, "dropped": 0, "seconds": 5,
                                "stutter": False, "expected_fps": 30}}
 
@@ -153,7 +153,7 @@ def test_snapshot_survives_unreadable_files():
 
     snap = HealthReporter(read_text=broken, temp=lambda: None).snapshot(5.0)
     assert snap == {"at": 5.0, "cpu_percent": None, "temp_c": None, "mem_used_mb": None, "mem_total_mb": None,
-                    "wifi_dbm": None, "stream": None}
+                    "wifi_dbm": None, "behind_s": None, "stream": None}
 
 
 # ---------- timeline and the regular health line ----------
@@ -1103,3 +1103,74 @@ def test_a_picture_long_after_the_start_means_that_the_camera_was_off(monkeypatc
         assert (late.excused_at is not None) is was_off
     monkeypatch.setattr(wd, "clear_guards", lambda: True)
     assert _pass(monkeypatch, tmp_path, late=Late(), stream_is_off=True)[0] == []
+
+
+# ---------- a stream that falls further and further behind (v0.3.0) ----------
+
+def test_a_stream_that_falls_behind_is_noticed():
+    # Seen in a VM without a graphics chip: 8 of 30 fps, and after 5 minutes the stream was 4 minutes behind.
+    from ezcam.watchdog import LagGuard
+    g = LagGuard()
+    slow = {"encode_fps": 25.0}
+    assert not g.feed(0, slow, 3.0, 30.0) and not g.feed(5, slow, 7.9, 30.0)
+    assert not g.feed(10, slow, 9.0, 30.0) and not g.feed(15, slow, 10.0, 30.0)
+    assert g.feed(20, slow, 11.0, 30.0)                                                  # 10 seconds later it is still so
+    assert not g.feed(25, slow, 12.0, 30.0)                                              # said once; then from the beginning
+    assert not any(g.feed(t, {"encode_fps": 45.0}, 20.0, 30.0) for t in range(40, 80, 5))         # it is catching up by itself
+    assert not any(g.feed(t, {"encode_fps": 0.0}, 60.0, 30.0) for t in range(80, 120, 5))         # no picture: not the box's fault
+    assert not any(g.feed(t, slow, None, 30.0) or g.feed(t, None, 20.0, 30.0) for t in range(120, 160, 5))
+
+
+def test_what_the_box_does_about_it():
+    from ezcam.watchdog import easier
+    assert easier("hevc", 60.0, True, None) == ("codec", None)
+    assert easier("h264", 60.0, True, None) == ("limit", 30) and easier("h264", 59.94, True, None) == ("limit", 30)
+    assert easier("h264", 30.0, True, 30) == ("limit", 15) and easier("h264", 25.0, True, None) == ("limit", 15)
+    assert easier("h264", 30.0, True, 15) is None                                         # this camera has no slower mode
+    assert easier("h264", 15.0, True, 15) is None
+    assert easier("h264", 60.0, False, None) is None                                      # chosen by the user: it stays
+
+
+def test_the_loop_makes_it_easier_or_catches_up(monkeypatch, tmp_path):
+    import json
+
+    import ezcam.watchdog as wd
+    from ezcam.config import Config, to_text
+
+    class Lagging(wd.LagGuard):
+        def feed(self, *_a):
+            return True
+
+    monkeypatch.setattr(wd, "FPS_LIMIT", tmp_path / "fps_limit.json")
+    monkeypatch.setattr(wd, "HEVC_SLOW", tmp_path / "hevc_slow.json")
+    guard = Lagging()
+    conf = tmp_path / "ezcam.conf"
+    conf.write_text(to_text(Config()))
+    ran, said = _pass(monkeypatch, tmp_path, lag=guard, state={"codec": "h264", "framerate_auto": True})
+    assert ran.count(RESTART_STREAM) == 1 and "30 fps" in said[-1]
+    assert json.loads((tmp_path / "fps_limit.json").read_text()) == {"limit": 30, "from": 60.0}
+    state = {"codec": "h264", "framerate_auto": True, "camera": {"fps": 30.0}}
+    ran, said = _pass(monkeypatch, tmp_path, lag=guard, state=state)
+    assert json.loads((tmp_path / "fps_limit.json").read_text()) == {"limit": 15, "from": 60.0} and "15 fps" in said[-1]
+    # Nothing left to make easier: start again in step, but not all the time.
+    ran, said = _pass(monkeypatch, tmp_path, lag=guard, state=state)
+    assert ran.count(RESTART_STREAM) == 1 and "catch up" in said[-1]
+    assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=guard, state=state)[0]
+    ran, said = _pass(monkeypatch, tmp_path, lag=Lagging(), state={"codec": "hevc", "framerate_auto": False})
+    assert ran.count(RESTART_STREAM) == 1 and (tmp_path / "hevc_slow.json").exists() and "H.264" in said[-1]
+    # A virtual machine without a graphics chip is always too slow: its tests are about other things.
+    conf.write_text(to_text(Config(test_camera=True)))
+    assert RESTART_STREAM not in _pass(monkeypatch, tmp_path, lag=Lagging(), state={"codec": "hevc"})[0]
+
+
+def test_a_new_stream_is_never_measured_against_the_one_before():
+    # tests/life.py: after a stream of 3 seconds, the next one already had more pictures at its first report.
+    r = HealthReporter(read_text=lambda _p: "", temp=lambda: None)
+
+    def report(now, frame, out_s, stream):
+        return r.step(now, (now, {"frame": frame, "dup": 0, "drop": 0, "out_s": out_s}), 30.0, stream=stream)
+    for n in range(4):
+        assert report(5 * n, 150 * n + 1, 5.0 * n, "a") == []
+    report(100, 60, 2.0, "b")                                              # a short one, long after
+    said = [line for n in range(6) for line in report(300 + 5 * n, 90 + 150 * n, 3.0 + 5 * n, "c")]
+    assert not [line for line in said if "tutter" in line] and r.behind == 0

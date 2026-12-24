@@ -23,9 +23,37 @@ FFMPEG_REPORT_S = 0.5
 def parse_progress(text: str) -> dict | None:
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     try:
-        return {"frame": int(fields["frame"]), "dup": int(fields["dup_frames"]), "drop": int(fields["drop_frames"])}
+        report = {"frame": int(fields["frame"]), "dup": int(fields["dup_frames"]), "drop": int(fields["drop_frames"])}
     except (KeyError, ValueError):
         return None
+    out = fields.get("out_time_us", "")              # how much video there is so far; "N/A" at first
+    return dict(report, out_s=int(out) / 1_000_000 if out.isdigit() else None)
+
+
+class Behind:
+    """How far the stream has fallen behind real time.
+
+    FFmpeg fills what the camera could not deliver with repeated pictures and encodes those too. On a box
+    that is a little too slow, every second of video therefore takes longer than a second, and viewers see
+    the past: at 55 of 60 pictures a second, 5 minutes of it after an hour. The camera's time stamps
+    and `now` come from the same clock, so in step the difference between them stays as it is."""
+
+    def __init__(self):
+        self.best: float | None = None           # the smallest difference of this stream: in step
+        self.frame = 0
+        self.now: float | None = None            # the answer so far
+
+    def feed(self, now: float, report: dict) -> float | None:
+        if report["frame"] == self.frame:
+            return self.now                      # no new picture: the camera is dark, which is no news about the box
+        if report["frame"] < self.frame:
+            self.best = None                     # a new stream
+        self.frame, self.now = report["frame"], None
+        if report.get("out_s") is not None:
+            late = now - report["out_s"]
+            self.best = late if self.best is None else min(self.best, late)
+            self.now = late - self.best
+        return self.now
 
 
 class ProgressListener:
@@ -170,6 +198,11 @@ class HealthMonitor:
         self._rebaseline()
         self.sum_start: float | None = None
         self._clear_summary()
+
+    def new_stream(self) -> None:
+        """The next report comes from another FFmpeg. Its count alone doesn't tell: after a very short
+        stream, the next one can have more pictures at its first report."""
+        self._rebaseline()
 
     def _rebaseline(self) -> None:
         self.latest: dict | None = None       # the newest interval, for the status page
