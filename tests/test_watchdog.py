@@ -447,7 +447,7 @@ def test_twitch_runner_starts_and_stops_the_service(caplog):
                    ["systemctl", "--no-block", "stop", "ezcam-twitch.service"]]
     assert [r.message for r in caplog.records] == ["Live on Twitch from the box (started on the page)",
                                                    "Stopped streaming to Twitch from the box"]
-    assert t.state() == {"live": False, "reason": None}
+    assert t.state() == {"live": False, "reason": None, "refused": False}
 
 
 # ---------- one failing job never stops the watchdog (v0.2.0) ----------
@@ -958,3 +958,39 @@ def test_codec_guard_does_not_blame_hevc_for_a_dark_camera():
     g = CodecGuard()
     dark = {"stutter": True, "camera_fps": 0.0}
     assert not any(g.feed(t, dark, "hevc", 60) for t in range(0, 120, 5))
+
+
+# ---------- straight to Twitch: honest about a connection that is refused ----------
+
+def test_a_stream_that_twitch_keeps_refusing_is_not_called_live(monkeypatch):
+    # With a wrong key Twitch hangs up at once and the service starts again, for hours; the page said "Live from the box".
+    import ezcam.watchdog as wd
+    from ezcam.config import Config
+    from ezcam.status import twitch_label
+    said, restarts = [], [0]
+    monkeypatch.setattr(wd, "event", lambda text, level="info": said.append((text, level)))
+    t = wd.TwitchRunner(run=lambda args, **kw: None, restarts=lambda: restarts[0])
+    cfg = Config(twitch_mode="manual", twitch_stream_key="live_1")
+    now = 0.0
+
+    def go(seconds, hang_up_every=None):
+        nonlocal now
+        for _ in range(int(seconds / 2)):
+            now += 2
+            if hang_up_every and now % hang_up_every == 0:
+                restarts[0] += 1
+            t.update(now, cfg, False, True, {"manual": True})
+    go(60)
+    assert twitch_label(cfg, t.state()) == "Live from the box" and len(said) == 1
+    go(60, hang_up_every=10)
+    assert t.state()["live"] and "stream key" in twitch_label(cfg, t.state())
+    assert [level for _, level in said] == ["info", "warning"] and "live_1" not in str(said)
+    go(300, hang_up_every=10)
+    assert len(said) == 2                                               # said once
+    go(60)
+    assert twitch_label(cfg, t.state()) == "Live from the box" and len(said) == 3 and said[2][1] == "info"
+    restarts[0] += 1                                                    # one drop of the connection is no refusal
+    go(60)
+    assert len(said) == 3
+    t.update(now + 2, cfg, False, True, {"manual": False})
+    assert t.state() == {"live": False, "reason": None, "refused": False}

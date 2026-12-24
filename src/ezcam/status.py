@@ -92,6 +92,8 @@ def twitch_label(cfg: Config, state: dict | None) -> str:
     if not cfg.twitch_stream_key:
         return "Needs a stream key"
     if state and state.get("live"):
+        if state.get("refused"):
+            return "Twitch doesn't take the stream. Is the stream key right? Trying again"
         return {"backup": "Live from the box (backup)", "manual": "Live from the box",
                 "always": "Live from the box"}.get(state.get("reason"), "Live from the box")
     return {"backup": "Ready as backup (if Streamlabs or OBS drops out)", "manual": "Ready: press Go live",
@@ -166,6 +168,9 @@ def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict |
     stutter = stutter_warning(health)
     if stutter:
         warnings.append(stutter)
+    if ((health or {}).get("twitch") or {}).get("refused"):
+        warnings.append("You're not live on Twitch: it doesn't take the box's stream. Check the stream key under Settings, "
+                        "Twitch, and the internet connection. The box goes on trying.")
     if pipeline.get("emergency"):
         warnings.append("No hardware video encoder was found. EZ-CAM-OS needs an Intel or AMD graphics chip; "
                         "until then the processor encodes the stream at 30 fps at most, and it may stutter.")

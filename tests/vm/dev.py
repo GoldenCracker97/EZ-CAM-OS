@@ -9,6 +9,7 @@
     tests/vm/dev.py --break [WAYS]   break the running VM on purpose (tests/vm/break_it.py) and see it mend itself
     tests/vm/dev.py --power-cut N    pull its plug N times while it writes, and check what is left
     tests/vm/dev.py --plug IMAGE     plug a USB stick (an image file) into the running VM
+    tests/vm/dev.py --sticks         settings sticks in every format, and one with two partitions, as from a Mac
 
 It starts from the newest image built here (build/payload, made by scripts/build.sh), so changes to
 the package list or the kernel need a new build. The box's system can be changed while it runs: the
@@ -134,6 +135,30 @@ def plug(image: Path) -> None:
                 sys.exit(f"{command}: {answer['error']}")
 
 
+def two_partitions(ssh) -> int:
+    """A stick with an empty EFI partition first and the settings on the second, plugged into the running box."""
+    image = WORK / "two.img"
+    image.unlink(missing_ok=True)
+    with open(image, "wb") as f:
+        f.truncate(80 << 20)
+    run("sfdisk", "-q", image, input=b"label: gpt\nstart=2048, size=40960, type=uefi\nstart=45056, size=98304\n", stdout=subprocess.DEVNULL)
+    for start, size, name in ((2048, 40960, "EFI"), (45056, 98304, "STICK")):
+        run("mkfs.vfat", "--offset", start, "-n", name, image, size // 2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run("mcopy", "-i", f"{image}@@{45056 * 512}", "-", "::EZCAM.CONF", input=b"mic_gain_db = 7\n")
+    plug(image)
+    return root(ssh, """python3 -c '
+import subprocess, sys, time
+from pathlib import Path
+from ezcam.config import load_saved
+for _ in range(60):
+    time.sleep(2)
+    if load_saved(Path("/data/ezcam.conf")).config.mic_gain_db == 7: break
+else: sys.exit("FAIL a stick with two partitions: its settings were not read")
+time.sleep(5)
+print("ok   a stick with two partitions: the settings on the second one are read")
+print(subprocess.run("journalctl -t ezcam-event -n 6 -o cat --no-pager", shell=True, capture_output=True, text=True).stdout)'""")
+
+
 def stop(how=signal.SIGTERM) -> None:
     try:
         pid = int((WORK / "pid").read_text())
@@ -227,6 +252,7 @@ def main() -> int:
     ap.add_argument("--break", dest="ways", nargs="*")
     ap.add_argument("--power-cut", type=int, metavar="N")
     ap.add_argument("--plug", type=Path, metavar="IMAGE")
+    ap.add_argument("--sticks", action="store_true")
     ap.add_argument("--source", type=Path, default=ROOT, help="another checkout, to see whether an old version had a bug")
     a = ap.parse_args()
     if a.stop:
@@ -241,6 +267,10 @@ def main() -> int:
         if not (WORK / "pid").exists():
             start()
         return power_cuts(a.power_cut)
+    if a.sticks:
+        ssh = connect(60)
+        copy_source(ssh)
+        return root(ssh, "python3 /run/sticks.py") + two_partitions(ssh)
     if a.ways is not None:
         a.run = f"SLOW={1 if KVM else 4} python3 /run/break_it.py {' '.join(a.ways)}"
     if not a.run:

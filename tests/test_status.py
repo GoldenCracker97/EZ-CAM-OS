@@ -330,3 +330,11 @@ def test_a_camera_a_little_short_is_not_called_uneven():
 def test_bitrate_is_unknown_after_the_counter_started_again():
     from ezcam.status import bitrate_mbps
     assert bitrate_mbps((10.0, 50_000_000), (12.0, 1000)) is None        # was -200 Mbit/s for a moment
+
+
+def test_a_stream_twitch_refuses_is_a_warning_on_every_page():
+    def shown(refused):
+        snap = {**SNAP, "stream": None, "twitch": {"live": True, "reason": "manual", "refused": refused}}
+        return summary(health=health_summary(snap, now=1000.0))["warnings"]
+    assert any("not live on Twitch" in w for w in shown(True))
+    assert not any("Twitch" in w for w in shown(False))

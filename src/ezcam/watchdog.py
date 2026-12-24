@@ -309,9 +309,9 @@ class RestartWatch:
         return None
 
 
-def _n_restarts() -> int | None:
+def _n_restarts(unit: str = "ezcam-pipeline.service") -> int | None:
     try:
-        out = subprocess.run(["systemctl", "show", "-p", "NRestarts", "--value", "ezcam-pipeline.service"],
+        out = subprocess.run(["systemctl", "show", "-p", "NRestarts", "--value", unit],
                              capture_output=True, text=True, errors="replace", timeout=10).stdout.strip()
         return int(out)
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -435,12 +435,17 @@ class TwitchRunner:
     REASONS = {"always": "always on", "manual": "started on the page",
                "backup": "backup: Streamlabs or OBS dropped out"}
 
-    def __init__(self, run=subprocess.run):
-        self.run = run
+    def __init__(self, run=subprocess.run, restarts=lambda: _n_restarts("ezcam-twitch.service")):
+        self.run, self.restarts = run, restarts
         self.control = TwitchControl()
         self.live = False
         self.reason = None
         self.stops_seen = 0
+        self._forget()
+
+    def _forget(self) -> None:
+        self.refused = False
+        self.looked, self.counted, self.drops = float("-inf"), None, []
 
     def update(self, now: float, cfg, viewer: bool, streaming: bool, control: dict, live: bool | None = None) -> None:
         self.control.manual = bool(control.get("manual"))
@@ -449,8 +454,12 @@ class TwitchRunner:
             self.control.stop_backup()
         want = self.control.decide(now, cfg, viewer, streaming, live)
         if want == self.live:
+            if want and now - self.looked >= 5:
+                self.looked = now
+                self._look(now)
             return
         self.live = want
+        self._forget()
         if want:
             self.reason = cfg.twitch_mode
             self.run(["systemctl", "--no-block", "start", "ezcam-twitch.service"])
@@ -461,8 +470,25 @@ class TwitchRunner:
             self.run(["systemctl", "--no-block", "stop", "ezcam-twitch.service"])
             event("Stopped streaming to Twitch from the box")
 
+    def _look(self, now: float) -> None:
+        """With a wrong stream key Twitch hangs up at once, and the service starts again and again:
+        that is not live, whatever the box wants."""
+        n = self.restarts()
+        if n is None:
+            return
+        self.drops += [now] * max(0, n - (n if self.counted is None else self.counted))
+        self.counted = n
+        self.drops = [t for t in self.drops if now - t <= 90]
+        if not self.refused and len(self.drops) >= 3:
+            self.refused = True
+            event("Twitch does not take the stream: the connection keeps ending. Is the stream key right, and does the "
+                  "internet work? The box goes on trying", "warning")
+        elif self.refused and (not self.drops or now - self.drops[-1] > 45):
+            self.refused, self.drops = False, []
+            event("Twitch takes the stream now")
+
     def state(self) -> dict:
-        return {"live": self.live, "reason": self.reason}
+        return {"live": self.live, "reason": self.reason, "refused": self.refused}
 
 
 class RecordingControl:
