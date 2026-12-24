@@ -853,6 +853,7 @@ def test_the_loop_restarts_the_stream_when_the_clock_was_set(monkeypatch, tmp_pa
     clock.offset = -5.0                                   # the clock then jumps to today
     ran, said = _pass(monkeypatch, tmp_path, clock=clock)
     assert RESTART_STREAM in ran and any("clock was set" in s and "ahead" in s for s in said)
+    assert ran.index(RESTART_STREAM) < ran.index(["systemctl", "kill", "--signal=KILL", "ezcam-pipeline.service"])
     ran, said = _pass(monkeypatch, tmp_path, clock=clock)
     assert RESTART_STREAM not in ran
     clock.offset += 12

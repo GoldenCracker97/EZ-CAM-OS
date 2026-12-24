@@ -827,6 +827,8 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
               "stream so picture and sound go on in step")
         mark_restart_asked()
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
+        # It is busy making up for the jump and hears no request to stop: the stream would be gone for 8 s more.
+        subprocess.run(["systemctl", "kill", "--signal=KILL", "ezcam-pipeline.service"])
     if listener is None:
         time.sleep(INTERVAL_S)
     else:

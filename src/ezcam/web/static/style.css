@@ -219,6 +219,12 @@ body[data-view="phone"][data-tab="system"]:not(.sheet) .switch-view { display: b
 /* Download and Delete side by side in the recordings list */
 #recordings td.actions { white-space: nowrap; }
 #recordings td.actions button { margin-left: .6rem; }
+/* ... and one above the other on a phone, where they were cut off at the edge */
+main.phone #recordings td.actions { white-space: normal; }
+main.phone #recordings td.actions > * { display: block; margin: .3rem 0 .3rem auto; }
+main.phone #recordings td:first-child { overflow-wrap: anywhere; }
+main.phone #recordings td:nth-child(2) { white-space: nowrap; }
+main.phone .badge { overflow-wrap: anywhere; }
 button.small { padding: .15rem .55rem; font-size: .8rem; }
 
 

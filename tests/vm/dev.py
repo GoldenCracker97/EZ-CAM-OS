@@ -152,7 +152,7 @@ def copy_source(ssh, source: Path = ROOT) -> None:
         tar.add(source / "src/ezcam", "usr/lib/python3/dist-packages/ezcam", filter=clean)
         for part in ("usr/lib/systemd/system", "usr/lib/udev/rules.d"):
             tar.add(source / "os/system/mkosi.extra" / part, part, filter=clean)
-        for script in ("usb_plug.py", "break_it.py", "power_cut.py"):
+        for script in ("usb_plug.py", "break_it.py", "power_cut.py", "wifi_test.py"):
             tar.add(ROOT / "tests/vm" / script, f"run/{script}")
     if root(ssh, "tar -xzf - -C / --no-same-owner && systemctl daemon-reload && udevadm control --reload && "
                  f"systemctl restart {' '.join(SERVICES)}", buf.getvalue()):

@@ -13,7 +13,7 @@ import os
 import socket
 import sys
 
-from .paths import NO_VIDEO
+from .paths import NO_VIDEO, RESTART_ASKED
 
 IDENTIFIER = "ezcam-event"
 JOURNAL_SOCKET = "/run/systemd/journal/socket"
@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None, environ=None) -> int:
         return 2
     if argv == ["--stream-stopped"]:
         environ = os.environ if environ is None else environ
+        if environ.get("SERVICE_RESULT") == "signal" and RESTART_ASKED.exists():     # ended on purpose, at once
+            environ = {}
         if environ.get("SERVICE_RESULT", "success") != "success":
             event(stream_stopped_message(environ), "warning")
         elif NO_VIDEO.exists():                      # tried again and again without a picture: once was enough

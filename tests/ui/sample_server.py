@@ -15,6 +15,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
+from flask import request  # noqa: E402
 from test_web import FakeSystem  # noqa: E402
 from ezcam import camctl  # noqa: E402
 from ezcam.config import Config, save_atomic, to_text  # noqa: E402
@@ -91,4 +92,14 @@ def set_version(version):
     return "ok"
 
 
-app.run(port=port)
+@app.after_request
+def collect_errors(response):
+    """For the checks: the page's script notes its own errors (window.pageErrors)."""
+    if request.path == "/static/app.js" and response.status_code == 200:
+        response.direct_passthrough = False
+        response.set_data(b"window.pageErrors = []; addEventListener('error', (e) => pageErrors.push(e.message)); "
+                          b"addEventListener('unhandledrejection', (e) => pageErrors.push(String(e.reason)));\n" + response.get_data())
+    return response
+
+
+app.run(port=port, threaded=True)

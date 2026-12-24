@@ -66,9 +66,15 @@ def wait(what, limit):
     return None
 
 
+def now():
+    """This moment, as the journal knows it: not by the clock, which one of the tests turns back."""
+    return re.search(r"cursor: (.*)", sh("journalctl", "-n", "0", "--show-cursor", "--no-pager")).group(1)
+
+
 def said(since):
     """The timeline since then."""
-    return sh("journalctl", "-t", "ezcam-event", "--since", f"@{since:.0f}", "-o", "cat", "--no-pager").splitlines()
+    return [x for x in sh("journalctl", "-t", "ezcam-event", "--after-cursor", since, "-o", "cat", "--no-pager").splitlines()
+            if not x.startswith("-- ")]
 
 
 def check(name, ok, detail=""):
@@ -78,8 +84,9 @@ def check(name, ok, detail=""):
 
 
 def back(name, limit=60 * SLOW):
+    t0 = now()
     took = wait(flows, limit)
-    check(f"{name}: the stream is back" + (f" after {took:.0f} s" if took else ""), took is not None, said(time.time() - limit)[-6:])
+    check(f"{name}: the stream is back" + (f" after {took:.0f} s" if took else ""), took is not None, said(t0)[-6:])
 
 
 # ---------- the ways to break it ----------
@@ -97,7 +104,7 @@ def kill():
 
 def freeze():
     """Each part of the box stops working but does not end."""
-    t0 = time.time()
+    t0 = now()
     os.kill(pid("server"), signal.SIGSTOP)
     took = wait(lambda: any("stream server no longer answers" in line for line in said(t0)), 60 * SLOW)
     check("a frozen stream server is noticed", took is not None, said(t0))
@@ -118,17 +125,16 @@ def clock():
     """The box's clock is set, as when the network time arrives after a start with a wrong clock."""
     sh("timedatectl", "set-ntp", "false")
     for step, restarts in ((3600, True), (-7200, True), (1, False), (-1, False), (3600, True)):
-        old, up = pid("stream"), time.monotonic()
+        old, up, t0 = pid("stream"), time.monotonic(), now()
         time.clock_settime(time.CLOCK_REALTIME, time.time() + step)
-        t0 = time.time()
         if restarts:
             took = wait(lambda: pid("stream") not in (0, old), 40)
-            check(f"clock set by {step} s: the stream restarts", took is not None, said(t0 - 5))
+            check(f"clock set by {step} s: the stream restarts", took is not None, said(t0))
             back(f"clock set by {step} s")
-            check("and only once", sum("clock was set" in line for line in said(t0 - 5)) == 1, said(t0 - 5))
+            check("and only once", sum("clock was set" in line for line in said(t0)) == 1, said(t0))
         else:
             time.sleep(8)
-            check(f"clock set by {step} s: the stream goes on", flows() and pid("stream") == old, said(t0 - 5))
+            check(f"clock set by {step} s: the stream goes on", flows() and pid("stream") == old, said(t0))
         while time.monotonic() - up < 20:
             time.sleep(1)
     sh("timedatectl", "set-ntp", "true")
@@ -138,7 +144,7 @@ def dark():
     """The camera stops sending pictures, as when it is switched off behind a capture stick."""
     dev = json.loads(Path("/run/ezcam/pipeline.json").read_text())["camera"]["dev"]
     drop = lambda percent: sh("v4l2-ctl", "-d", dev, "-c", f"percentage_of_dropped_buffers={percent}")      # noqa: E731
-    t0 = time.time()
+    t0 = now()
     drop(100)
     took = wait(lambda: any("Still no video" in line for line in said(t0)), 240)
     check("a camera without pictures: the box says so, then keeps quiet", took is not None, said(t0))
@@ -170,7 +176,7 @@ def full():
 def network():
     """The network cable is pulled for two minutes."""
     nic = next(p.name for p in Path("/sys/class/net").iterdir() if p.name != "lo")
-    t0, old = time.time(), pid("stream")
+    t0, old = now(), pid("stream")
     sh("ip", "link", "set", nic, "down")
     time.sleep(120)
     lines = said(t0)
@@ -183,7 +189,7 @@ def network():
 
 def services():
     """The system's own services restart under the box."""
-    t0 = time.time()
+    t0 = now()
     sh("systemctl", "restart", "systemd-journald")
     sh("systemctl", "restart", "NetworkManager")
     time.sleep(20)

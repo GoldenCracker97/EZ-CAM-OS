@@ -91,3 +91,15 @@ def test_a_stop_without_a_picture_is_said_only_in_the_details(tmp_path, monkeypa
     assert said == [("Stream stopped", "info")] and "Stream stopped" in caplog.text
     events.main(["--stream-stopped"], {"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "1"})
     assert said[-1][1] == "warning"                        # a failure is always news
+
+
+def test_a_stream_ended_on_purpose_is_no_problem(tmp_path, monkeypatch):
+    said = []
+    monkeypatch.setattr(events, "event", lambda text, level="info": said.append((text, level)))
+    monkeypatch.setattr(events, "RESTART_ASKED", tmp_path / "asked")
+    killed = {"SERVICE_RESULT": "signal", "EXIT_CODE": "killed", "EXIT_STATUS": "KILL"}
+    events.main(["--stream-stopped"], killed)
+    (tmp_path / "asked").touch()
+    events.main(["--stream-stopped"], killed)
+    events.main(["--stream-stopped"], {**killed, "SERVICE_RESULT": "timeout"})      # stuck: always worth knowing
+    assert [level for _, level in said] == ["warning", "info", "warning"]

@@ -82,6 +82,8 @@ const smallTargets = (sel) => [...document.querySelectorAll(sel)].filter((e) => 
         if (!(await p.$(`#tile-${card}`)) || await p.$eval(`#card-${card}`, (e) => e.hidden)) continue;
         await p.click(`#tile-${card}`); await p.waitForTimeout(500);
         await p.evaluate((c) => { for (const d of document.querySelectorAll(`#card-${c} details`)) d.open = true; }, card); await p.waitForTimeout(300);
+        await p.waitForFunction((c) => !/Loading…/.test(document.querySelector(`#card-${c}`).textContent), card, {timeout: 8000}).catch(() => check(`phone ${tab}/${card} has loaded`, false));
+        await p.waitForTimeout(100);
         const limit = await p.evaluate(() => {
           const pg = document.getElementById('sheet_pager');
           return (pg.hidden ? document.querySelector('.tabbar') : pg).getBoundingClientRect().top;
