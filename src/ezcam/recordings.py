@@ -175,6 +175,8 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
         if not over_cap and free >= FREE_SHARE * total:
             break
         try:
+            if not over_cap and p.stat().st_nlink > 1:
+                continue                         # the Workspace queue holds it too: deleting it here frees nothing
             if deleted_live is not None and is_live(p):
                 deleted_live.append(p.name)
             p.unlink(missing_ok=True)

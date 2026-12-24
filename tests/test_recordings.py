@@ -393,3 +393,59 @@ def test_the_storage_meter_works_before_the_first_recording(tmp_path):
     asked = []
     got = disk_usage(tmp_path / "recordings" / "camera", disk=lambda folder: asked.append(folder) or (100, 40, 60))
     assert asked == [tmp_path] and got == {"total": 100, "used": 40, "free": 60, "recordings": 0}
+
+
+# ---------- the clean-up against a simple model (v0.3.0) ----------
+
+def _case(tmp_path, seed):
+    """A folder of recordings of random age and size, some of them held by the Workspace queue as well."""
+    import random
+    rnd, now = random.Random(seed), 1_800_000_000.0
+    folder, queue = tmp_path / f"rec{seed}", tmp_path / f"queue{seed}"
+    folder.mkdir(), queue.mkdir()
+    names = []
+    for n in range(rnd.randint(0, 14)):
+        start = now - rnd.choice([600, 5 * 3600, 20 * 3600, 5 * 86400]) * rnd.random() - 700
+        name = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(start)) + f"-{n:06d}.mp4"
+        (folder / name).write_bytes(b"x" * rnd.randint(1, 9) * 1000)
+        os.utime(folder / name, (min(now - 70, start + rnd.randint(1, 600)),) * 2)
+        if rnd.random() < 0.3:
+            os.link(folder / name, queue / name)
+        names.append(name)
+    if names and rnd.random() < 0.5:                                      # one is being written
+        os.utime(folder / rnd.choice(names), (now - rnd.randint(0, 50),) * 2)
+    return rnd, now, folder, queue
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_the_clean_up_keeps_to_its_rules(tmp_path, seed):
+    rnd, now, folder, queue = _case(tmp_path, seed)
+    before = {p.name: p.stat() for p in folder.iterdir()}
+    names = sorted(before)
+    capacity = rnd.choice([30_000, 60_000, 200_000])
+
+    def disk(_folder):                                                    # a file held twice takes its space once
+        inodes = {p.stat().st_ino: p.stat().st_size for d in (folder, queue) for p in d.iterdir()}
+        return capacity, sum(inodes.values()), max(0, capacity - sum(inodes.values()))
+    keep_hours, periods = rnd.choice([0, 8, 48]), []
+    if names and rnd.random() < 0.5:
+        start = recordings._start_ts(rnd.choice(names))
+        periods = [(start - 60, start + 60)]
+    days = 7 if periods else 0
+    removed = recordings.cleanup(folder, 0, disk=disk, keep_hours=keep_hours, now=now, live_periods=periods, live_keep_days=days)
+    after = {p.name for p in folder.iterdir()}
+    gone = [n for n in names if n not in after]
+    assert removed == len(gone)
+    safe = {n for n in names if abs(now - before[n].st_mtime) < 60} | set(names[-1:])
+    assert not safe & set(gone), "it deleted the newest one, or the one being recorded"
+
+    def too_old(n):
+        live = any(recordings._start_ts(n) <= e and before[n].st_mtime >= s for s, e in periods)
+        return keep_hours and now - before[n].st_mtime > (days * 86400 if days and live else keep_hours * 3600)
+    assert {n for n in names if too_old(n)} - safe <= set(gone), "one is too old and still there"
+    for_space = [n for n in gone if not too_old(n)]
+    assert not any(before[n].st_nlink > 1 for n in for_space), "deleted for space, although the Workspace still holds it"
+    free_at_last = disk(folder)[2] >= recordings.FREE_SHARE * capacity
+    loose = [n for n in names if n not in safe and before[n].st_nlink == 1]
+    assert for_space == [n for n in loose if not too_old(n)][:len(for_space)], "not the oldest first"
+    assert free_at_last or not (set(loose) & after), "too little space, and it stopped deleting"
