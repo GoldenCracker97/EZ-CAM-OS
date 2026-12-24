@@ -56,15 +56,15 @@ async function saving(b) {
 
   p.sent.length = 0;
   await p.type('[name=web_password]', 'typedpassword');
-  await p.evaluate(() => { document.querySelector('[name=remove_web_password]').disabled = false; });      // the sample box has none
-  await p.check('[name=remove_web_password]');
+  // The sample box has no password, so the page keeps this off, again with every status update: enable and tick in one step.
+  const tickRemove = () => p.evaluate(() => { const e = document.querySelector('[name=remove_web_password]'); e.disabled = false; e.click(); });
+  await tickRemove();
   p.asked.length = 0; await p.click('#tile-box');
   const got = p.waitForEvent('download', {timeout: 4000}).then(() => true, () => false); await p.click('#backup_download');
   check('a download with unsaved changes just downloads', await got && !p.asked.length, J(p.asked));
   p.asked.length = 0; await p.reload(); await p.waitForTimeout(1800);
   check('leaving with unsaved changes asks first', p.asked.some((x) => x.startsWith('beforeunload')), J(p.asked));
-  await p.click('#tile-passwords'); await p.evaluate(() => { document.querySelector('[name=remove_web_password]').disabled = false; });
-  await p.type('[name=web_password]', 'typedpassword'); await p.check('[name=remove_web_password]'); await p.click('#savebar_save'); await p.waitForTimeout(300);
+  await p.click('#tile-passwords'); await p.type('[name=web_password]', 'typedpassword'); await tickRemove(); await p.click('#savebar_save'); await p.waitForTimeout(300);
   check('a remove tick wins over a typed password', J(p.sent) === J([{web_password: ''}]), J(p.sent));
   await p.waitForTimeout(2800); await p.click('#tile-stream'); await p.fill('[name=video_bitrate_mbps]', '7'); await p.click('#tile-sound'); p.asked.length = 0;
   await p.click('a[href="/sync"]'); await p.waitForURL('**/sync', {timeout: 5000}).catch(() => {});
