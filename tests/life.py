@@ -335,7 +335,7 @@ devices.plug_number = lambda usb_path, *_a, **_k: W.numbers.get(usb_path)
 import ezcam.camctl as camctl  # noqa: E402
 
 camctl.STORE = TMP / "data/camera-controls.json"
-from ezcam import apply, discovery, killswitch, live, network, replug, runner, workspace  # noqa: E402
+from ezcam import apply, discovery, killswitch, live, network, replug, runner, status, workspace  # noqa: E402
 from ezcam import watchdog as wd  # noqa: E402
 from ezcam.audio import CONTROL_PORT  # noqa: E402
 from ezcam.config import Config, load_saved, save_atomic, to_text  # noqa: E402
@@ -665,6 +665,39 @@ class Life:
             bad.append(f"the Be right back card: {W.card}, not {card}")
         return bad
 
+    def page(self) -> list[str]:
+        """Does the status page tell the truth?"""
+        cfg, state, cams, bad = self.cfg, read_json(P.PIPELINE_STATE, {}), W.cameras(), []
+        info = {"ready": W.ready, "bytesReceived": W.bytes, "readers": []}
+        now = status.pipeline_now(state, killswitch.is_off(), workspace.busy() is not None, W.ready)
+        s = status.summarize(cfg, now, {"source": "saved", "warnings": []}, info, None, W.mono, 12.0 if W.ready else 0.0,
+                             health=status.health_summary(read_json(P.HEALTH_STATE, {}), time.time()), outside=self.viewers())
+        shown = next((w for w in ("None", "null", "undefined", "nan") if any(w in v.split() for v in s.values() if isinstance(v, str))), None)
+        if shown:
+            bad.append(f"a text says {shown}: {[v for v in s.values() if isinstance(v, str)]}")
+        dark = W.state == "run" and W.command[W.command.index("-i") + 1] in W.dark
+        want = ("off" if killswitch.is_off() else "workspace" if workspace.busy() is not None else "no_camera" if not cams
+                else "no_signal" if dark else "streaming")
+        if s["camera_status"] != want:
+            bad.append(f"it says {s['camera_status']}, but it is {want}")
+        if s["twitch_live"] != W.twitch or s["streamlabs_connected"] != W.viewer:
+            bad.append(f"it says Twitch {s['twitch_live']}, OBS {s['streamlabs_connected']}; it is {W.twitch}, {W.viewer}")
+        corner_missing = bool(cfg.pip_camera) and want in ("streaming", "no_signal") and not state.get("pip")
+        may = {"restarted": True, "corner": corner_missing, "Restart the box to try them again": W.crashes >= 3,
+               "silent": W.mono - W.at > 55}
+        for warning in s["warnings"]:
+            if not any(ok for word, ok in may.items() if word in warning):
+                bad.append(f"a warning out of nowhere: {warning}")
+        if corner_missing and not any("corner" in w for w in s["warnings"]):
+            bad.append("the corner is empty and nothing explains it")
+        return bad
+
+    def viewers(self):
+        try:
+            return status.outside_readers()
+        except Exception:                                  # noqa: BLE001 - not what is tested here
+            return None
+
     # What must never touch a running stream.
     HARMLESS = ("viewer", "deaf", "card", "watchdog")
 
@@ -693,7 +726,7 @@ class Life:
         self.pass_time(140)
         since = W.mono
         self.pass_time(200)
-        bad = [*dict.fromkeys(W.problems), *self.wrong(since)]
+        bad = [*dict.fromkeys(W.problems), *self.wrong(since), *self.page()]
         lines = [t for t in W.said if t[0] > since]
         used_dark = W.state == "run" and W.command[W.command.index("-i") + 1] in W.dark
         if len(lines) > (6 if used_dark else 3):

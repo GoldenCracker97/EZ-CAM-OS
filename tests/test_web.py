@@ -2275,3 +2275,26 @@ def test_an_answer_from_during_the_trial_is_not_kept(client, fake):
     fake.update["accepted"] = "v1"
     client.get("/api/update")
     assert fake.update_checks == 1                               # accepted: look again now
+
+
+def test_a_stream_stopped_on_purpose_is_never_a_missing_signal(client, fake, monkeypatch):
+    # The Workspace stops the stream service, whose last note then stays as it was: the page said "No camera signal"
+    # for as long as the videos were shrinking, and that a corner camera was missing.
+    stale = {"status": "starting", "updated_at": 1.0, "encoder": "vaapi", "encoder_driver": "iHD", "camera": {
+        "id": "x", "name": "Logitech BRIO", "kind": "webcam", "width": 1920, "height": 1080, "fps": 60.0}}
+    save_atomic(fake.saved, to_text(Config(wifi_ssid="Home", pip_camera="HD Pro Webcam C920")))
+    monkeypatch.setattr(fake, "path_info", lambda: {"ready": False})
+    for off, busy, state, want in (
+            (False, {"job": "a"}, stale, "workspace"), (True, None, stale, "off"), (False, None, stale, "no_signal"),
+            (False, {"job": "a"}, {"status": "off", "camera": None}, "workspace"),     # the stop button was released meanwhile
+            (False, None, {"status": "no_camera", "camera": None}, "no_camera")):
+        monkeypatch.setattr(fake, "pipeline_state", lambda _s=state: dict(_s))
+        monkeypatch.setattr(fake, "stream_off", lambda _o=off: _o)
+        monkeypatch.setattr(fake, "workspace_busy", lambda _b=busy: _b)
+        s = client.get("/api/status").get_json()
+        assert s["camera_status"] == want, (off, busy, state)
+        assert any("corner" in w for w in s["warnings"]) is (want == "no_signal")
+    # For the second it takes to stop, there still is a picture.
+    monkeypatch.setattr(fake, "path_info", lambda: {"ready": True})
+    monkeypatch.setattr(fake, "workspace_busy", lambda: {"job": "a"})
+    assert client.get("/api/status").get_json()["camera_status"] == "streaming"

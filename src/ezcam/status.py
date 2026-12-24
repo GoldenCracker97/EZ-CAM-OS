@@ -128,6 +128,13 @@ def security_notes(cfg: Config) -> list[str]:
     return notes
 
 
+def pipeline_now(pipeline: dict, off: bool, busy: bool, ready: bool) -> dict:
+    """The stream service's last note, or that the stream was stopped on purpose. The Workspace stops
+    the service itself, and the kill switch is faster than it: its last note is old news then."""
+    stopped = "off" if off else "workspace" if busy else None
+    return dict(pipeline, status=stopped, camera=None) if stopped and not ready else pipeline
+
+
 def summarize(cfg: Config, pipeline: dict, config_state: dict, path_info: dict | None,
               wifi: dict | None, uptime_s: float, bitrate: float | None, health: dict | None = None,
               wired: dict | None = None, outside: list | None = None) -> dict:

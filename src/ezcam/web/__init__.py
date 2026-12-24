@@ -38,7 +38,7 @@ from ..redact import redact_chunks, redactor
 from ..report import ROWS as REPORT_ROWS, format_report
 from ..mediamtx import srt_address, srt_off_reason, stream_address
 from ..network import HOTSPOT_ADDRESS
-from ..status import bitrate_mbps, health_summary, summarize
+from ..status import bitrate_mbps, health_summary, pipeline_now, summarize
 from .serving import low_priority
 from ..update import BUSY_PHASES, NOT_READY, ON_TRIAL, busy as update_busy
 
@@ -300,11 +300,13 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
         info = system.path_info()
         cfg = config()
         readers = system.outside_readers()
-        out = summarize(cfg, system.pipeline_state(), system.config_state(), info,
+        off, busy = system.stream_off(), system.workspace_busy()
+        pipeline = pipeline_now(system.pipeline_state(), off, busy is not None, bool((info or {}).get("ready")))
+        out = summarize(cfg, pipeline, system.config_state(), info,
                         system.wifi_status(), system.uptime_s(), bitrate_now((info or {}).get("bytesReceived")),
                         health=health_summary(system.health_state(), time.time()), wired=system.wired_status(), outside=readers)
         out["version"] = system.version()
-        out["workspace"] = system.workspace_busy()
+        out["workspace"], out["stream_off"] = busy, off
         live = system.live_state() or {}
         outside = readers or []
         on = bool(live.get("on")) and cfg.live_detection != "off"
@@ -314,9 +316,6 @@ def create_app(system, guard: PasswordGuard | None = None) -> Flask:
                        "streamlabs_computer": cfg.streamlabs_address or (outside[0].get("address") if outside else None)}
         out["setup"] = {"camera": bool(out["camera_name"]), "network": bool(out["wifi"] or system.wired_status()),
                         "viewer": bool(outside) or system.viewer_seen(), "password": bool(cfg.web_password)}
-        out["stream_off"] = system.stream_off()
-        if out["stream_off"] and out["camera_status"] != "streaming":     # before the stream service says so itself
-            out.update(camera_status="off", camera_label="Stream stopped")
         out["recording_now"] = light = recording_now(cfg, out["camera_status"] == "streaming", bool(outside),
                                                      bool(live.get("on")) if on_known(cfg, live) else None)
         if light["problem"]:
