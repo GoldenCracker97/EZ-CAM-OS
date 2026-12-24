@@ -6,6 +6,7 @@ after the box is healthy; otherwise the boot loader goes back to the old one.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import http.client
 import json
@@ -412,8 +413,50 @@ def _fail(message: str) -> int:
     return 1
 
 
+def _esp_turn(env, limit_s: float = 300):
+    """Wait until no other program of the box has the boot partition open (an install writes for
+    minutes). Returns the held lock file, or None when it stays busy."""
+    path = ESP_MOUNT.with_name("esp.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock, end = open(path, "w"), time.monotonic() + limit_s
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                lock.close()
+                return None
+            env.sleep(1)
+
+
 def _open_esp(env, device: str, write: bool):
-    """Open the boot partition. Returns (folder, close) or None.
+    """Open the boot partition, one program at a time: the look for updates closed it while a new
+    version was being accepted, which then failed. Returns (folder, close) or None."""
+    lock = _esp_turn(env)
+    if lock is None:
+        log.warning("The boot partition %s is in use by another program", device)
+        return None
+    opened = None
+    try:
+        opened = _mount_esp(env, device, write)
+    finally:
+        if opened is None:
+            lock.close()
+    if opened is None:
+        return None
+    folder, close_it = opened
+
+    def close():
+        try:
+            close_it()
+        finally:
+            lock.close()
+    return folder, close
+
+
+def _mount_esp(env, device: str, write: bool):
+    """Returns (folder, close) or None.
 
     The system may already have it mounted; a second mount of the same partition
     fails when one is read-only and the other is not, so an existing mount is used.
@@ -666,7 +709,11 @@ def bless(env) -> int:
             return 1
         env.sleep(5)
         waited += 5
-    opened = _open_esp(env, esp, write=True)
+    for _ in range(4):
+        opened = _open_esp(env, esp, write=True)
+        if opened is not None:
+            break
+        env.sleep(5)
     if opened is None:
         event(f"Version {booted} is healthy but could not be marked as accepted", "error")
         return 1

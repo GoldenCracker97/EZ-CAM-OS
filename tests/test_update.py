@@ -745,3 +745,54 @@ def test_health_check_takes_a_broken_answer_as_not_healthy_yet(monkeypatch):
         raise http.client.BadStatusLine("?")
     monkeypatch.setattr(update.urllib.request, "urlopen", broken)
     assert update.Env().healthy() is False
+
+
+# ---------- one at a time on the boot partition (v0.3.0) ----------
+
+def test_the_boot_partition_is_open_for_one_program_at_a_time(env):
+    # Seen in a VM: the look for updates closed it just as a new version was to be accepted.
+    import fcntl
+    first = update._open_esp(env, "/dev/sda1", write=False)
+    assert first is not None
+    other = open(update.ESP_MOUNT.with_name("esp.lock"), "w")
+    with pytest.raises(BlockingIOError):
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    first[1]()
+    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)                 # closed again: free for the next
+    waits = []
+
+    def sleep(seconds):                                               # the other program is done after a while
+        waits.append(seconds)
+        if len(waits) == 3:
+            other.close()
+    env.sleep = sleep
+    folder, close = update._open_esp(env, "/dev/sda1", write=True)
+    assert len(waits) == 3 and list_ukis(folder)
+    close()
+
+
+def test_a_boot_partition_that_stays_busy_is_given_up_at_last(env, monkeypatch):
+    import fcntl
+    update.ESP_MOUNT.parent.mkdir(parents=True, exist_ok=True)
+    other = open(update.ESP_MOUNT.with_name("esp.lock"), "w")
+    fcntl.flock(other, fcntl.LOCK_EX)
+    clock = [0.0]
+    monkeypatch.setattr(update.time, "monotonic", lambda: clock[0])
+    env.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+    assert update._open_esp(env, "/dev/sda1", write=False) is None and 60 <= clock[0] <= 600
+
+
+def test_accepting_a_version_tries_again_when_the_boot_partition_is_not_writable(env):
+    shutil.rmtree(env.esp_dir)
+    env.esp_dir = esp(env.tmp, "ezcam_v0.1.3+2-1.efi")
+    env.mounter = FakeMounter({"/dev/sda1": env.esp_dir})
+    real, refused = env.mounter.mount, []
+
+    def mount(device, target, readonly):
+        if not readonly and len(refused) < 3:
+            refused.append(1)
+            return False
+        return real(device, target, readonly)
+    env.mounter.mount = mount
+    assert update.bless(env) == 0 and len(refused) == 3
+    assert [u.tries_left for u in list_ukis(env.esp_dir)] == [None]
