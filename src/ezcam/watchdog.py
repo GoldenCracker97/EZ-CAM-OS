@@ -144,9 +144,11 @@ class LateVideo:
     look like failing decoding, was not to blame."""
 
     LATE_S = 10
+    AGAIN_S = 3600             # not more often: a chip that really can't would be tried for ever
 
     def __init__(self):
         self.stream, self.since, self.shown = None, 0.0, True
+        self.excused_at: float | None = None
 
     def update(self, now: float, stream, flows: bool) -> bool:
         if stream != self.stream:
@@ -154,7 +156,7 @@ class LateVideo:
         if self.shown or not flows:
             return False
         self.shown = True
-        return now - self.since >= self.LATE_S
+        return now - self.since >= self.LATE_S and (self.excused_at is None or now - self.excused_at > self.AGAIN_S)
 
 
 class ServerWatch:
@@ -893,6 +895,7 @@ def _loop_once(safe, detector, reporter, listener, viewers, devices, guard, code
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])
     if late is not None and late.update(time.monotonic(), state.get("updated_at"), no_video.flows) \
             and camera is not None and not paused and clear_guards():
+        late.excused_at = time.monotonic()
         event("It was the camera: hardware decoding, the second camera, logo and Be Right Back card are back on")
         mark_restart_asked()
         subprocess.run(["systemctl", "--no-block", "restart", "ezcam-pipeline.service"])

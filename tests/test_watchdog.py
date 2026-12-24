@@ -1070,15 +1070,25 @@ def test_a_picture_long_after_the_start_means_that_the_camera_was_off(monkeypatc
     assert not late.update(60, "a", True)
     assert not late.update(100, "b", False) and late.update(112, "b", True)                      # the camera was just switched on
     assert not late.update(114, "b", True)                                                       # said once
+    # Where the graphics chip really can't, and pictures always come late, this must not go round in circles.
+    late.excused_at = 112
+    late.update(200, "c", False)
+    assert not late.update(220, "c", True)
+    late.update(4000, "d", False)
+    assert late.update(4020, "d", True)
 
     import ezcam.watchdog as wd
 
     class Late:
+        excused_at = None
+
         def update(self, *_a):
             return True
     for was_off in (True, False):
         monkeypatch.setattr(wd, "clear_guards", lambda: was_off)
-        ran, said = _pass(monkeypatch, tmp_path, late=Late())
+        late = Late()
+        ran, said = _pass(monkeypatch, tmp_path, late=late)
         assert (RESTART_STREAM in ran) is was_off and any("It was the camera" in s for s in said) is was_off
+        assert (late.excused_at is not None) is was_off
     monkeypatch.setattr(wd, "clear_guards", lambda: True)
     assert _pass(monkeypatch, tmp_path, late=Late(), stream_is_off=True)[0] == []

@@ -621,7 +621,8 @@ class Life:
         elif corner and not W.device_there(corner.dev):
             bad.append("the corner camera was plugged in again since")
         off = state.get("extras_off") or read_json(P.HWDECODE_STATE, {}).get("off") or not _encoder().mjpeg_hw_decode
-        if off and W.crashes < 3:
+        excused = self.watchdog.more["late"].excused_at               # once an hour; then at the next ordinary start
+        if off and W.crashes < 3 and not (excused and W.mono - excused < 3700):
             bad.append("extras or hardware decoding stay switched off")
         elif off:                                      # rightly: then there is no corner and no card to check
             return bad
