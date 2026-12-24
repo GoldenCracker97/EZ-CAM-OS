@@ -1036,3 +1036,28 @@ def test_the_loop_checks_what_was_pressed(monkeypatch, tmp_path):
     n = len(sent)
     _pass(monkeypatch, tmp_path, controls=c, state={"extras": {"brb": True}}, fetch_path_info={"bytesReceived": 0, "ready": False})
     assert len(sent) == n
+
+
+def test_one_unanswered_question_does_not_cut_the_broadcast_to_twitch(monkeypatch, tmp_path):
+    # Found by tests/life.py: the stream server was busy for a moment, and viewers on Twitch lost the picture.
+    from ezcam.config import Config
+    from ezcam.watchdog import TwitchRunner
+    ran = []
+    t = TwitchRunner(run=lambda args, **k: ran.append(args[2]), restarts=lambda: 0)
+    cfg = Config(twitch_mode="always", twitch_stream_key="live_1")
+    t.update(0, cfg, False, None, {})                      # nothing known yet: not live
+    assert ran == []
+    t.update(2, cfg, False, True, {})
+    t.update(4, cfg, False, None, {})                      # no answer: no news
+    assert ran == ["start"] and t.live
+    t.update(6, cfg, False, False, {})                     # an answer: there is no stream
+    t.update(8, cfg, False, None, {})
+    assert ran == ["start", "stop"] and not t.live
+
+    seen = []
+    import ezcam.watchdog as wd
+    monkeypatch.setattr(wd.TwitchRunner, "update", lambda self, now, cfg, viewer, streaming, *a, **k: seen.append(streaming))
+    _pass(monkeypatch, tmp_path)
+    _pass(monkeypatch, tmp_path, fetch_path_info=None)
+    _pass(monkeypatch, tmp_path, fetch_path_info=None, stream_is_off=True)          # the stop button: that is known
+    assert seen == [True, None, False]
