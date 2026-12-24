@@ -2049,3 +2049,31 @@ def test_an_update_that_was_killed_does_not_stay_on_the_page(client, fake):
     fake.update.update(phase="downloading", percent=40, pid=2 ** 22 + 12345, can_install=True, available=True)
     u = client.get("/api/update").get_json()
     assert u["phase"] == "error" and "try again" in u["message"]
+
+
+def test_the_page_checks_itself_for_the_hang_protection(monkeypatch):
+    import io
+    import urllib.error
+
+    from ezcam.web import __main__ as page
+
+    def answer(outcome):
+        def opener(*a, **k):
+            if isinstance(outcome, Exception):
+                raise outcome
+            return io.BytesIO(b"ok")
+        monkeypatch.setattr(page.urllib.request, "urlopen", opener)
+        return page.answers()
+    assert answer(None) is True
+    assert answer(urllib.error.HTTPError("u", 401, "Password required", {}, None)) is True
+    assert answer(TimeoutError()) is False and answer(page.http.client.BadStatusLine("?")) is False
+    pings = []
+    monkeypatch.setattr(page, "ping", lambda: pings.append(1))
+
+    def nap(s):
+        raise SystemExit
+    monkeypatch.setattr(page.time, "sleep", nap)
+    for works in (True, False):
+        with pytest.raises(SystemExit):
+            page.keep_alive(check=lambda: works)
+    assert pings == [1]

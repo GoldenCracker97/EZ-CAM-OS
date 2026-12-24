@@ -8,6 +8,8 @@ StartLimitIntervalSec=0
 ExecStart=/usr/bin/python3 -m ezcam.web
 Restart=always
 RestartSec=2
+# Restarted when it hangs: it says every few seconds that it works (ezcam.alive).
+WatchdogSec=90
 # Least privilege: the page runs as its own user. It reads the settings and recordings through the
 # ezcam-data group and the logs through systemd-journal, uses the camera controls (video) and the
 # graphics chip (render: the lip-sync test), writes only the two folders below, and asks the

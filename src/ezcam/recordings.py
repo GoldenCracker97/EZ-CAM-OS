@@ -57,7 +57,10 @@ def list_recordings(folder: Path = RECORDINGS_DIR, now: float | None = None, per
     out = []
     files = _files(folder)
     for i, p in enumerate(files):
-        st = p.stat()
+        try:
+            st = p.stat()
+        except OSError:                              # deleted while this list is made
+            continue
         y, mo, d, h, mi, s = _NAME.match(p.name).groups()[:6]
         start_ts = _start_ts(p.name)
         out.append({"name": p.name, "start": f"{y}-{mo}-{d} {h}:{mi}:{s}", "size": st.st_size,
@@ -139,10 +142,18 @@ def cleanup(folder: Path = RECORDINGS_DIR, max_gb: int = 0, disk=shutil.disk_usa
             now: float | None = None, live_periods=(), live_keep_days: int = 0, deleted_live: list | None = None) -> int:
     """Delete recordings older than keep_hours (those made while you were live: older than
     live_keep_days), then the oldest until they fit `max_gb` (0: no cap) and a tenth of the
-    partition is free; space wins over live. Never the newest file, which may still be written.
+    partition is free; space wins over live. Never the newest file, nor one written to just now:
+    after the clock was set right, the one being recorded can have an old name.
     Returns how many; names of live recordings deleted for space go into `deleted_live`."""
     now = time.time() if now is None else now
-    files = _files(folder)[:-1]
+
+    def being_written(p: Path) -> bool:
+        try:
+            return abs(now - p.stat().st_mtime) < 60
+        except OSError:
+            return False
+
+    files = [p for p in _files(folder)[:-1] if not being_written(p)]
     removed = 0
 
     def is_live(p: Path) -> bool:

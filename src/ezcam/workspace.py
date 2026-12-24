@@ -232,7 +232,7 @@ def _settings_text(s: dict) -> str:
     return f"{name}, {s['resolution']} {'HEVC' if s['codec'] == 'hevc' else 'H.264'}, {float(s['mbps']):g} Mbps"
 
 
-def _duration(seconds: float) -> str:
+def duration(seconds: float) -> str:
     h, m = divmod(round(seconds / 60), 60)
     return f"{h} h {m:02d} m" if h else f"{m} m"
 
@@ -336,10 +336,16 @@ def run_queue(env) -> int:
                 size = (saved / name).stat().st_size
                 _update(env.queue, job["id"], state="done", percent=100, left_s=0, size=size)
                 _save_speed(env, "shrink" if shrink else "join", seconds / elapsed)
-                env.event(f"Workspace: {_label(job)} done: {name} ({size / 1e9:.1f} GB, {_duration(elapsed)})")
+                env.event(f"Workspace: {_label(job)} done: {name} ({size / 1e9:.1f} GB, {duration(elapsed)})")
                 if job.get("delete_originals"):
-                    for p in job["pieces"]:
-                        (Path(env.recordings_dir) / p).unlink(missing_ok=True)
+                    # FFmpeg also reports success when a piece could not be read and the rest is missing.
+                    got = env.seconds_of(saved / name)
+                    if got is not None and got >= seconds - max(5, seconds * 0.01):
+                        for p in job["pieces"]:
+                            (Path(env.recordings_dir) / p).unlink(missing_ok=True)
+                    else:
+                        env.event(f"Workspace: {name} is shorter than expected, so the original recordings were kept. "
+                                  "Check it before deleting them", "warning")
                 remove_links(env.sources_root, job["id"])
             else:
                 part.unlink(missing_ok=True)
@@ -395,6 +401,15 @@ class RealEnv:
             except (OSError, ValueError, IndexError, subprocess.SubprocessError):
                 pass
         return 1080
+
+    def seconds_of(self, path: Path) -> float | None:
+        """How long a video is, or None when it can't be told."""
+        try:
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                                 capture_output=True, text=True, errors="replace", timeout=60).stdout.strip()
+            return float(out.splitlines()[0])
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return None
 
     def now(self) -> float:
         return time.monotonic()

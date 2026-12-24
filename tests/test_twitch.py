@@ -142,3 +142,9 @@ def test_backup_unchanged_with_detection_off():
     c2.decide(0, guard_off, True, True, live=False)
     c2.decide(400, guard_off, True, True, live=False)
     assert c2.decide(410, guard_off, False, True, live=False) is True     # the switch is off: today's rule
+
+
+def test_a_stalled_connection_to_twitch_is_given_up_after_seconds():
+    cmd = build_twitch_command(Config(twitch_stream_key="live_1_x"), EncoderChoice("vaapi", "iHD", True), 60.0)
+    assert int(cmd[cmd.index("-rw_timeout") + 1]) == 5_000_000
+    assert cmd.index("-rw_timeout") > cmd.index("-i")                  # the way out, not the box's own stream

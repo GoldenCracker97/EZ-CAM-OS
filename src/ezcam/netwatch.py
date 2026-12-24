@@ -7,6 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .alive import ping
 from .events import event
 from .config import load_saved
 from .network import (
@@ -113,6 +114,7 @@ def main() -> int:
     sync_connections(_out(DEVICES), bool(load_saved(SAVED_CONFIG).config.wifi_ssid))
     watch = NetWatch()
     while True:
+        ping()                                       # WatchdogSec in the unit: restarted when it hangs
         watch.step()
         time.sleep(INTERVAL_S)
 

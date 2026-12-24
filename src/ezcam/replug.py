@@ -12,6 +12,7 @@ from .apply import mark_restart_asked
 from .config import Config, load_saved
 from .devices import Camera, Mic, choose_audio, list_cameras, list_mics, mic_id, plug_number, select_camera
 from .paths import PIPELINE_STATE, SAVED_CONFIG
+from .runner import second_camera
 from .state import read_json
 
 log = logging.getLogger("ezcam.replug")
@@ -36,8 +37,9 @@ def reason(state: dict, cfg: Config, cameras: list[Camera], mics: list[Mic], plu
         return "another microphone is to be used" if audio.mic else "the microphone is gone"
     if audio.mic and plugged(audio.mic.usb_path) != heard.get("plug"):
         return "the microphone was plugged in again"
-    second = cfg.pip_camera.lower()
-    if second and (state.get("extras") or {}).get("pip") != any(c.name.lower() == second and c.id != camera.id for c in cameras):
+    second = second_camera(cfg, camera, cameras)
+    now, seen = [second.id, plugged(second.usb_path)] if second else None, state.get("pip_seen")
+    if now != seen and (now or state.get("pip")):     # one that was left out of the stream may go unnoticed
         return "the second camera changed"
     return None
 

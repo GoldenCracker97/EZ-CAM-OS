@@ -561,3 +561,58 @@ def test_runner_waits_while_workspace_busy(monkeypatch, tmp_path):
     with pytest.raises(StopLoop):
         runner.main()
     assert read_json(tmp_path / "pipeline.json", {})["status"] == "workspace"
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def qm_both_sizes(dev):
+    return [Mode("MJPG", 1920, 1080, 30.0), Mode("MJPG", 1280, 720, 30.0)], False
+
+
+def _pip_plan(extras=True, modes=qm_both_sizes):
+    return plan_pipeline(Config(pip_camera=WEBCAM.name), [CAMLINK, WEBCAM], [], modes, VAAPI, want_extras=extras)
+
+
+def test_plan_notes_which_second_camera_it_saw():
+    p = _pip_plan()
+    assert p.state["pip"]["name"] == WEBCAM.name and p.state["pip_seen"][0] == WEBCAM.id
+    assert p.state["pip"].items() >= {"id": WEBCAM.id, "dev": WEBCAM.dev, "kind": "webcam"}.items()
+    off = _pip_plan(extras=False)                        # switched off after failures: seen, but not in the stream
+    assert "pip" not in off.state and off.state["pip_seen"][0] == WEBCAM.id
+    gone = plan_pipeline(Config(pip_camera=WEBCAM.name), [CAMLINK], [], qm_camlink, VAAPI, want_extras=True)
+    assert gone.state["pip_seen"] is None
+
+
+def test_the_second_camera_keeps_its_frame_rate_in_dim_light_too(monkeypatch, tmp_path):
+    # From a real box: a C920 in the corner ran at 24 of 30 fps in the evening, and without its saved picture settings.
+    held, applied = [], []
+    monkeypatch.setattr(runner, "PIPELINE_STATE", tmp_path / "pipeline.json")
+    monkeypatch.setattr(runner, "SAVED_CONFIG", tmp_path / "ezcam.conf")
+    (tmp_path / "ezcam.conf").write_text(f"wifi_ssid = Home\npip_camera = {WEBCAM.name}\n")
+    monkeypatch.setattr(runner, "list_cameras", lambda: [CAMLINK, WEBCAM])
+    monkeypatch.setattr(runner, "list_mics", lambda: [])
+    monkeypatch.setattr(runner, "query_modes", qm_both_sizes)
+    monkeypatch.setattr(runner, "_encoder", lambda: VAAPI)
+    monkeypatch.setattr(runner, "hold_frame_rate", lambda dev: held.append(dev))
+    monkeypatch.setattr(runner, "apply_saved", lambda dev, key: applied.append((dev, key)) or 0)
+
+    def stop(*a):
+        raise StopLoop
+    monkeypatch.setattr(runner.os, "execvp", stop)
+    with pytest.raises(StopLoop):
+        runner.main()
+    assert held == ["/dev/video2"]                      # the Cam Link has no such control
+    assert applied == [("/dev/video0", "0fd9:0066"), ("/dev/video2", "046d:085e")]
+
+
+def test_a_clock_set_right_after_power_on_is_no_quick_failure(monkeypatch, tmp_path):
+    # The network time arrives after the stream started: with the wall clock, hours of streaming looked like seconds.
+    wall, up = [1_000_000.0], [100.0]
+    monkeypatch.setattr(runner.time, "time", lambda: wall[0])
+    monkeypatch.setattr(runner.time, "monotonic", lambda: up[0])
+    state, cache = tmp_path / "hw.json", tmp_path / "enc.json"
+    for _ in range(4):
+        runner.note_stream_start(True, path=state)
+        wall[0] -= 3600
+        up[0] += 3600
+        assert runner.guard_hw_decode(HWDEC, path=state, cache=cache).mjpeg_hw_decode is True

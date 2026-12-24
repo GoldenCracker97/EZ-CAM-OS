@@ -7,6 +7,7 @@ as if live detection were off.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 import urllib.error
@@ -17,6 +18,7 @@ from . import wsclient
 from .paths import RUN_DIR, SAVED_CONFIG
 from .state import read_json, write_json_atomic
 
+log = logging.getLogger("ezcam.live")
 LIVE_STATE = RUN_DIR / "live.json"
 LIVE_PERIODS = SAVED_CONFIG.parent / "live-periods.json"
 PERIODS_KEEP_S = 90 * 86400
@@ -105,6 +107,8 @@ class StreamlabsLive:
         self.thread: threading.Thread | None = None
 
     def state(self, now: float) -> tuple[bool | None, str | None]:
+        """now is ignored: a lost connection is timed with this checker's own clock."""
+        now = self.clock()
         if self.refused:
             return None, "Streamlabs refused the token"
         if self.connected and self.status is not None:
@@ -137,6 +141,8 @@ class StreamlabsLive:
                     msg = json.loads(raw)
                 except ValueError:
                     continue
+                if not isinstance(msg, dict):
+                    continue
                 if msg.get("id") == 1:
                     if "error" in msg:
                         self.refused = True
@@ -159,6 +165,14 @@ class StreamlabsLive:
             self.connected = False
 
     def _run(self) -> None:
+        while not self.stopped.is_set():
+            try:
+                self._follow()
+            except Exception:                        # noqa: BLE001 - whatever came: try again, never stop following
+                log.exception("Following Streamlabs failed; trying again")
+                self.stopped.wait(30)
+
+    def _follow(self) -> None:
         wait = 5.0
         while not self.stopped.is_set():
             address = self.address_fn()
@@ -195,14 +209,11 @@ class StreamlabsLive:
 # ---------- live status and live periods ----------
 
 def load_periods(path) -> list[tuple[float, float | None]]:
-    data = read_json(path, {})
-    return [(p[0], p[1]) for p in data.get("periods") or []
+    """The kept times you were live; whatever is damaged is left out."""
+    found = read_json(path, {}).get("periods")
+    return [(p[0], p[1]) for p in (found if isinstance(found, list) else [])
             if isinstance(p, list) and len(p) == 2 and isinstance(p[0], (int, float))
             and (p[1] is None or isinstance(p[1], (int, float)))]
-
-
-def overlaps_live(start: float, end: float, periods) -> bool:
-    return any(start <= (e if e is not None else float("inf")) and end >= s for s, e in periods)
 
 
 def _dur(seconds: float) -> str:
@@ -221,10 +232,10 @@ class LiveTracker:
         self.problem = None
         self.source = "off"
         self.seen_written = None              # when open_seen last reached the drive
-        data = read_json(self.periods_path, {})
-        periods = [list(p) for p in (data.get("periods") or [])]
+        periods = self._periods()
         if periods and periods[-1][1] is None:          # the box restarted while you were live
-            periods[-1][1] = data.get("open_seen", periods[-1][0])
+            seen = read_json(self.periods_path, {}).get("open_seen")
+            periods[-1][1] = seen if isinstance(seen, (int, float)) else periods[-1][0]
             self._save_periods(periods, None)
 
     def _save_periods(self, periods: list, open_seen) -> None:
@@ -241,7 +252,7 @@ class LiveTracker:
             self.seen_written = now
 
     def _periods(self) -> list:
-        return [list(p) for p in (read_json(self.periods_path, {}).get("periods") or [])]
+        return [list(p) for p in load_periods(self.periods_path)]
 
     def _write_state(self) -> None:
         write_json_atomic(self.state_path, {"on": self.on, "since": self.since, "source": self.source,
@@ -305,7 +316,11 @@ class TwitchThread:
 
     def _run(self) -> None:
         while not self.stopped.is_set():
-            self.answer = self.twitch.check(time.monotonic())
+            try:
+                self.answer = self.twitch.check(time.monotonic())
+            except Exception:                        # noqa: BLE001 - an odd answer must not end the checking
+                log.exception("Asking Twitch failed; trying again")
+                self.answer = None, TWITCH_UNREACHABLE
             self.stopped.wait(5)
 
     def start(self) -> None:

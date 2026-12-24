@@ -25,8 +25,8 @@ from .mediamtx import publish_url
 from .killswitch import is_off as stream_is_off
 from .workspace import busy as workspace_busy
 from .modes import Mode, choose_mode, parse_formats, parse_interlaced
-from .paths import (BRB_STATE, DEVICES_IN_USE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, OVERLAYS_DIR,
-                    PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
+from .paths import (BRB_STATE, DEVICES_IN_USE, ENCODER_CACHE, ENCODER_KEPT, EXTRAS_STATE, RESTART_ASKED, FPS_LIMIT, HEVC_SLOW, HWDECODE_STATE, NO_VIDEO,
+                    OVERLAYS_DIR, PIPELINE_STATE, RENDER_NODE, SAVED_CONFIG)
 from .pipeline import build_ffmpeg_command
 from .state import read_json, write_json_atomic
 
@@ -118,9 +118,13 @@ def plan_pipeline(
         state["decoder"] = "hardware" if enc.kind == "vaapi" and enc.mjpeg_hw_decode else "processor"
     extras = extras_for(cfg, camera, cameras, query_modes, enc, brb_on=brb_on) if want_extras else Extras()
     state["extras"] = {"pip": bool(extras.pip_dev), "logo": bool(extras.logo_path), "brb": bool(extras.brb_path)}
-    if extras.pip_dev and extras.pip_mode:
+    second = second_camera(cfg, camera, cameras)
+    # Noted even when it isn't in the stream (see replug.reason): no use restarting for it again.
+    state["pip_seen"] = [second.id, plug_number(second.usb_path)] if second else None
+    if second and extras.pip_dev and extras.pip_mode:
         m = extras.pip_mode
-        state["pip"] = {"name": extras.pip_name, "width": m.width, "height": m.height, "fps": m.fps}
+        state["pip"] = {"id": second.id, "name": second.name, "kind": second.kind, "dev": second.dev,
+                        "width": m.width, "height": m.height, "fps": m.fps}
     cmd = build_ffmpeg_command(camera.dev, mode, interlaced, audio, enc, cfg.video_bitrate_mbps,
                                url=publish_url(cfg), audio_delay_ms=delay, codec=state["codec"],
                                audio_filter=audio_filter(cfg), extras=extras)
@@ -196,21 +200,26 @@ QUICK_FAIL_S = 30        # a stream that stops sooner than this counts as a fail
 QUICK_FAILS_ALLOWED = 3
 
 
+def second_camera(cfg: Config, camera: Camera, cameras: list[Camera]) -> Camera | None:
+    """The camera for the corner picture, if one is chosen and connected."""
+    wanted = cfg.pip_camera.lower()
+    return next((c for c in cameras if c.name.lower() == wanted and c.dev != camera.dev), None) if wanted else None
+
+
 def extras_for(cfg: Config, camera: Camera, cameras: list[Camera], query_modes, enc: EncoderChoice,
                overlays: Path | None = None, brb_on: bool = False) -> Extras:
     """The picture's extras from the settings: a second camera, the logo and the BRB card."""
     overlays = OVERLAYS_DIR if overlays is None else overlays
     pip = {}
-    if cfg.pip_camera:
-        other = next((c for c in cameras if c.name.lower() == cfg.pip_camera.lower() and c.dev != camera.dev), None)
-        if other is not None:
-            modes, _ = query_modes(other.dev)
-            # A corner picture needs no more than 720p at 30 fps: less USB and less decoding.
-            mode = choose_mode([m for m in modes if m.width <= 1280 and m.height <= 720], 30)
-            if mode is not None:
-                pip = {"pip_dev": other.dev, "pip_name": other.name, "pip_mode": mode, "pip_corner": cfg.pip_corner,
-                       "pip_size_pct": cfg.pip_size_pct,
-                       "pip_hw_decode": enc.kind == "vaapi" and enc.mjpeg_hw_decode and mode.pixfmt == "MJPG"}
+    other = second_camera(cfg, camera, cameras)
+    if other is not None:
+        modes, _ = query_modes(other.dev)
+        # A corner picture needs no more than 720p at 30 fps: less USB and less decoding.
+        mode = choose_mode([m for m in modes if m.width <= 1280 and m.height <= 720], 30)
+        if mode is not None:
+            pip = {"pip_dev": other.dev, "pip_name": other.name, "pip_mode": mode, "pip_corner": cfg.pip_corner,
+                   "pip_size_pct": cfg.pip_size_pct,
+                   "pip_hw_decode": enc.kind == "vaapi" and enc.mjpeg_hw_decode and mode.pixfmt == "MJPG"}
     logo = {}
     logo_path = overlays / "logo.png"
     if cfg.logo_enabled and png_size(logo_path):
@@ -226,7 +235,7 @@ def extras_for(cfg: Config, camera: Camera, cameras: list[Camera], query_modes, 
 def note_extras_start(used: bool, now: float | None = None, path=None) -> None:
     path = EXTRAS_STATE if path is None else path
     state = read_json(path, {})
-    state["last_start"] = (time.time() if now is None else now) if used else None
+    state["last_start"] = (time.monotonic() if now is None else now) if used else None
     write_json_atomic(path, state)
 
 
@@ -243,7 +252,8 @@ def restart_was_asked() -> bool:
 
 def _quick_fails(state: dict, now: float, deliberate: bool) -> int:
     """A stream that stopped within QUICK_FAIL_S of starting counts as a failed start, unless it
-    was restarted on purpose; then the count stays as it was."""
+    was restarted on purpose; then the count stays as it was. Times are seconds since power-on, not
+    the clock's: that may be set right while the stream already runs."""
     last, fails = state.get("last_start"), state.get("quick_fails", 0)
     if deliberate:
         return fails
@@ -256,7 +266,7 @@ def guard_extras(wanted: bool, now: float | None = None, path=None, deliberate: 
     if not wanted:
         return False
     path = EXTRAS_STATE if path is None else path
-    now = time.time() if now is None else now
+    now = time.monotonic() if now is None else now
     state = read_json(path, {})
     if state.get("off"):
         return False
@@ -273,7 +283,7 @@ def note_stream_start(hw_decode: bool, now: float | None = None, path=None) -> N
     """Remember when a stream with hardware JPEG decoding started (see guard_hw_decode)."""
     path = HWDECODE_STATE if path is None else path
     state = read_json(path, {})
-    state["last_start"] = (time.time() if now is None else now) if hw_decode else None
+    state["last_start"] = (time.monotonic() if now is None else now) if hw_decode else None
     write_json_atomic(path, state)
 
 
@@ -289,7 +299,7 @@ def guard_hw_decode(enc: EncoderChoice, now: float | None = None, path=None, cac
         return enc
     path = HWDECODE_STATE if path is None else path
     cache = ENCODER_CACHE if cache is None else cache
-    now = time.time() if now is None else now
+    now = time.monotonic() if now is None else now
     state = read_json(path, {})
     fails = _quick_fails(state, now, deliberate)
     write_json_atomic(path, {"quick_fails": fails, "last_start": None})
@@ -313,6 +323,15 @@ def start_line(state: dict, enc: EncoderChoice) -> str:
             f"({cam['pixfmt']}); sound: {sound}; encoder: {'hardware' if enc.kind == 'vaapi' else 'software'}"
             + (f"; JPEG decoding: {'hardware' if enc.kind == 'vaapi' and enc.mjpeg_hw_decode else 'processor'}"
                if cam["pixfmt"] == "MJPG" else ""))
+
+
+def _say(line: str) -> None:
+    """On the timeline; only in the details while the stream is tried again and again without a
+    picture (watchdog.NoVideo): a camera switched off for the night filled it with thousands of lines."""
+    if NO_VIDEO.exists():
+        log.info(line)
+    else:
+        event(line)
 
 
 def waiting_line(state: dict) -> str:
@@ -358,11 +377,12 @@ def main() -> int:
                 os.environ["LIBVA_DRIVER_NAME"] = enc.driver
             camera = plan.state["camera"]
             write_json_atomic(DEVICES_IN_USE, {"camera": camera["id"], "mic": plan.state["audio"]["id"]})
-            if camera.get("kind") == "webcam" and hold_frame_rate(camera["dev"]):
-                event(f"{camera['name']} set to keep its frame rate in dim light")
-            if apply_saved(camera["dev"], camera_key(camera)):
-                log.info("%s: saved picture settings applied", camera["name"])
-            event(start_line(plan.state, enc))
+            for cam in filter(None, (camera, plan.state.get("pip"))):          # and the one in the corner
+                if cam.get("kind") == "webcam" and hold_frame_rate(cam["dev"]):
+                    _say(f"{cam['name']} set to keep its frame rate in dim light")
+                if apply_saved(cam["dev"], camera_key(cam)):
+                    log.info("%s: saved picture settings applied", cam["name"])
+            _say(start_line(plan.state, enc))
             note_stream_start("-hwaccel" in plan.command)
             note_extras_start("-filter_complex" in plan.command)
             log.info("Starting stream: %s", " ".join(plan.command))

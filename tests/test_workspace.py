@@ -77,6 +77,7 @@ class FakeEnv:
         self.recordings_dir.mkdir(parents=True)
         self.calls, self.lines, self.free, self.total, self.result = [], [], free, total, result
         self.t = 1000.0
+        self.length = 600.0                          # what the finished file turns out to be
 
     def stop_stream(self):
         self.calls.append("stop")
@@ -94,6 +95,9 @@ class FakeEnv:
 
     def recorded_height(self):
         return 1080
+
+    def seconds_of(self, path):
+        return self.length
 
     def now(self):
         self.t += 1
@@ -224,3 +228,45 @@ def test_real_ffmpeg_joins_pieces_and_reports_progress(tmp_path):
     dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
                                capture_output=True, text=True).stdout)
     assert abs(dur - 4) < 0.6 and seen and seen[-1] >= 90
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_originals_are_kept_when_the_new_file_is_too_short(tmp_path):
+    # FFmpeg reports success even when a piece can't be read and the rest is missing.
+    env = FakeEnv(tmp_path)
+    env.length = 250.0
+    _queue(env, ["join"], delete_originals=True)
+    run_queue(env)
+    assert len(list(env.recordings_dir.iterdir())) == 1
+    assert any("shorter" in line and "kept" in line for line in env.lines)
+    env.length = None                                    # it can't be measured: not good enough to delete anything
+    _queue(env, ["join"], delete_originals=True)
+    run_queue(env)
+    assert len(list(env.recordings_dir.iterdir())) == 1
+
+
+def test_real_ffmpeg_says_success_with_a_piece_missing_and_the_originals_stay(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    env = FakeEnv(tmp_path)
+    real = workspace.RealEnv.__new__(workspace.RealEnv)
+    env.run_ffmpeg, env.seconds_of = real.run_ffmpeg, real.seconds_of
+    names = [f"2026-12-21_16-3{i}-00-000000.mp4" for i in range(3)]
+    for n in names:
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10", "-f", "lavfi",
+                        "-i", "sine", "-t", "6", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-movflags",
+                        "frag_keyframe+empty_moov", str(env.recordings_dir / n)], check=True)
+    for broken, left in ((False, 0), (True, 3)):
+        for n in names:
+            if not (env.recordings_dir / n).exists():
+                shutil.copy(tmp_path / n, env.recordings_dir / n)
+            shutil.copy(env.recordings_dir / n, tmp_path / n)
+        if broken:
+            (env.recordings_dir / names[1]).write_bytes(b"")   # a power cut right after the file was made
+        stream = {"id": names[0][:-4], "pieces": names, "seconds": 18, "start_ts": 1.8e9, "size": 100}
+        add_job(env.queue, env.sources_root, env.recordings_dir, stream, (0, 18), {"preset": "join"}, True)
+        run_queue(env)
+        assert len(list(env.recordings_dir.iterdir())) == left, env.lines

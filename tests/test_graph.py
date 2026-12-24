@@ -80,3 +80,17 @@ def test_the_logo_ends_with_the_camera_so_the_stream_stops_at_once():
     pip = Extras(pip_dev="/dev/video4", pip_mode=Mode("MJPG", 1280, 720, 30.0))
     g = build_video_graph(["null"], False, 1920, 1080, pip)
     assert "shortest" not in g            # an unplugged second camera must not end the stream
+
+
+def test_a_very_tall_logo_stays_inside_the_picture():
+    # 100x2000 pixels at 12% width would be 4600 pixels high: the graphics chip refused it and the stream stopped.
+    import re
+    for size in ((100, 2000), (50, 3000), (3000, 40), (500, 500)):
+        for corner in ("top-left", "bottom-right"):
+            g = build_video_graph(["format=nv12", "hwupload"], True, 1920, 1080,
+                                  Extras(logo_path="/l.png", logo_size=size, logo_corner=corner, logo_size_pct=12))
+            w, h = map(int, re.search(r"\[2:v\]scale=(\d+):(\d+)", g).groups())
+            x, y = map(int, re.search(r"overlay_vaapi=x=(-?\d+):y=(-?\d+):shortest", g).groups())
+            assert x >= 0 and y >= 0 and x + w <= 1920 and y + h <= 1080, (size, w, h, x, y)
+            if size == (100, 2000):
+                assert abs(w / h - 0.05) < 0.01                 # its shape is kept

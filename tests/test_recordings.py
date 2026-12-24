@@ -358,3 +358,31 @@ def test_leaving_always_recording_is_noticed_at_once():
     rc.update(1.0, Config(recording_mode="always"), viewer=False, data_ok=True)
     rc.update(2.0, Config(), viewer=False, data_ok=True)
     assert set_to == [False]
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_cleanup_spares_the_file_being_written_whatever_its_name(tmp_path):
+    # The box started with a wrong clock (2020) and got the right time while recording: the file's name
+    # is old, but it is still being written. For space it would have been the first to go.
+    now = 1.8e9
+    writing = make(tmp_path, "2020-01-01_00-00-10-000000.mp4", 10, now - 1)
+    old = make(tmp_path, "2026-12-20_10-00-00-000000.mp4", 10, now - 90000)
+    newest = make(tmp_path, "2026-12-24_10-00-00-000000.mp4", 10, now - 5000)
+    full = lambda folder: (100, 99, 1)                                     # noqa: E731
+    assert cleanup(tmp_path, 0, disk=full, keep_hours=8, now=now) == 1
+    assert writing.exists() and newest.exists() and not old.exists()
+
+
+def test_a_recording_deleted_while_the_list_is_made(tmp_path, monkeypatch):
+    # The clean-up runs every minute: the Recordings tab then showed an error.
+    make(tmp_path, "2026-12-24_10-00-00-000000.mp4", 10, 1.8e9)
+    make(tmp_path, "2026-12-24_11-00-00-000000.mp4", 10, 1.8e9)
+    real = recordings._files
+
+    def files(folder):
+        found = real(folder)
+        found[0].unlink(missing_ok=True)
+        return found
+    monkeypatch.setattr(recordings, "_files", files)
+    assert [f["name"] for f in list_recordings(tmp_path)] == ["2026-12-24_11-00-00-000000.mp4"]

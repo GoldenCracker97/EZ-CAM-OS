@@ -516,3 +516,10 @@ def test_the_data_partition_is_mended_without_anyone_at_a_keyboard():
 
 def test_a_replug_check_replaced_by_the_next_one_is_not_a_failure():
     assert "SuccessExitStatus=SIGTERM" in (UNITS / "ezcam-replug.service").read_text()
+
+
+def test_services_that_hang_are_restarted():
+    # They say every few seconds that they work (ezcam.alive).
+    for name in ("ezcam-watchdog", "ezcam-netwatch", "ezcam-web"):
+        unit = (UNITS / f"{name}.service").read_text()
+        assert "WatchdogSec=90" in unit and "Restart=always" in unit, name

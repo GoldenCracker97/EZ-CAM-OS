@@ -114,8 +114,10 @@ def test_streamlabs_refused_token():
 def test_dropped_connection_keeps_live_for_five_minutes():
     clock = [1000.0]
     sl, _, _ = _session([{"id": 1, "result": True}, {"id": 2, "result": {"streamingStatus": "live"}}], clock)
-    assert sl.state(1000 + 299) == (True, None)
-    assert sl.state(1000 + 301) == (None, "Streamlabs isn't answering at 192.168.1.20 (is Remote Control on?)")
+    clock[0] = 1000.0 + 299
+    assert sl.state(0) == (True, None)
+    clock[0] = 1000.0 + 301
+    assert sl.state(0) == (None, "Streamlabs isn't answering at 192.168.1.20 (is Remote Control on?)")
 
 
 def test_streamlabs_waits_for_an_address():
@@ -127,7 +129,7 @@ def test_streamlabs_waits_for_an_address():
 
 from ezcam import live  # noqa: E402
 from ezcam.config import Config  # noqa: E402
-from ezcam.live import LiveTracker, load_periods, overlaps_live  # noqa: E402
+from ezcam.live import LiveTracker, load_periods  # noqa: E402
 from ezcam.state import read_json  # noqa: E402
 
 TW = Config(live_detection="twitch", twitch_channel="chan", twitch_client_id="c", twitch_client_secret="s")
@@ -166,12 +168,6 @@ def test_open_period_closed_after_restart(tmp_path):
     assert load_periods(tmp_path / "periods.json") == [(100, 100)]
 
 
-def test_overlaps_live():
-    periods = [(100, 200), (500, None)]
-    assert overlaps_live(150, 160, periods) and overlaps_live(50, 101, periods) and overlaps_live(600, 700, periods)
-    assert not overlaps_live(201, 499, periods) and not overlaps_live(0, 99, periods)
-
-
 def test_old_periods_are_dropped(tmp_path):
     t = LiveTracker(tmp_path / "live.json", tmp_path / "periods.json")
     t.update(0, TW, True, None)
@@ -190,3 +186,92 @@ def test_periods_file_is_written_rarely(tmp_path, monkeypatch):
         t.update(now, TW, True, None)
     period_writes = [p for p in writes if p == tmp_path / "periods.json"]
     assert len(period_writes) <= 6, len(period_writes)     # the start, then about once a minute (it's on the SSD)
+
+
+# ---------- v0.3.0 bug hunt ----------
+
+def test_five_minutes_grace_works_in_the_running_watchdog(tmp_path):
+    # The watchdog asks with the clock's time, the connection's loss was kept in seconds since power-on:
+    # the grace never applied, and a WiFi blip of the streaming PC ended "live".
+    import time
+
+    from ezcam.live import StreamlabsLive
+    from ezcam.watchdog import LiveWatch
+    sl = StreamlabsLive(lambda: "192.168.1.20", "tok")
+    sl.start = lambda: None
+    sl.status, sl.connected, sl.lost_at, sl.address = "live", False, sl.clock() - 60, "192.168.1.20"
+    w = LiveWatch(tracker=LiveTracker(tmp_path / "live.json", tmp_path / "p.json"), make_streamlabs=lambda address, token: sl)
+    cfg = Config(live_detection="streamlabs", streamlabs_token="tok")
+    assert w.update(time.time(), cfg, [])[0] is True
+    sl.lost_at = sl.clock() - 301
+    assert w.update(time.time(), cfg, [])[0] is None
+
+
+def test_an_odd_answer_never_ends_the_twitch_check(monkeypatch):
+    # Any error of a kind nobody thought of ended the checking thread: "live" then stood still for good.
+    import http.client
+    answers = [http.client.IncompleteRead(b""), AttributeError("list has no get"), None]
+
+    class Odd:
+        def check(self, now):
+            a = answers.pop(0)
+            if a:
+                raise a
+            return True, None
+    t = live.TwitchThread("c", "s", "chan", twitch=Odd())
+    seen = []
+
+    class Stop:
+        def is_set(self):
+            return not answers
+
+        def wait(self, s):
+            seen.append(t.answer)
+    t.stopped = Stop()
+    t._run()
+    assert seen == [(None, live.TWITCH_UNREACHABLE), (None, live.TWITCH_UNREACHABLE), (True, None)]
+
+
+def test_an_odd_answer_never_ends_the_streamlabs_connection():
+    naps = []
+
+    class Ws:
+        def __init__(self):
+            self.says = ["[1, 2]", "7", "null"]            # JSON, but not objects
+
+        def send_text(self, text):
+            pass
+
+        def recv_text(self, timeout):
+            if not self.says:
+                raise ConnectionError("closed")
+            return self.says.pop(0)
+
+        def close(self):
+            pass
+    calls = []
+
+    def connect(address, *a):
+        calls.append(address)
+        if len(calls) == 1:
+            raise UnicodeError("label empty or too long")
+        return Ws()
+    sl = live.StreamlabsLive(lambda: "a..b", "tok", connect=connect)
+
+    class Stop:
+        def is_set(self):
+            return len(naps) >= 3
+
+        def wait(self, s):
+            naps.append(s)
+    sl.stopped = Stop()
+    sl._run()
+    assert len(naps) == 3 and len(calls) >= 2
+
+
+def test_damaged_live_periods_do_not_stop_the_watchdog(tmp_path):
+    for text in ('{"periods": [1, "x", [5], [1, 2], [3, "y"], null]}', '{"periods": {"a": 1}}', '{"periods": 7}', "[]", "", "{"):
+        (tmp_path / "p.json").write_text(text)
+        t = LiveTracker(tmp_path / "live.json", tmp_path / "p.json")
+        t.update(100, TW, True, None)
+        assert load_periods(tmp_path / "p.json")[-1] == (100, None), text
